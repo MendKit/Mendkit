@@ -15,7 +15,18 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Phone photos: plug in an iPhone and an Android phone (unlocked, trusted / File transfer), copy, run again
       and confirm nothing is copied twice.
 - [ ] Migrate, old drive: plug in a drive from another computer, choose its Users folder, and confirm closed
-      folders are opened automatically (Windows: restart as administrator when asked; Mac: password prompt).
+      folders wait for "Give this account permission to read them" (Windows: restart as administrator when
+      asked; Mac: password prompt). Afterwards, Undo Center lists the permission and Take back removes it.
+- [ ] Safety (see docs/SAFETY.md): in Technician mode, Repair, click Run on a command tagged "changes settings".
+      A question opens under it and nothing runs until Yes. On Windows the run starts with a restore point.
+- [ ] Safety: Tools, click Remove on a tool that was already installed. The question says MendKit did not
+      install it. Cancel leaves it installed.
+- [ ] Safety: Free up space with a device backup ticked moves it to the Recycle Bin or Trash; with the Recycle
+      Bin or Trash ticked, a question comes first.
+- [ ] Safety: Secure erase with a portable MendKit running from a USB stick: that stick is not in the
+      "Erase a whole drive" list. A second USB stick is, and erasing it needs ERASE typed.
+- [ ] Safety: restore a backup into a folder that already has a different file of the same name, twice. Both
+      the original and the first "(restored)" copy are still there, unchanged.
 - [ ] Migrate, network: pair two computers with the code and send a folder both ways.
 - [ ] Self-update: install the previous version, open it, and confirm it offers and installs the new one.
 

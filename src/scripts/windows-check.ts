@@ -183,8 +183,9 @@ async function main() {
     const u = spawnSync(undo.exec, undo.args, { encoding: 'utf8', timeout: 300000 });
     const me = os.userInfo().username.toLowerCase();
     if (!/ACCESS_REMOVED/.test(u.stdout) || !granted.toLowerCase().includes(`\\${me}:`) || acl().toLowerCase().includes(`\\${me}:`)) throw new Error(`the permission was not taken back: before ${granted} after ${acl()} ${u.stdout.slice(-300)}`);
-    if (fs.readFileSync(path.join(home, 'Documents', 'letter.txt'), 'utf8') !== 'hello') throw new Error('taking the permission back changed a file');
-    console.log('old drive access: permissions saved first, and the grant taken back again');
+    // With the permission gone the folder is closed to this account again, as it was before MendKit touched it.
+    if (!lockedFolders(prof).length) throw new Error('the folder is still open after the permission was taken back');
+    console.log('old drive access: permissions saved first, and the grant taken back again (the folder is closed again)');
   } catch (e) {
     fail(`old drive access: ${(e as Error).message}`);
   }
