@@ -267,8 +267,8 @@
   {
    "file": "src/engine/runner.ts",
    "kind": "uninstall",
-   "lines": 6,
-   "reason": "The package-manager lines for removing a catalog tool; reached only through the confirmed tool-action and undo-tool handlers."
+   "lines": 7,
+   "reason": "The package-manager lines for removing a catalog tool; reached only through the confirmed tool-action and undo-tool handlers. On apt, dnf and zypper a check runs first (apt-get -s, rpm --whatrequires) and nothing is removed if another package would go with it."
   },
   {
    "file": "src/engine/wintools.ts",

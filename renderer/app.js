@@ -3189,7 +3189,7 @@ async function renderTools(view) {
       btn.onclick = () => (has
         ? confirmFirst(btn, {
           title: `Uninstall ${tool.name} from this computer?`,
-          lines: [mine ? 'MendKit installed this tool. Removing it uninstalls it.' : 'MendKit did not install this. It was already on the computer, so it may be the customer\'s own copy, with their settings. Removing it uninstalls it for everyone who uses this computer.'],
+          lines: [mine ? 'MendKit installed this tool. Removing it uninstalls it.' : 'MendKit did not install this. It was already on the computer, so it may be the customer\'s own copy, with their settings. Removing it uninstalls it for everyone who uses this computer.', state.info.platform === 'linux' ? 'If another program needs it, nothing is removed and the result says which program.' : ''],
           undo: 'Install it again from this screen. Settings the program kept may not come back.',
           yes: 'Yes, uninstall it',
         }, act)
@@ -3793,7 +3793,17 @@ async function renderDrive(view) {
       const chosen = drives.find((d) => d.id === dsel.value);
       run(async () => showResults(await api.wipeDriveStart(dsel.value, dconfirm.value.trim(), chosen && chosen.fingerprint)), api.wipeCancel);
     };
-    db.append(el('div', { className: 'toolbar' }, dsel), el('div', { className: 'toolbar' }, dconfirm, dgo));
+    // A drive that holds Windows, user folders or a backup is said so plainly before ERASE is typed.
+    const holds = el('p', { className: 'lead note' });
+    const sayHolds = () => {
+      const d = drives.find((x) => x.id === dsel.value);
+      const m = d && /Holds (.+)$/.exec(d.detail);
+      holds.textContent = m ? `This drive holds ${m[1]}. Make sure it is the one to erase: everything on it is destroyed, with no way back.` : '';
+      holds.hidden = !m;
+    };
+    dsel.onchange = sayHolds;
+    sayHolds();
+    db.append(el('div', { className: 'toolbar' }, dsel), holds, el('div', { className: 'toolbar' }, dconfirm, dgo));
     if (state.info.platform === 'win32' && !state.info.elevated) db.append(el('p', { className: 'lead note', textContent: 'Erasing a drive needs administrator rights. Use "Restart as administrator" on the Dashboard first.' }));
   } else db.append(el('p', { className: 'lead note', textContent: 'No drive that can be erased is connected. Connect the external drive, then open this screen again.' }));
   view.append(db);

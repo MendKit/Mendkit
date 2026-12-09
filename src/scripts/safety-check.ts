@@ -55,7 +55,10 @@ export async function runSafetyChecks(root: string): Promise<void> {
     for (const m of Object.keys(t.packages) as PackageManager[]) {
       const install = toolCommand(t, 'install', m);
       if (/\buninstall\b|\bremove\b| -R /.test([install.exec, ...install.args].join(' '))) problems.push(`Installing ${t.id} with ${m} can remove something`);
-      built.push(install, toolCommand(t, 'remove', m));
+      const remove = toolCommand(t, 'remove', m);
+      // apt, dnf and zypper remove dependants without asking: the removal must check first and stop if anything else would go.
+      if (['apt', 'dnf', 'zypper'].includes(m) && !/MK_NEEDED_BY[^]*exit 1[^]*exec /.test(remove.args.join(' '))) problems.push(`Removing ${t.id} with ${m} does not check first whether other packages would go with it`);
+      built.push(install, remove);
     }
   }
   const sample = [{ id: 'Mozilla.Firefox', name: 'Firefox', current: '1', available: '2', source: 'winget' }];

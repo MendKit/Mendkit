@@ -27,6 +27,11 @@ things need a real computer and a person. Tick these on a bench machine before e
       "Erase a whole drive" list. A second USB stick is, and erasing it needs ERASE typed.
 - [ ] Safety: restore a backup into a folder that already has a different file of the same name, twice. Both
       the original and the first "(restored)" copy are still there, unchanged.
+- [ ] Safety: Updates, Update everything lists the apps and asks first; Cancel changes nothing. On Windows as
+      administrator the run starts with a restore point, and every app that was there before is still there.
+- [ ] Safety: put a folder called "ventoy" (not made by MendKit) in the offline installer folder and save Ventoy
+      for offline use. The save fails with a plain message and the folder is untouched.
+- [ ] Safety: with the weekly backup set to a USB drive, that drive is not in the "Erase a whole drive" list.
 - [ ] Migrate, network: pair two computers with the code and send a folder both ways.
 - [ ] Self-update: install the previous version, open it, and confirm it offers and installs the new one.
 
@@ -42,8 +47,12 @@ things need a real computer and a person. Tick these on a bench machine before e
       is set up, without any Gatekeeper warning.
 - [ ] Permissions screen after install: Full Disk Access and the others turn green after granting.
 - [ ] Phone photos: Open Image Capture works; iPhone backups list after Full Disk Access.
+- [ ] Standard service: afterwards `tmutil listlocalsnapshotdates /` still lists the snapshot MendKit saved at
+      the start (Thin local snapshots keeps the newest).
 
 ## Linux (Ubuntu or Mint at least)
 - [ ] .deb installs and updates; AppImage runs.
 - [ ] Linux tools: driver check, startup items, Timeshift count.
+- [ ] Updates, System updates, Install updates on an Ubuntu or Mint machine with a held-back update: nothing is
+      removed, and the result names what was held back.
 - [ ] Recover deleted files asks for the password and hands the results back to the user's account.

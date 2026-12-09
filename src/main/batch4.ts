@@ -227,7 +227,20 @@ Get-Disk | ForEach-Object { $d=$_; $l=@(Get-Partition -DiskNumber $d.Number | Wh
       const keep = new Set([(process.env.SystemDrive ?? 'C:').slice(0, 1).toUpperCase(), ...keepPaths().filter((p) => /^[A-Za-z]:/.test(p)).map((p) => p.slice(0, 1).toUpperCase())]);
       return arr(r)
         .filter((d: any) => d && d.boot !== true && d.system !== true && Number.isInteger(d.number) && !arr(d.letters).some((l: any) => keep.has(String(l).toUpperCase())))
-        .map((d: any) => ({ id: String(d.number), name: String(d.name || 'Drive'), size: Number(d.size) || 0, detail: `Disk ${d.number}, ${d.bus || 'unknown connection'}${arr(d.letters).length ? `, drive ${arr(d.letters).map((l: any) => `${l}:`).join(' ')}` : ', no drive letter'}`, mounts: [] }));
+        .map((d: any) => {
+          // A second internal drive can hold the customer's own files: say what is on it, so the list is read with care.
+          const letters: string[] = arr(d.letters).map((l: any) => String(l).toUpperCase()).filter((l: string) => /^[A-Z]$/.test(l));
+          const has = (rel: string) => letters.some((l) => fs.existsSync(`${l}:\\${rel}`));
+          const backup = letters.some((l) => {
+            try {
+              return fs.readdirSync(`${l}:\\`).some((n) => /^MendKit-Backup/i.test(n));
+            } catch {
+              return false;
+            }
+          });
+          const holds = [has('Windows\\System32') ? 'a Windows installation' : '', has('Users') ? 'user folders' : '', backup ? 'a MendKit backup' : ''].filter(Boolean);
+          return { id: String(d.number), name: String(d.name || 'Drive'), size: Number(d.size) || 0, detail: `Disk ${d.number}, ${d.bus || 'unknown connection'}${letters.length ? `, drive ${letters.map((l) => `${l}:`).join(' ')}` : ', no drive letter'}${holds.length ? `. Holds ${holds.join(' and ')}` : ''}`, mounts: [] };
+        });
     }
     if (mac) {
       const r = await run('diskutil', ['list', 'external', 'physical']);
