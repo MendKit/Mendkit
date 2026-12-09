@@ -22,6 +22,7 @@
   "exec": "sw_vers",
   "args": [],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "System version",
@@ -38,6 +39,7 @@
    "-h"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Storage space",
@@ -55,6 +57,7 @@
    "diskutil info disk0 | grep -i \"SMART\""
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Drive health",
@@ -84,6 +87,7 @@
    "/"
   ],
   "admin": false,
+  "readOnly": true,
   "heavy": true,
   "typicalMinutes": 5,
   "friendly": {
@@ -101,6 +105,7 @@
    "-l"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 2,
   "friendly": {
    "title": "macOS updates",
@@ -164,6 +169,7 @@
    "outdated"
   ],
   "admin": false,
+  "readOnly": true,
   "requires": "brew",
   "typicalMinutes": 1,
   "friendly": {
@@ -223,6 +229,7 @@
    "doctor"
   ],
   "admin": false,
+  "readOnly": true,
   "requires": "brew",
   "typicalMinutes": 2,
   "okExitCodes": [
@@ -314,6 +321,7 @@
    "pmset -g batt | grep -q InternalBattery || { echo NO_BATTERY; exit 0; }; pmset -g batt; system_profiler SPPowerDataType | grep -E \"Cycle Count|Condition|Maximum Capacity\"; true"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Battery",
@@ -366,6 +374,7 @@
    "-d"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Installed printers",
@@ -446,6 +455,7 @@
    "ifconfig | awk '/^[a-z]/{i=$1} /status: active/{print i\" active\"; n++} END{if(!n) print \"NO_LINK\"}'"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Network connection",
@@ -465,6 +475,7 @@
   "name": "Active connection",
   "description": "Works out whether this computer is online by cable or Wi-Fi and checks that connection.",
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Active connection",
@@ -529,6 +540,7 @@
    "g=$(route -n get default 2>/dev/null | awk '/gateway/{print $2}'); [ -z \"$g\" ] && { echo NO_ROUTER; exit 1; }; ping -c 4 \"$g\""
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Router",
@@ -569,6 +581,7 @@
    "1.1.1.1"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Internet connection",
@@ -603,6 +616,7 @@
    "dscacheutil -q host -a name example.com | grep -q ip_address && echo DNS_OK || { echo DNS_FAIL; exit 1; }"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Website name lookup",
@@ -620,6 +634,7 @@
    "b=$(curl -s -m 120 -o /dev/null -w \"%{speed_download}\" \"https://speed.cloudflare.com/__down?bytes=25000000\") || { echo SPEED_FAIL; exit 1; }; echo \"$b\" | awk '{printf \"Download speed: %.1f Mbps\\n\", $1*8/1000000}'"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "timeoutMinutes": 4,
   "friendly": {
@@ -645,6 +660,7 @@
    "if tmutil destinationinfo 2>/dev/null | grep -q \"Name\"; then l=$(tmutil latestbackup 2>/dev/null | tail -1); echo \"BACKUP_FOUND: Time Machine${l:+, latest $(basename \"$l\")}\"; else echo NO_BACKUP; fi"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Backup",
@@ -674,6 +690,7 @@
    "p=$(find /Library/Logs/DiagnosticReports -name \"*.panic\" -mtime -7 2>/dev/null | wc -l | tr -d \" \"); echo \"PANICS: $p\"; a=$(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports \\( -name \"*.ips\" -o -name \"*.crash\" \\) -mtime -7 2>/dev/null | wc -l | tr -d \" \"); echo \"APP_CRASHES: $a\"; find ~/Library/Logs/DiagnosticReports \\( -name \"*.ips\" -o -name \"*.crash\" \\) -mtime -7 2>/dev/null | sed \"s|.*/||\" | sed \"s/[-_][0-9].*//\" | sort | uniq -c | sort -rn | head -5"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Crashes in the last week",
@@ -703,6 +720,7 @@
    "echo \"FILEVAULT: $(fdesetup status 2>&1 | head -1)\"\necho \"FIREWALL: $(/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>&1)\"\necho \"GATEKEEPER: $(spctl --status 2>&1)\"\necho \"SIP: $(csrutil status 2>&1)\"\necho \"XPROTECT: $(defaults read /Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo unknown)\"\necho \"SECURITY_UPDATES: $(defaults read /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall 2>/dev/null || echo default)\""
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Security settings",
@@ -752,6 +770,7 @@
    "out=$(profiles show -type configuration 2>&1); echo \"$out\"; n=$(echo \"$out\" | grep -c \"attribute: name\"); echo \"PROFILE_COUNT: $n\""
   ],
   "admin": true,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Configuration profiles",
@@ -781,6 +800,7 @@
    "n=0; for d in \"$HOME/Library/LaunchAgents\" /Library/LaunchAgents /Library/LaunchDaemons; do for f in \"$d\"/*.plist; do [ -e \"$f\" ] || continue; b=$(basename \"$f\"); case \"$b\" in com.apple.*) continue;; esac; echo \"$d/$b\"; n=$((n+1)); done; done; echo \"THIRD_PARTY_ITEMS: $n\""
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Startup and background items",
@@ -810,6 +830,7 @@
    "systemextensionsctl list 2>&1; echo; echo \"Loaded drivers not from Apple:\"; k=$(kmutil showloaded 2>/dev/null | grep -v com.apple | tail -n +2); echo \"$k\"; echo \"THIRD_PARTY_DRIVERS: $(echo \"$k\" | grep -c .)\""
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Drivers and system extensions",
@@ -948,6 +969,7 @@
    "s(){ [ -e \"$2\" ] && printf \"%-28s %s\\n\" \"$1\" \"$(du -sh \"$2\" 2>/dev/null | cut -f1)\"; }\ns \"App caches\" \"$HOME/Library/Caches\"\ns \"iPhone and iPad backups\" \"$HOME/Library/Application Support/MobileSync/Backup\"\ns \"iPhone update files\" \"$HOME/Library/iTunes/iPhone Software Updates\"\ns \"iPad update files\" \"$HOME/Library/iTunes/iPad Software Updates\"\ns \"Xcode build files\" \"$HOME/Library/Developer/Xcode/DerivedData\"\ns \"Downloads\" \"$HOME/Downloads\"\ns \"Trash\" \"$HOME/.Trash\"\ndf -h / | tail -1 | awk '{print \"FREE_SPACE: \" $4 \" free of \" $2}' "
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Clearable files",
@@ -972,6 +994,7 @@
    "list"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Disk containers",
@@ -1170,6 +1193,7 @@
    "memory_pressure 2>/dev/null | tail -1; sysctl vm.swapusage; echo; top -l 1 -o mem -n 8 -stats command,mem 2>/dev/null | tail -9"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Memory",
@@ -1204,6 +1228,7 @@
    "log show --last 14d --style compact --predicate 'eventMessage contains \"Previous shutdown cause\"' 2>/dev/null | tail -5"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 2,
   "friendly": {
    "title": "Last shutdown",
@@ -1253,6 +1278,7 @@
    "therm"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Heat",
@@ -1281,6 +1307,7 @@
    "--list-full-installers"
   ],
   "admin": false,
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "macOS installers",

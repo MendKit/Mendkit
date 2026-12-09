@@ -1,0 +1,297 @@
+/**
+ * Run against a built copy of MendKit on a Mac or Linux machine (the CI builds the app with
+ * electron-builder first; on Linux it installs the .deb). Starts the real app the way the Finder or a
+ * desktop menu does and uses it through the same calls its own screens make, so a feature that only
+ * breaks once MendKit is packed into its archive (a scan that cannot read its results, a helper file
+ * another program cannot open) fails here:
+ *   - files other programs read sit outside the app archive,
+ *   - the screens' read-only calls all answer,
+ *   - a single command and a whole recipe run, and their saved results and logs can be read back,
+ *   - the Updates screen's Check button works,
+ *   - the monthly schedule is created pointing at a program that exists, and removed again,
+ *   - the scheduled start (--run=... --unattended) runs its recipe and saves the result.
+ * Usage: node dist/scripts/packaged-check.js <MendKit program>
+ *   Mac:   release/mac-arm64/MendKit.app/Contents/MacOS/MendKit
+ *   Linux: /opt/MendKit/mendkit   (needs a display: run under xvfb-run)
+ */
+import { ChildProcess, spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { RunSummary } from '../engine/types';
+import { fail, section, sh, tail } from './real-lib';
+
+const root = path.join(__dirname, '..', '..');
+const mac = process.platform === 'darwin';
+
+/** The few things an app opened from the Finder is given; on Linux a desktop session passes its own. */
+function appEnv(): NodeJS.ProcessEnv {
+  if (!mac) return { ...process.env };
+  const keep = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'SHELL', 'LANG', '__CF_USER_TEXT_ENCODING', 'SSH_AUTH_SOCK'];
+  return { ...Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]])), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+}
+
+/** A small Chrome DevTools client: enough to run a line of JavaScript in MendKit's window. */
+class Window {
+  private n = 0;
+  private waiting = new Map<number, (m: any) => void>();
+  private constructor(private ws: any) {
+    ws.addEventListener('message', (e: { data: string }) => {
+      const m = JSON.parse(String(e.data));
+      if (m.id && this.waiting.has(m.id)) {
+        this.waiting.get(m.id)!(m);
+        this.waiting.delete(m.id);
+      }
+    });
+  }
+  static async open(port: number, child: ChildProcess, seconds: number): Promise<Window> {
+    const until = Date.now() + seconds * 1000;
+    let last = '';
+    while (Date.now() < until) {
+      if (child.exitCode !== null) throw new Error(`MendKit closed during start (exit code ${child.exitCode})`);
+      try {
+        const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
+        const page = targets.find((t) => t.type === 'page' && /index\.html/.test(t.url));
+        last = targets.map((t) => `${t.type} ${t.url}`).join(', ');
+        if (page) {
+          const ws = new (globalThis as any).WebSocket(page.webSocketDebuggerUrl);
+          await new Promise<void>((ok, bad) => {
+            ws.addEventListener('open', () => ok());
+            ws.addEventListener('error', (e: { message?: string }) => bad(new Error(`could not connect to the window: ${e.message ?? ''}`)));
+          });
+          const w = new Window(ws);
+          // The page's own script must have loaded: window.mendkit comes from the preload.
+          for (let i = 0; i < 60; i++) {
+            if ((await w.js('typeof window.mendkit === "object" && document.readyState === "complete"').catch(() => false)) === true) return w;
+            await new Promise((r) => setTimeout(r, 500));
+          }
+          throw new Error('the window opened but MendKit\'s own script did not load');
+        }
+      } catch (e) {
+        last = (e as Error).message;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    throw new Error(`MendKit's window did not open within ${seconds} seconds (${last})`);
+  }
+  private send(method: string, params: object): Promise<any> {
+    const id = ++this.n;
+    return new Promise((resolve) => {
+      this.waiting.set(id, resolve);
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async js(expression: string, minutes = 5): Promise<any> {
+    const timer = new Promise<never>((_r, bad) => setTimeout(() => bad(new Error(`no answer after ${minutes} minutes`)), minutes * 60000).unref());
+    const m = await Promise.race([this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }), timer]);
+    if (m.error) throw new Error(m.error.message);
+    if (m.result.exceptionDetails) throw new Error(String(m.result.exceptionDetails.exception?.description ?? m.result.exceptionDetails.text).split('\n')[0]);
+    return m.result.result.value;
+  }
+  /** Calls one of the functions MendKit's screens use, with plain values. */
+  async call<T = any>(fn: string, args: unknown[] = [], minutes = 5): Promise<T> {
+    const text = await this.js(`(async () => JSON.stringify((await window.mendkit.${fn}(...${JSON.stringify(args)})) ?? null))()`, minutes);
+    return JSON.parse(text) as T;
+  }
+  close(): void {
+    try {
+      this.ws.close();
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+function start(exe: string, args: string[]): { child: ChildProcess; text: () => string } {
+  let text = '';
+  // Chromium refuses to run as root with its sandbox on; only a developer's container runs this as root.
+  const child = spawn(exe, [...args, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])], { env: appEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+  const add = (d: Buffer) => (text = (text + d.toString()).slice(-6000));
+  child.stdout?.on('data', add);
+  child.stderr?.on('data', add);
+  child.on('error', (e) => (text += `\ncould not start: ${e.message}`));
+  return { child, text: () => text };
+}
+
+async function stop(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null) return;
+  child.kill('SIGTERM');
+  await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 8000))]);
+  if (child.exitCode === null) child.kill('SIGKILL');
+}
+
+const brief = (v: unknown): string => {
+  if (Array.isArray(v)) return `${v.length} item(s)`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).slice(0, 8).join(', ')}}`;
+  return JSON.stringify(v);
+};
+
+function checkSummary(what: string, s: RunSummary, mustBeOk: (command: string) => boolean): void {
+  if (!s?.steps?.length) return fail(`${what}: no steps came back`);
+  for (const st of s.steps) {
+    console.log(`    ${st.status.padEnd(11)} ${st.friendly?.level?.padEnd(9)} ${st.name}: ${st.friendly?.message ?? ''}`);
+    if (st.status === 'error') fail(`${what}: ${st.command} could not start (${st.note})`);
+    else if (!st.friendly?.message) fail(`${what}: ${st.command} gave no plain-language result`);
+    else if (mustBeOk(st.command) && st.status !== 'ok') fail(`${what}: ${st.command} gave ${st.status} (${st.note ?? ''})`);
+  }
+  if (!s.logFile || !fs.existsSync(s.logFile) || !fs.existsSync(s.logFile.replace(/\.log$/, '.json'))) fail(`${what}: the log or the saved result is missing (${s.logFile})`);
+}
+
+async function main() {
+  const exe = path.resolve(process.argv[2] ?? '');
+  if (!process.argv[2] || !fs.existsSync(exe)) throw new Error(`Give the path of the MendKit program to test (got "${process.argv[2] ?? ''}")`);
+  const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version as string;
+
+  // 1. Files other programs read must be real files beside the archive, not inside it.
+  section('Files outside the app archive');
+  const resources = mac ? path.join(path.dirname(path.dirname(exe)), 'Resources') : path.join(path.dirname(fs.realpathSync(exe)), 'resources');
+  if (!fs.existsSync(path.join(resources, 'app.asar'))) fail(`no app.asar in ${resources}`);
+  const unpacked = path.join(resources, 'app.asar.unpacked', 'definitions', 'scripts');
+  const scripts = fs.readdirSync(path.join(root, 'definitions', 'scripts'));
+  const lost = scripts.filter((f) => !fs.existsSync(path.join(unpacked, f)) || fs.readFileSync(path.join(unpacked, f), 'utf8') !== fs.readFileSync(path.join(root, 'definitions', 'scripts', f), 'utf8'));
+  if (lost.length) fail(`not unpacked from app.asar: ${lost.join(', ')}`);
+  else console.log(`  ${scripts.length} script files sit beside the archive`);
+  // Shell scripts among them must parse with this system's own sh.
+  for (const f of scripts.filter((n) => n.endsWith('.sh'))) if (sh('/bin/sh', ['-n', path.join(unpacked, f)]).code !== 0) fail(`${f} from the built app does not parse with /bin/sh`);
+  if (!mac) {
+    const type = path.join(resources, 'package-type');
+    console.log(`  package type: ${fs.existsSync(type) ? fs.readFileSync(type, 'utf8').trim() : 'none recorded'}`);
+  }
+
+  // 2. Start the app and use it.
+  section('Start the built app');
+  const port = 9300 + Math.floor(Math.random() * 500);
+  const app = start(exe, [`--remote-debugging-port=${port}`, '--remote-allow-origins=*']);
+  let win: Window;
+  try {
+    win = await Window.open(port, app.child, 90);
+  } catch (e) {
+    await stop(app.child);
+    return fail(`${(e as Error).message}\n${tail(app.text(), 3000)}`);
+  }
+  let logs = '';
+  try {
+    const v = await win.call<string>('appVersion');
+    if (v !== version) fail(`the app says version ${v}, the source is ${version}`);
+    const cat = await win.call<{ platform: string; commands: { id: string }[]; recipes: { id: string }[] }>('catalog');
+    const tools = await win.call<{ supported: boolean; manager: string | null; tools: unknown[] }>('tools');
+    console.log(`  MendKit ${v} started: ${cat.commands.length} commands, ${cat.recipes.length} recipes, package manager ${tools.manager}, ${tools.tools.length} tools`);
+    if (cat.platform !== process.platform || cat.commands.length < 20 || !cat.recipes.length) fail(`the command list did not load properly: ${brief(cat)}`);
+    // Opened from the Finder, MendKit must still find Homebrew; on Linux the system's package manager.
+    const want = mac ? (sh('sh', ['-c', 'ls /opt/homebrew/bin/brew /usr/local/bin/brew 2>/dev/null']).out.trim() ? 'brew' : null) : sh('sh', ['-c', 'command -v apt-get dnf pacman zypper']).out.trim() ? 'any' : null;
+    if (want && !tools.manager) fail('the built app did not find the package manager');
+    if (want === 'brew' && tools.manager !== 'brew') fail(`the built app found ${tools.manager}, not Homebrew`);
+
+    section('Read-only calls from every screen');
+    const calls = [
+      'settings', 'systemInfo', 'specs', 'temps', 'systemDrives', 'symptoms', 'guides', 'updateCategories', 'scheduleStatus', 'history', 'changes', 'reports', 'profiles', 'tweaks',
+      'selfUpdateState', 'helpInfo', 'checkinList', 'quarantineList', 'cacheInfo', 'isos', 'passwordGuides', 'permList', 'permNeedsSetup', 'toolsStatus', 'crashScan', 'browserScan',
+      'remoteScan', 'healthHistory', 'healthHistoryNow', 'recoverInfo', 'phoneScan', 'usbInfo', 'reinstallInfo', 'backupPlan', 'migScan', 'wipeDrives', 'wipeFreeTargets', 'imageInfo',
+      'driverTools', 'usbDevices', 'online', 'advisor',
+      ...(mac ? ['macStartupScan', 'macSpaceScan', 'macVolumes', 'appUpdatesChoose'] : ['linuxStartupScan', 'linuxSpaceScan', 'linuxEol', 'linuxBootInfo', 'linuxUpgradeCheck']),
+    ];
+    for (const fn of calls) {
+      const t0 = Date.now();
+      try {
+        const r = await win.call(fn, [], 6);
+        console.log(`  ${fn.padEnd(18)} ${String(Math.round((Date.now() - t0) / 100) / 10).padStart(5)}s  ${brief(r)}`);
+        if (r === null || r === undefined) fail(`${fn} answered with nothing`);
+      } catch (e) {
+        fail(`${fn} failed in the built app: ${(e as Error).message}`);
+      }
+    }
+    const info = await win.call<Record<string, unknown>>('systemInfo');
+    if (!Object.values(info).some((x) => typeof x === 'string' && x.length > 2)) fail(`system information is empty: ${JSON.stringify(info).slice(0, 300)}`);
+
+    section('Run a command and a recipe, and read the results back');
+    await win.call('setMode', ['technician']);
+    const one = await win.call<RunSummary>('runCommand', ['os-info']);
+    checkSummary('os-info', one, () => true);
+    logs = path.dirname(one.logFile);
+    const recipe = await win.call<RunSummary>('runRecipe', ['network-check', false], 10);
+    // Ping is not allowed out of GitHub's machines; the other steps must work.
+    checkSummary('network-check', recipe, (c) => !/^ping-/.test(c));
+    const reports = await win.call<RunSummary[]>('reports');
+    for (const s of [one, recipe]) {
+      if (!reports.some((r) => r.logFile === s.logFile)) fail(`the Reports screen does not list ${path.basename(s.logFile)}`);
+      const text = await win.call<string>('reportLog', [path.basename(s.logFile)]);
+      if (!/Finished .* - (completed|stopped)/.test(text)) fail(`the log of ${s.title} read back through the app is incomplete: ${tail(text, 300)}`);
+    }
+    console.log(`  both runs are on the Reports screen and their logs read back (${logs})`);
+    const hist = await win.call<{ entries: { title: string }[] }>('history');
+    if (!hist.entries?.length) fail('job history is empty after two runs');
+
+    section('Updates screen: Check');
+    const rows = await win.call<{ id: string; name: string; hasCheck: boolean }[]>('updateCategories');
+    console.log(`  rows: ${rows.map((r) => r.id).join(', ')}`);
+    const row = rows.find((r) => r.id === (mac ? 'apps' : 'system'));
+    if (!row?.hasCheck) fail(`the Updates screen has no ${mac ? 'Homebrew apps' : 'System updates'} row with a Check button`);
+    else {
+      const s = await win.call<RunSummary>('runUpdate', [row.id, 'check'], 15);
+      // Refreshing apt's lists needs the desktop's password prompt, which a CI machine cannot answer.
+      checkSummary(`Check ${row.name}`, s, (c) => mac || c !== 'apt-update');
+    }
+    if (mac) {
+      const ask = path.join(path.dirname(logs), 'askpass.sh');
+      if (!fs.existsSync(ask) || !(fs.statSync(ask).mode & 0o100) || sh('/bin/sh', ['-n', ask]).code !== 0) fail(`the password dialog script is missing or not runnable: ${ask}`);
+      else console.log('  the password dialog script for sudo and Homebrew is in place and runnable');
+    }
+
+    section('Monthly schedule');
+    const st = await win.call<{ supported: boolean; enabled: boolean }>('scheduleStatus');
+    if (!st.supported) console.log('  not offered on this system');
+    else {
+      let on: { enabled: boolean } | null = null;
+      try {
+        on = await win.call('scheduleSet', [true, false]);
+      } catch (e) {
+        // GitHub's Linux machine has no systemd session for the user, which a desktop always has.
+        if (mac) fail(`the schedule could not be turned on: ${(e as Error).message}`);
+        else console.log(`  ::warning::the timer could not be enabled here: ${(e as Error).message}`);
+      }
+      const file = mac ? path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.mendkit.maintenance.plist') : path.join(os.homedir(), '.config', 'systemd', 'user', 'mendkit-maintenance.service');
+      if (on || fs.existsSync(file)) {
+        const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+        const prog = mac ? /<array><string>([^<]+)<\/string>/.exec(text)?.[1] : /^ExecStart="((?:[^"\\]|\\.)+)"/m.exec(text)?.[1];
+        if (!prog) fail(`the schedule file names no program: ${file}\n${text}`);
+        else if (!fs.existsSync(prog) || !(fs.statSync(prog).mode & 0o111)) fail(`the schedule would start "${prog}", which is not a program that exists`);
+        else if (/app\.asar/.test(text)) fail('the schedule points inside the app archive');
+        else if (!/--run=light-maintenance/.test(text) || !/--unattended/.test(text)) fail(`the schedule does not ask for the monthly check: ${text}`);
+        else console.log(`  schedule created, starting ${prog} --run=light-maintenance --unattended`);
+        if (on && !on.enabled) fail('the schedule was written but MendKit reports it as off');
+      }
+      const off = await win.call<{ enabled: boolean }>('scheduleSet', [false, false]).catch((e) => ({ enabled: true, error: String(e) }));
+      if (off.enabled || fs.existsSync(file)) fail(`the schedule was not removed again: ${JSON.stringify(off)}`);
+      else console.log('  schedule removed again');
+    }
+  } catch (e) {
+    fail(`${(e as Error).message}\n${tail(app.text(), 2000)}`);
+  } finally {
+    win.close();
+    await stop(app.child);
+  }
+
+  // 3. The scheduled start: exactly what the monthly schedule runs.
+  section('Scheduled start: --run=light-maintenance --unattended');
+  if (!logs) return fail('skipped: the log folder is not known');
+  const before = new Set(fs.readdirSync(logs));
+  const job = start(exe, ['--run=light-maintenance', '--unattended']);
+  const until = Date.now() + 12 * 60000;
+  let saved = '';
+  while (Date.now() < until && !saved) {
+    saved = fs.readdirSync(logs).find((f) => !before.has(f) && /_light-maintenance\.json$/.test(f)) ?? '';
+    if (!saved && job.child.exitCode !== null) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  // A run with nothing to report closes by itself; one with something to show stays open for the customer.
+  await Promise.race([new Promise((r) => job.child.once('exit', r)), new Promise((r) => setTimeout(r, 5000))]);
+  const closed = job.child.exitCode !== null;
+  await stop(job.child);
+  if (!saved) return fail(`the scheduled start saved no result within 12 minutes\n${tail(job.text(), 3000)}`);
+  const s = JSON.parse(fs.readFileSync(path.join(logs, saved), 'utf8')) as RunSummary;
+  console.log(`  ${s.title}: ${s.outcome}, ${s.overall}; the app ${closed ? 'closed by itself' : 'stayed open to show the result'}`);
+  // Steps that need a password are skipped in an unattended run; none may fail to start.
+  checkSummary('scheduled run', s, () => false);
+  if (s.overall === 'good' && !closed) fail('the scheduled run found nothing to report but the app did not close');
+}
+main().catch((e) => fail(String(e?.stack ?? e)));

@@ -25,6 +25,14 @@ export function onPath(program: string): boolean {
   return false;
 }
 
+/**
+ * Apps started from the Finder or a desktop menu get a short PATH that misses Homebrew and local tools;
+ * this adds the folders they live in.
+ */
+export function withToolPaths(current: string | undefined): string {
+  return [current, '/opt/homebrew/bin', '/usr/local/bin', '/usr/sbin', '/sbin'].filter(Boolean).join(':');
+}
+
 const MANAGERS: Record<Platform, [PackageManager, string][]> = {
   win32: [['winget', 'winget']],
   darwin: [['brew', 'brew']],

@@ -158,3 +158,54 @@ export function appUpdateCommands(platform: string, chosen: AppUpdate[]): Comman
       return { ...base, exec: 'brew', args: ['upgrade', ...(kind === 'cask' ? ['--cask'] : []), name], admin: false, requires: 'brew', friendly: { title: `Update ${u.name}`, ok: `${u.name} was updated to ${u.available}.`, problem: `${u.name} could not be updated.`, notes: [{ pattern: 'is running|quit .* before', level: 'attention' as const, message: `${u.name} is open. Quit it (Command Q), then update it again.` }, { pattern: 'already installed', level: 'good' as const, message: `${u.name} is already up to date.` }] } };
     });
 }
+
+/** One row of the Updates screen. Each maps to catalog commands; rows whose commands are missing are dropped. */
+export interface UpdateCategory {
+  id: string;
+  name: string;
+  description: string;
+  refresh?: string;
+  check?: string;
+  install?: string;
+  installLabel?: string;
+  openWindowsUpdate?: boolean;
+  choose?: boolean;
+}
+
+export const UPDATE_CATEGORIES: Record<string, UpdateCategory[]> = {
+  win32: [
+    { id: 'windows', name: 'Windows and driver updates', description: 'Security fixes, feature updates and manufacturer drivers come through Windows Update.', openWindowsUpdate: true },
+    { id: 'apps', name: 'App updates', description: 'Check lists every program with an update. Tick the ones to update, or update them all.', check: 'app-updates-list', install: 'app-updates-install', choose: true },
+    { id: 'driver-backup', name: 'Back up installed drivers', description: 'Copies every third-party driver to Public Documents before a reinstall or a risky driver update.', install: 'driver-backup', installLabel: 'Back up drivers' },
+  ],
+  darwin: [
+    { id: 'macos', name: 'macOS updates', description: 'System and security updates from Apple.', check: 'os-updates-list', install: 'os-updates-install' },
+    { id: 'apps', name: 'App updates (Homebrew)', description: 'Check lists every Homebrew app with an update. Tick the ones to update, or update them all.', refresh: 'brew-update', check: 'brew-outdated', install: 'brew-upgrade', choose: true },
+  ],
+  linux: [
+    { id: 'system', name: 'System updates', description: 'Updates every package on the system.', refresh: 'apt-update', check: 'apt-updates-list', install: 'apt-upgrade' },
+    { id: 'system', name: 'System updates', description: 'Updates every package on the system.', check: 'dnf-updates-list', install: 'dnf-upgrade' },
+    { id: 'system', name: 'System updates', description: 'Updates every package on the system.', check: 'pacman-updates-list', install: 'pacman-upgrade' },
+    { id: 'system', name: 'System updates', description: 'Updates every package on the system.', check: 'zypper-updates-list', install: 'zypper-upgrade' },
+    { id: 'flatpak', name: 'Flatpak app updates', description: 'Updates apps installed through Flatpak.', install: 'flatpak-update' },
+    { id: 'firmware', name: 'Firmware updates', description: 'BIOS, SSD and device firmware from the maker, through fwupd.', refresh: 'fwupd-refresh', check: 'fwupd-list', install: 'fwupd-update' },
+  ],
+};
+
+/** The Updates rows this computer gets: `has` says whether a catalog command exists here. */
+export function updateCategoriesFor(platform: string, has: (commandId: string) => boolean): UpdateCategory[] {
+  const ok = (id?: string) => !id || has(id);
+  return (UPDATE_CATEGORIES[platform] ?? []).filter((c) => c.openWindowsUpdate || ((!c.check || ok(c.check)) && (!c.install || ok(c.install)) && (c.check ? ok(c.check) : ok(c.install))));
+}
+
+/** The commands the Check (or Install) button of an Updates row runs, in order. */
+export function updateSteps(cat: UpdateCategory, action: 'check' | 'install', has: (commandId: string) => boolean): string[] {
+  return (action === 'check' ? [cat.refresh, cat.check] : [cat.refresh, cat.install]).filter((x): x is string => !!x && has(x));
+}
+
+/**
+ * The Mac password dialog sudo shows through its askpass hook (SUDO_ASKPASS). Homebrew uses it too, so app
+ * updates that install a .pkg (Zoom, Teams and others) can ask for the password instead of failing without a terminal.
+ */
+export const MAC_ASKPASS_SCRIPT =
+  '#!/bin/sh\n/usr/bin/osascript -e \'display dialog "MendKit needs your Mac password to finish this step." default answer "" with hidden answer with title "MendKit" with icon caution\' -e \'text returned of result\'\n';

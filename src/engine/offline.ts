@@ -203,7 +203,10 @@ function linuxOfflineInstall(tool: ToolDef, entry: CacheEntry, dir: string): Com
   const f = shq(path.join(dir, entry.file));
   const script =
     entry.installerType === 'linux-apt'
-      ? `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download ${f}/*.deb`
+      ? // apt takes a package it knows from its own download folder, not from the path it was given, so with
+        // --no-download it reported "Unable to fetch some archives". Copying the saved files there first works
+        // whether or not apt's package lists know them, and leaves the cache folder (maybe a USB stick) untouched.
+        `mkdir -p /var/cache/apt/archives && cp ${f}/*.deb /var/cache/apt/archives/ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download ${f}/*.deb`
       : entry.installerType === 'linux-dnf'
         ? `dnf install -y --disablerepo='*' ${f}/*.rpm`
         : `pacman -U --noconfirm --needed ${f}/*.pkg.tar.*`;

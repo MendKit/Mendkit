@@ -3,11 +3,11 @@ import * as os from 'os';
 import { ChildProcess, execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { currentPlatform, loadCatalog, onPath } from '../engine/catalog';
+import { currentPlatform, loadCatalog, onPath, withToolPaths } from '../engine/catalog';
 import { directToolDirs, Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
 import { EngineEvent, Level, RunSummary, StepResult, ToolDef } from '../engine/types';
 import { publisherDownload, publisherInstall } from '../engine/publisher';
-import { AppUpdate, parseWingetUpgrade, parseBrewOutdated, appUpdateCommands } from '../engine/appupdates';
+import { AppUpdate, parseWingetUpgrade, parseBrewOutdated, appUpdateCommands, updateCategoriesFor, updateSteps, MAC_ASKPASS_SCRIPT } from '../engine/appupdates';
 import { AppList, bookmarksToHtml, installPlan, loadApps, normalizeAppList, registerMozillaProfiles } from '../engine/apps';
 import { detectApps } from './apps';
 import { advise } from '../engine/advisor';
@@ -82,15 +82,9 @@ function createWindow(): void {
  * How admin steps get root on macOS and Linux: one shell per run, started through the system's own
  * password prompt (polkit on Linux, a macOS dialog through sudo's askpass hook). Windows uses UAC instead.
  */
-/** The Mac password dialog sudo shows through its askpass hook. Homebrew uses it too, so app updates
- * that install a .pkg (Zoom, Teams and others) can ask for the password instead of failing without a terminal. */
 function macAskpass(): string {
   const askpass = path.join(app.getPath('userData'), 'askpass.sh');
-  fs.writeFileSync(
-    askpass,
-    '#!/bin/sh\n/usr/bin/osascript -e \'display dialog "MendKit needs your Mac password to finish this step." default answer "" with hidden answer with title "MendKit" with icon caution\' -e \'text returned of result\'\n',
-    { mode: 0o700 },
-  );
+  fs.writeFileSync(askpass, MAC_ASKPASS_SCRIPT, { mode: 0o700 });
   return askpass;
 }
 
@@ -809,30 +803,7 @@ function registerIpc(): void {
 
   // ----- Updates: OS, apps and drivers in one place -----
   // Each category maps to existing catalog commands; categories whose commands are missing are dropped.
-  type UpCat = { id: string; name: string; description: string; refresh?: string; check?: string; install?: string; installLabel?: string; openWindowsUpdate?: boolean; choose?: boolean };
-  const updateCategoriesAll: Record<string, UpCat[]> = {
-    win32: [
-      { id: 'windows', name: 'Windows and driver updates', description: 'Security fixes, feature updates and manufacturer drivers come through Windows Update.', openWindowsUpdate: true },
-      { id: 'apps', name: 'App updates', description: 'Check lists every program with an update. Tick the ones to update, or update them all.', check: 'app-updates-list', install: 'app-updates-install', choose: true },
-      { id: 'driver-backup', name: 'Back up installed drivers', description: 'Copies every third-party driver to Public Documents before a reinstall or a risky driver update.', install: 'driver-backup', installLabel: 'Back up drivers' },
-    ],
-    darwin: [
-      { id: 'macos', name: 'macOS updates', description: 'System and security updates from Apple.', check: 'os-updates-list', install: 'os-updates-install' },
-      { id: 'apps', name: 'App updates (Homebrew)', description: 'Check lists every Homebrew app with an update. Tick the ones to update, or update them all.', refresh: 'brew-update', check: 'brew-outdated', install: 'brew-upgrade', choose: true },
-    ],
-    linux: [
-      { id: 'system', name: 'System updates', description: 'Updates every package on the system.', refresh: 'apt-update', check: 'apt-updates-list', install: 'apt-upgrade' },
-      { id: 'system', name: 'System updates', description: 'Updates every package on the system.', check: 'dnf-updates-list', install: 'dnf-upgrade' },
-      { id: 'system', name: 'System updates', description: 'Updates every package on the system.', check: 'pacman-updates-list', install: 'pacman-upgrade' },
-      { id: 'system', name: 'System updates', description: 'Updates every package on the system.', check: 'zypper-updates-list', install: 'zypper-upgrade' },
-      { id: 'flatpak', name: 'Flatpak app updates', description: 'Updates apps installed through Flatpak.', install: 'flatpak-update' },
-      { id: 'firmware', name: 'Firmware updates', description: 'BIOS, SSD and device firmware from the maker, through fwupd.', refresh: 'fwupd-refresh', check: 'fwupd-list', install: 'fwupd-update' },
-    ],
-  };
-  const has = (id?: string) => !id || catalog.commands.has(id);
-  const updateCategories = (updateCategoriesAll[catalog.platform] ?? []).filter(
-    (c) => c.openWindowsUpdate || ((!c.check || has(c.check)) && (!c.install || has(c.install)) && (c.check ? has(c.check) : has(c.install))),
-  );
+  const updateCategories = updateCategoriesFor(catalog.platform, (id) => catalog.commands.has(id));
   // Commands the Updates screen is allowed to run, so it bypasses the Technician-only gate safely.
   const updateCommandIds = new Set(updateCategories.flatMap((c) => [c.refresh, c.check, c.install].filter((x): x is string => !!x && catalog.commands.has(x))));
 
@@ -860,10 +831,7 @@ function registerIpc(): void {
   ipcMain.handle('run-update', (_e, catId: string, action: string) => {
     const cat = updateCategories.find((c) => c.id === String(catId));
     if (!cat) throw new Error('Unknown update category');
-    const ids =
-      action === 'check'
-        ? [cat.refresh, cat.check].filter((x): x is string => !!x && updateCommandIds.has(x) && has(x))
-        : [cat.refresh && has(cat.refresh) ? cat.refresh : undefined, cat.install].filter((x): x is string => !!x && updateCommandIds.has(x));
+    const ids = updateSteps(cat, action === 'check' ? 'check' : 'install', (id) => updateCommandIds.has(id));
     if (!ids.length) throw new Error('Nothing to run for this category');
     const title = action === 'check' ? `Check ${cat.name.toLowerCase()}` : `Install ${cat.name.toLowerCase()}`;
     return engine.runCommands(`update-${cat.id}-${action}`, title, ids, { elevated: isElevated() });
@@ -918,7 +886,7 @@ if (process.platform === 'win32') delete process.env.PSModulePath;
 
 app.whenReady().then(() => {
   // Apps started from the Finder or a desktop menu get a short PATH that misses Homebrew and local tools.
-  if (process.platform !== 'win32') process.env.PATH = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/sbin', '/sbin'].filter(Boolean).join(':');
+  if (process.platform !== 'win32') process.env.PATH = withToolPaths(process.env.PATH);
   logDir = path.join(app.getPath('userData'), 'logs');
   settingsFile = path.join(app.getPath('userData'), 'settings.json');
   fs.mkdirSync(logDir, { recursive: true });

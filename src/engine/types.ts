@@ -19,6 +19,8 @@ export interface CommandDef {
   exec: string;
   args: string[];
   admin: boolean;
+  /** Only looks: changes nothing on the computer. The real-machine checks in CI run every one of these. */
+  readOnly?: boolean;
   /** A program that must be installed for this command to exist on this computer (apt-get, brew, ...). */
   requires?: string;
   heavy?: boolean;

@@ -1,9 +1,12 @@
 name: Linux distributions
 # Runs MendKit's Linux checks inside real distributions: shell syntax with each one's own /bin/sh,
-# package manager detection, and the read-only commands. Runs on every change to the definitions or engine.
+# package manager detection, every read-only command, the Updates screen's checks, and real tool installs
+# through each distribution's package manager. On GitHub's Ubuntu machine it also goes through MendKit's
+# root shell, installs and updates a Flatpak app, and installs the .deb and uses the installed app.
+# Runs on every change to the definitions or engine.
 on:
   push:
-    paths: ['definitions/**', 'src/**', '.github/workflows/linux-distros.yml', '.github/scripts/*linux-repos.sh']
+    paths: ['definitions/**', 'src/**', 'package.json', '.github/workflows/linux-distros.yml', '.github/scripts/*linux-repos.sh']
   pull_request:
     paths: ['definitions/**', 'src/**']
   workflow_dispatch:
@@ -38,6 +41,56 @@ jobs:
       - name: Check MendKit's Linux commands on this distribution
         shell: sh
         run: node dist/scripts/distro-check.js
+      - name: Use MendKit on this distribution (read-only commands, update checks, tool installs, offline cache)
+        shell: sh
+        run: node dist/scripts/linux-check.js
+
+  # A whole Ubuntu machine with systemd, snap and a normal user: admin steps go through MendKit's root shell.
+  ubuntu-machine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npx tsc -p tsconfig.json
+      - name: Use MendKit as a normal user (read-only commands, update checks, tool installs, offline cache)
+        run: node dist/scripts/linux-check.js
+      - name: Flatpak (turn on Flathub, install an app, update an old version of it, remove it)
+        run: sudo env "PATH=$PATH" CI=true node dist/scripts/linux-check.js --flatpak
+
+  # The .deb a customer installs: built, installed with apt, started on a display and used through its own screens.
+  installed-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npx tsc -p tsconfig.json
+      - name: Build the .deb
+        run: npx electron-builder --linux deb --x64 --publish never
+      - name: Install it with apt, as a customer does
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ./release/MendKit-*-amd64.deb xvfb
+          dpkg -s mendkit | grep -E '^(Version|Status)'
+      - name: Start the installed app and use it
+        run: |
+          # A desktop login has a systemd session for the user; give this machine one too.
+          sudo loginctl enable-linger "$USER" || true
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          [ -S "$XDG_RUNTIME_DIR/bus" ] && export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          xvfb-run -a node dist/scripts/packaged-check.js /opt/MendKit/mendkit
 
   # The apt and dnf/zypper repositories: build them from test packages with a throwaway key, then install
   # through each distribution's own package manager with signature checks on.
