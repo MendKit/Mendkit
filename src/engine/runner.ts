@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { exitCodeLabel, explainFailure, withReason } from './failures';
 import { Catalog, CommandDef, EngineEvent, PackageManager, RecipeStep, RunKind, RunOptions, RunSummary, StepResult, StepStatus, ToolDef } from './types';
 
 function expandEnv(s: string): string {
@@ -14,7 +15,7 @@ function stamp(d = new Date()): string {
 }
 
 /** Turns a step's raw result into a plain-language line for the Simple mode results screen. */
-export function friendlyFor(def: CommandDef, status: StepStatus, output: string): StepResult['friendly'] {
+export function friendlyFor(def: CommandDef, status: StepStatus, output: string, exitCode: number | null = null): StepResult['friendly'] {
   const f = def.friendly;
   const title = f?.title ?? def.name;
   if (status === 'needs-admin') return { level: 'skipped', title, message: 'Skipped. This step needs MendKit to be restarted as administrator.' };
@@ -25,7 +26,10 @@ export function friendlyFor(def: CommandDef, status: StepStatus, output: string)
     if (m) return { level: n.level, title, message: n.message.replace(/\$(\d)/g, (_x, d) => (m[Number(d)] ?? '').trim()) };
   }
   if (status === 'ok') return { level: 'good', title, message: f?.ok ?? 'Completed.' };
-  return { level: 'problem', title, message: f?.problem ?? 'This step reported a problem.' };
+  // No note of the step's own matched: look the exit code and output up among the well-known failures.
+  const problem = f?.problem ?? 'This step reported a problem.';
+  const why = explainFailure(output, exitCode, { exec: def.exec, args: def.args });
+  return why ? { level: why.level, title, message: withReason(problem, why) } : { level: 'problem', title, message: problem };
 }
 
 export type StepAction = (write: (text: string) => void) => Promise<{ ok: boolean; note?: string }>;
@@ -249,10 +253,11 @@ export class Engine extends EventEmitter {
         } else {
           raw = action ? await this.act(def, action, write) : await this.exec(def, write);
         }
-        const result: StepResult = { ...raw, friendly: friendlyFor(def, raw.status, stepOutput) };
+        const result: StepResult = { ...raw, friendly: friendlyFor(def, raw.status, stepOutput, raw.exitCode) };
         results.push(result);
         this.send({ type: 'step-end', index: i, result });
         write(`Result: ${result.status}${result.exitCode !== null ? ` (exit code ${result.exitCode})` : ''}${result.note ? ` - ${result.note}` : ''}\n`);
+        if (result.status === 'failed') write(`What this means: ${result.friendly.message}\n`);
 
         if (result.status === 'cancelled') {
           outcome = 'cancelled';
@@ -328,7 +333,7 @@ export class Engine extends EventEmitter {
     if (timedOut) return { ...base, status: 'failed', note: `Took longer than ${def.timeoutMinutes} minutes and was stopped` };
     if (code === 127) return { ...base, status: 'error', note: 'Program not found on this computer' };
     const ok = (def.okExitCodes ?? [0]).includes(code);
-    return { ...base, status: ok ? 'ok' : 'failed', note: ok ? undefined : def.exitNotes?.[String(code)] ?? `Exit code ${code}` };
+    return { ...base, status: ok ? 'ok' : 'failed', note: ok ? undefined : def.exitNotes?.[String(code)] ?? exitCodeLabel(code) };
   }
 
   private async act(def: CommandDef, action: StepAction, write: (t: string) => void): Promise<Omit<StepResult, 'friendly'>> {
@@ -388,7 +393,7 @@ export class Engine extends EventEmitter {
         if (this.cancelled) return resolve(done('cancelled', code));
         if (timedOut) return resolve(done('failed', code, `Took longer than ${def.timeoutMinutes} minutes and was stopped`));
         const ok = (def.okExitCodes ?? [0]).includes(code ?? -1);
-        resolve(done(ok ? 'ok' : 'failed', code, ok ? undefined : def.exitNotes?.[String(code)] ?? `Exit code ${code}`));
+        resolve(done(ok ? 'ok' : 'failed', code, ok ? undefined : def.exitNotes?.[String(code)] ?? exitCodeLabel(code)));
       });
     });
   }
@@ -510,7 +515,7 @@ export function toolCommand(tool: ToolDef, action: 'install' | 'remove', manager
             { pattern: 'MK_DIRECT_OK', level: 'good', message: `${tool.name} was installed from the publisher's own download (winget's copy was out of date). It is in the Start menu.` },
             { pattern: 'MK_GONE', level: 'problem', message: `The publisher has removed the download that winget's catalog lists for ${tool.name}, and the catalog has not caught up yet. Try again in a day or two, or download it from the publisher's website${tool.windowsDownload ? ` (${tool.windowsDownload.sources[0].page})` : ''}.` },
           ]
-        : [],
+        : [{ pattern: 'No installed package found|is not installed|not installed, so not removed|target not found|No such keg|No packages? (marked for removal|to remove)', level: 'good', message: `${tool.name} was not installed, so there was nothing to remove.` }],
     },
   };
 }

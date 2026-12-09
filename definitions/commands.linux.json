@@ -16,7 +16,24 @@
   "friendly": {
    "title": "Safety snapshot",
    "ok": "A system snapshot was saved, so today's changes can be undone.",
-   "problem": "A snapshot could not be saved. Timeshift may not be set up yet."
+   "problem": "A snapshot could not be saved. Timeshift may not be set up yet.",
+   "notes": [
+    {
+     "pattern": "Another instance of (this application|timeshift) is running",
+     "level": "attention",
+     "message": "Timeshift is already open or busy. Close it, or wait for it to finish, then try again."
+    },
+    {
+     "pattern": "Select backup device|backup device (is )?not (selected|specified|available)|Snapshot device (is )?not (selected|available)|First run",
+     "level": "attention",
+     "message": "Timeshift has not been set up yet. Open Timeshift once, choose the drive to keep snapshots on, then try again."
+    },
+    {
+     "pattern": "not enough (free |disk )?space|does not have enough space|No space left",
+     "level": "problem",
+     "message": "The drive that holds the snapshots is full. Open Timeshift and make room on that drive or choose a bigger one, then try again."
+    }
+   ]
   }
  },
  {
@@ -84,6 +101,11 @@
      "pattern": "FAILED|FAILING_NOW",
      "level": "problem",
      "message": "A drive is reporting a problem. Back up your important files as soon as you can."
+    },
+    {
+     "pattern": "Unknown USB bridge|Unable to detect device type",
+     "level": "info",
+     "message": "A drive is connected through a USB adapter that does not pass its health information on. Connect the drive directly to read it."
     }
    ]
   }
@@ -195,7 +217,14 @@
   "friendly": {
    "title": "Package lists",
    "ok": "Package lists are up to date.",
-   "problem": "Package lists could not be refreshed. Check the internet connection."
+   "problem": "Package lists could not be refreshed. Check the internet connection.",
+   "notes": [
+    {
+     "pattern": "NO_PUBKEY|EXPKEYSIG|is not signed|does not have a Release file",
+     "level": "attention",
+     "message": "Some software sources are broken (gone, moved, or with an expired key), so their packages cannot be updated. Run \"Turn off broken software sources\" to set them aside, then refresh again."
+    }
+   ]
   }
  },
  {
@@ -592,7 +621,14 @@
   "friendly": {
    "title": "SSD trim",
    "ok": "SSDs were trimmed.",
-   "problem": "SSD trim could not run."
+   "problem": "SSD trim could not run.",
+   "notes": [
+    {
+     "pattern": "discard operation is not supported",
+     "level": "info",
+     "message": "This drive does not support trim (it is a hard disk, or sits behind a USB adapter), so there is nothing to do."
+    }
+   ]
   }
  },
  {
@@ -626,7 +662,14 @@
   "friendly": {
    "title": "Website address cache",
    "ok": "The saved website address cache was cleared.",
-   "problem": "The website address cache could not be cleared."
+   "problem": "The website address cache could not be cleared.",
+   "notes": [
+    {
+     "pattern": "resolve1|systemd-resolved|Failed to flush caches",
+     "level": "info",
+     "message": "This system does not keep a website address cache of this kind, so there is nothing to clear."
+    }
+   ]
   }
  },
  {
@@ -1022,6 +1065,11 @@
    "problem": "The speed test could not run.",
    "notes": [
     {
+     "pattern": "SPEED_FAIL",
+     "level": "problem",
+     "message": "The speed test could not reach its server. Check the internet connection (run Network check), then try again."
+    },
+    {
      "pattern": "Download speed: ([\\d.,]+) Mbps",
      "level": "info",
      "message": "Download speed is about $1 Mbps."
@@ -1163,7 +1211,24 @@
   "friendly": {
    "title": "Firmware updates",
    "ok": "Firmware updates were installed. Restart the computer to finish.",
-   "problem": "Firmware updates could not be installed."
+   "problem": "Firmware updates could not be installed.",
+   "notes": [
+    {
+     "pattern": "not on AC power|battery (level )?(is )?too low|AC power is required",
+     "level": "attention",
+     "message": "Plug in the charger first. Firmware is only updated on mains power, so a flat battery cannot interrupt it."
+    },
+    {
+     "pattern": "UEFI capsule updates not available or enabled",
+     "level": "attention",
+     "message": "Firmware updates are switched off in this computer's firmware settings. Turn on \"UEFI capsule update\" (sometimes called Windows UEFI firmware update) there, then try again."
+    },
+    {
+     "pattern": "No updatable devices|No hardware detected with firmware update capability",
+     "level": "info",
+     "message": "This computer's maker does not publish firmware updates for Linux, so there is nothing to install."
+    }
+   ]
   }
  },
  {
@@ -1525,6 +1590,11 @@
      "pattern": "All the available drivers are already installed",
      "level": "good",
      "message": "The recommended drivers were already installed."
+    },
+    {
+     "pattern": "No drivers found",
+     "level": "info",
+     "message": "There are no extra drivers for this computer. It already uses the ones built in to Linux."
     }
    ]
   },
@@ -1606,6 +1676,11 @@
    "problem": "The firmware could not be installed.",
    "notes": [
     {
+     "pattern": "NO_PACKAGE_MANAGER",
+     "level": "problem",
+     "message": "MendKit does not know this distribution's package manager, so it could not install this. Install it with the distribution's own software app instead."
+    },
+    {
      "pattern": "NEEDS_NONFREE",
      "level": "attention",
      "message": "On Debian, turn on the \"non-free-firmware\" component in Software & Updates first, then run this again."
@@ -1658,6 +1733,11 @@
      "pattern": "Found Windows|Windows Boot Manager",
      "level": "good",
      "message": "Windows was found and is in the startup menu."
+    },
+    {
+     "pattern": "grub-probe: error|cannot find a (device|GRUB drive)|failed to get canonical path",
+     "level": "problem",
+     "message": "The startup menu tool could not read the disks. If the computer was started from a live USB, use \"Repair a system that will not start\" in Tools instead."
     }
    ]
   }
@@ -1700,7 +1780,19 @@
   "friendly": {
    "title": "Startup files",
    "ok": "The startup files were rebuilt.",
-   "problem": "The startup files could not be rebuilt."
+   "problem": "The startup files could not be rebuilt.",
+   "notes": [
+    {
+     "pattern": "NO_TOOL",
+     "level": "problem",
+     "message": "No tool for rebuilding the startup files was found on this distribution, so nothing was changed."
+    },
+    {
+     "pattern": "No space left on device",
+     "level": "problem",
+     "message": "The startup area (/boot) is full, usually with old kernels. Run Standard service (it removes old kernels), then rebuild again."
+    }
+   ]
   },
   "heavy": true
  },
@@ -1836,7 +1928,14 @@
   "friendly": {
    "title": "HP printer drivers",
    "ok": "HP's drivers are installed. Open \"HP Device Manager\" or run hp-setup to add the printer.",
-   "problem": "HP's drivers could not be installed."
+   "problem": "HP's drivers could not be installed.",
+   "notes": [
+    {
+     "pattern": "NO_PACKAGE_MANAGER",
+     "level": "problem",
+     "message": "MendKit does not know this distribution's package manager, so it could not install this. Install it with the distribution's own software app instead."
+    }
+   ]
   }
  },
  {
@@ -1885,6 +1984,11 @@
    "ok": "Scanner support is installed.",
    "problem": "Set up scanners did not work.",
    "notes": [
+    {
+     "pattern": "NO_PACKAGE_MANAGER",
+     "level": "problem",
+     "message": "MendKit does not know this distribution's package manager, so it could not install this. Install it with the distribution's own software app instead."
+    },
     {
      "pattern": "device `",
      "level": "good",
@@ -2065,7 +2169,14 @@
   "friendly": {
    "title": "Firewall",
    "ok": "The firewall is on.",
-   "problem": "The firewall could not be turned on."
+   "problem": "The firewall could not be turned on.",
+   "notes": [
+    {
+     "pattern": "problem running (ip6?tables|ufw-init)|Couldn't determine iptables version",
+     "level": "problem",
+     "message": "The firewall could not start because the running system is missing a part it needs, often after an update that is waiting for a restart. Restart the computer, then try again."
+    }
+   ]
   }
  },
  {
