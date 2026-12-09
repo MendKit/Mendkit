@@ -61,6 +61,11 @@
    "problem": "The quick check could not finish.",
    "notes": [
     {
+     "pattern": "cannot be repaired|not repairable",
+     "level": "problem",
+     "message": "Windows system files are too damaged to repair in place. Back up important files; a technician can then reinstall Windows over itself, which keeps files and apps."
+    },
+    {
      "pattern": "repairable",
      "level": "attention",
      "message": "Windows has some damaged system files. They can be repaired."
@@ -87,6 +92,11 @@
    "problem": "The full scan could not finish.",
    "notes": [
     {
+     "pattern": "cannot be repaired|not repairable",
+     "level": "problem",
+     "message": "Windows system files are too damaged to repair in place. Back up important files; a technician can then reinstall Windows over itself, which keeps files and apps."
+    },
+    {
      "pattern": "repairable",
      "level": "attention",
      "message": "The full scan found damaged system files that can be repaired."
@@ -110,7 +120,29 @@
   "friendly": {
    "title": "Windows system files: repair",
    "ok": "Windows system files were checked and repaired where needed.",
-   "problem": "Windows could not finish repairing its system files. A technician should take a look."
+   "problem": "Windows could not finish repairing its system files. A technician should take a look.",
+   "notes": [
+    {
+     "pattern": "source files could not be found|0x800f081f",
+     "level": "problem",
+     "message": "Windows could not find clean copies of its system files to repair from. Connect to the internet (they come from Windows Update), run \"Updates will not install\", then run this repair again."
+    },
+    {
+     "pattern": "0x800f0906|source files could not be downloaded",
+     "level": "problem",
+     "message": "Windows could not download clean copies of its system files. Check the internet connection, then run this repair again."
+    },
+    {
+     "pattern": "Error: 1726",
+     "level": "attention",
+     "message": "The repair stopped part-way because a Windows service dropped out. Run it again; it usually works the second time."
+    },
+    {
+     "pattern": "cannot be repaired|not repairable",
+     "level": "problem",
+     "message": "Windows system files are too damaged to repair in place. Back up important files; a technician can then reinstall Windows over itself, which keeps files and apps."
+    }
+   ]
   }
  },
  {
@@ -129,6 +161,26 @@
    "ok": "System files were checked.",
    "problem": "The system file check could not finish.",
    "notes": [
+    {
+     "pattern": "system repair pending which requires reboot",
+     "level": "attention",
+     "message": "Windows has a repair or update waiting for a restart, so the check could not run. Restart the computer, then run it again."
+    },
+    {
+     "pattern": "could not start the repair service",
+     "level": "problem",
+     "message": "The Windows service that repairs system files would not start. Restart the computer, then run the check again."
+    },
+    {
+     "pattern": "could not perform the requested operation",
+     "level": "problem",
+     "message": "The system file check was blocked part-way. Restart the computer and run it again; if it repeats, run the disk check, then try it in Safe Mode."
+    },
+    {
+     "pattern": "must be an administrator",
+     "level": "attention",
+     "message": "The system file check needs administrator rights. On the Dashboard, click Restart as administrator, then try again."
+    },
     {
      "pattern": "did not find any integrity violations",
      "level": "good",
@@ -181,7 +233,39 @@
   "friendly": {
    "title": "Disk check",
    "ok": "The disk was scanned and no file system problems were found.",
-   "problem": "The disk check found problems with the file system. A repair may be needed."
+   "problem": "The disk check found problems with the file system. A repair may be needed.",
+   "notes": [
+    {
+     "pattern": "must be fixed offline|chkdsk /spotfix|queued for offline",
+     "level": "attention",
+     "message": "The disk check found problems that can only be repaired while Windows is not running. Back up important files, then restart the computer; Windows repairs the drive as it starts."
+    },
+    {
+     "pattern": "all fixed online|were fixed online",
+     "level": "attention",
+     "message": "The disk check found file system problems and repaired them. If this keeps happening, check the drive health."
+    },
+    {
+     "pattern": "found no problems",
+     "level": "good",
+     "message": "The disk was scanned and no file system problems were found."
+    },
+    {
+     "pattern": "file system is RAW",
+     "level": "problem",
+     "message": "Windows cannot read the layout of this drive. Do not format it. If its files matter, stop using the drive and use Recover deleted files in MendKit's Tools, or ask a technician."
+    },
+    {
+     "pattern": "Cannot open volume for direct access|Cannot lock current drive",
+     "level": "attention",
+     "message": "The drive was in use and could not be checked. Restart the computer and run the check again."
+    },
+    {
+     "pattern": "Access Denied|do not have sufficient privileges",
+     "level": "attention",
+     "message": "The disk check needs administrator rights. On the Dashboard, click Restart as administrator, then try again."
+    }
+   ]
   }
  },
  {
@@ -197,7 +281,14 @@
   "friendly": {
    "title": "Virus definitions",
    "ok": "Microsoft Defender has the latest virus definitions.",
-   "problem": "Virus definitions could not be updated. Check the internet connection."
+   "problem": "Virus definitions could not be updated. Check the internet connection.",
+   "notes": [
+    {
+     "pattern": "800106ba",
+     "level": "attention",
+     "message": "Microsoft Defender is turned off, usually because another antivirus is installed and doing the job. If that antivirus is up to date, nothing needs fixing."
+    }
+   ]
   }
  },
  {
@@ -219,7 +310,24 @@
   "friendly": {
    "title": "Virus scan",
    "ok": "The quick virus scan found no threats.",
-   "problem": "The virus scan found something or could not finish. Open Windows Security to see the details."
+   "problem": "The virus scan found something or could not finish. Open Windows Security to see the details.",
+   "notes": [
+    {
+     "pattern": "800106ba",
+     "level": "attention",
+     "message": "Microsoft Defender is turned off, usually because another antivirus is installed and doing the job. If that antivirus is up to date, nothing needs fixing."
+    },
+    {
+     "pattern": "found no threats",
+     "level": "good",
+     "message": "The quick virus scan found no threats."
+    },
+    {
+     "pattern": "found (\\d+) threats?",
+     "level": "problem",
+     "message": "The quick scan found $1 threats. Open Windows Security, Virus & threat protection, Protection history, to see what was found and check each one was dealt with."
+    }
+   ]
   }
  },
  {
@@ -292,7 +400,14 @@
   "friendly": {
    "title": "Network reset (TCP/IP)",
    "ok": "Network settings were reset. Restart the computer to finish.",
-   "problem": "Network settings could not be fully reset."
+   "problem": "Network settings could not be fully reset.",
+   "notes": [
+    {
+     "pattern": "OK![\\s\\S]*failed\\.\\s*Access is denied|failed\\.\\s*Access is denied[\\s\\S]*OK!",
+     "level": "attention",
+     "message": "Network settings were reset. Windows protects one item and always reports it as refused; that is normal. Restart the computer to finish."
+    }
+   ]
   }
  },
  {
@@ -342,7 +457,14 @@
   "friendly": {
    "title": "App updates",
    "ok": "App updates were installed.",
-   "problem": "Some app updates could not be installed."
+   "problem": "Some app updates could not be installed.",
+   "notes": [
+    {
+     "pattern": "Installer failed with exit code|hash does not match|install technology is different|package\\(s\\) (have|has) .*(failed|pins?)",
+     "level": "attention",
+     "message": "Some apps were updated and some were not. Open Updates in MendKit and update the remaining apps one at a time; each one then says why it failed and what to do."
+    }
+   ]
   }
  },
  {
@@ -392,7 +514,14 @@
   "friendly": {
    "title": "Battery",
    "ok": "A battery report was saved.",
-   "problem": "This computer has no battery to report on, or the report could not be saved."
+   "problem": "This computer has no battery to report on, or the report could not be saved.",
+   "notes": [
+    {
+     "pattern": "Unable to perform operation|0x10d2",
+     "level": "problem",
+     "message": "Windows could not build the battery report. Restart the computer and try again; on a desktop computer there is no battery to report on."
+    }
+   ]
   }
  },
  {
@@ -827,6 +956,11 @@
    "problem": "The speed test could not run.",
    "notes": [
     {
+     "pattern": "SPEED_FAIL",
+     "level": "problem",
+     "message": "The speed test could not reach its server. Check the internet connection (run Network check), then try again."
+    },
+    {
      "pattern": "Download speed: ([\\d.,]+) Mbps",
      "level": "info",
      "message": "Download speed is about $1 Mbps."
@@ -981,6 +1115,11 @@
    "ok": "The drivers were backed up.",
    "problem": "The drivers could not be backed up.",
    "notes": [
+    {
+     "pattern": "DRIVERS_SAVED: 0 in",
+     "level": "problem",
+     "message": "No drivers could be saved. Check there is free space on the Windows drive. On the Dashboard, click Restart as administrator, then try again."
+    },
     {
      "pattern": "DRIVERS_SAVED: (\\d+) in (.+)",
      "level": "good",

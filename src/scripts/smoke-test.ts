@@ -22,6 +22,7 @@ import { cpuLikelySupported, upgradePlan, UpgradeFacts } from '../engine/upgrade
 import * as phone from '../engine/phone';
 import { addSnapshot, HealthSnapshot, healthTrends, slopePerDay } from '../engine/history';
 import { compareSpeed, speedScore } from '../engine/speed';
+import { testFailures } from './failures-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -297,6 +298,9 @@ async function main(): Promise<void> {
     const c = loadCatalog(defs, p, () => true); // every command, whatever is installed here
     console.log(`${p}: ${c.commands.size} commands, ${c.recipes.length} recipes, ${c.tools.length} tools OK`);
   }
+
+  // Failures are explained in plain words: the shared list of codes and phrases, and how the runner uses it.
+  await testFailures(path.join(defs, '..'));
 
   // 2. Run the read-only Health report on this machine, without admin rights.
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-test-'));

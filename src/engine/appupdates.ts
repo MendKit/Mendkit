@@ -142,7 +142,8 @@ function wingetNotes(n: string) {
     { pattern: 'MK_CANCELLED', level: 'attention' as const, message: `The ${n} update was cancelled, usually by clicking No on the Windows permission box.` },
     { pattern: 'MK_STORE_SCAN', level: 'attention' as const, message: `${n} comes from the Microsoft Store, which updates it itself. MendKit asked the Store to fetch its updates now and opened the Store's Downloads page: click Get updates there if it has not started.` },
     { pattern: 'MK_STORE', level: 'attention' as const, message: `${n} comes from the Microsoft Store, which updates it itself. MendKit opened the Store's Downloads page: click Get updates.` },
-    { pattern: 'MK_NOT_ADMIN', level: 'attention' as const, message: `${n} may need administrator rights to update. On the Dashboard, click Restart as administrator, then try again.` },
+    // MK_NOT_ADMIN has no note here: the shared failure list (failures.ts) explains the error code when it knows it,
+    // and falls back to "it may need administrator rights" when it does not.
   ];
 }
 

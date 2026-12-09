@@ -12,7 +12,14 @@
   "friendly": {
    "title": "Safety snapshot",
    "ok": "A local snapshot was saved, so today's changes can be undone.",
-   "problem": "A local snapshot could not be saved."
+   "problem": "A local snapshot could not be saved.",
+   "notes": [
+    {
+     "pattern": "Failed to create local snapshot",
+     "level": "problem",
+     "message": "macOS could not save a snapshot, usually because the disk is nearly full. Free some space (Tools, Free up space), then try again."
+    }
+   ]
   }
  },
  {
@@ -89,7 +96,19 @@
   "friendly": {
    "title": "Disk check",
    "ok": "The startup disk passed verification.",
-   "problem": "The startup disk reported problems. Run First Aid from Disk Utility in Recovery."
+   "problem": "The startup disk reported problems. Run First Aid from Disk Utility in Recovery.",
+   "notes": [
+    {
+     "pattern": "appears to be OK",
+     "level": "good",
+     "message": "The startup disk was checked and appears to be OK."
+    },
+    {
+     "pattern": "found corrupt|needs to be repaired|check exit code is [1-9]",
+     "level": "problem",
+     "message": "The startup disk has file system problems. Back up important files, then start the Mac in Recovery (hold Command R, or the power button on Apple silicon) and run First Aid from Disk Utility."
+    }
+   ]
   }
  },
  {
@@ -107,6 +126,11 @@
    "ok": "macOS was checked for updates.",
    "problem": "macOS updates could not be checked.",
    "notes": [
+    {
+     "pattern": "Can.t connect to the Apple Software Update server|network connection was lost|appears to be offline",
+     "level": "problem",
+     "message": "Apple's update server could not be reached. Check the internet connection, then check again."
+    },
     {
      "pattern": "No new software available",
      "level": "good",
@@ -135,7 +159,29 @@
   "friendly": {
    "title": "macOS updates",
    "ok": "macOS updates were installed. Restart to finish.",
-   "problem": "macOS updates could not be installed."
+   "problem": "macOS updates could not be installed.",
+   "notes": [
+    {
+     "pattern": "Can.t connect to the Apple Software Update server|network connection was lost|appears to be offline",
+     "level": "problem",
+     "message": "Apple's update server could not be reached. Check the internet connection, then try again."
+    },
+    {
+     "pattern": "[Nn]ot enough (free )?(disk )?space",
+     "level": "problem",
+     "message": "There is not enough free space to install the macOS update. Free some space (Tools, Free up space), then try again."
+    },
+    {
+     "pattern": "requires? that you restart|Please restart",
+     "level": "attention",
+     "message": "The updates were installed. Restart the Mac to finish."
+    },
+    {
+     "pattern": "No updates are available|No new software available",
+     "level": "good",
+     "message": "macOS is up to date."
+    }
+   ]
   }
  },
  {
@@ -152,7 +198,14 @@
   "friendly": {
    "title": "Homebrew package list",
    "ok": "Homebrew is up to date.",
-   "problem": "Homebrew could not be refreshed."
+   "problem": "Homebrew could not be refreshed.",
+   "notes": [
+    {
+     "pattern": "fatal: unable to access|Could not resolve host|Failed to connect to",
+     "level": "problem",
+     "message": "Homebrew could not reach its servers. Check the internet connection, then try again."
+    }
+   ]
   }
  },
  {
@@ -171,6 +224,26 @@
    "ok": "Homebrew apps are up to date.",
    "problem": "Homebrew updates could not be checked.",
    "notes": [
+    {
+     "pattern": "fatal: unable to access|Could not resolve host|Failed to connect to",
+     "level": "problem",
+     "message": "Homebrew could not reach its servers. Check the internet connection, then try again."
+    },
+    {
+     "pattern": "not writable by your user|Permission denied @",
+     "level": "problem",
+     "message": "Homebrew cannot write to its own folders, so it could not check for updates. Open Terminal and run: sudo chown -R $(whoami) $(brew --prefix)/* then try again."
+    },
+    {
+     "pattern": "invalid active developer path|Command Line Tools",
+     "level": "problem",
+     "message": "Apple's Command Line Tools are missing or out of date, and Homebrew needs them. Open Terminal, run: xcode-select --install, follow the window that appears, then try again."
+    },
+    {
+     "pattern": "(^|\\n)Error: ",
+     "level": "problem",
+     "message": "Homebrew reported an error while checking for updates. The technician log shows it; running \"Homebrew check\" usually says how to fix it."
+    },
     {
      "pattern": "\\S",
      "level": "attention",
@@ -194,7 +267,14 @@
   "friendly": {
    "title": "App updates (Homebrew)",
    "ok": "Homebrew apps were updated.",
-   "problem": "Some Homebrew apps could not be updated."
+   "problem": "Some Homebrew apps could not be updated.",
+   "notes": [
+    {
+     "pattern": "sudo: a (password|terminal) is required|no tty present",
+     "level": "attention",
+     "message": "Some apps need the Mac's password to update, which MendKit cannot type for you. The other apps were updated. Open Terminal, run: brew upgrade, and enter the password when asked."
+    }
+   ]
   }
  },
  {
@@ -232,7 +312,19 @@
   "friendly": {
    "title": "Homebrew check",
    "ok": "Homebrew was checked.",
-   "problem": "Homebrew could not be checked."
+   "problem": "Homebrew could not be checked.",
+   "notes": [
+    {
+     "pattern": "Your system is ready to brew",
+     "level": "good",
+     "message": "Homebrew is in good order."
+    },
+    {
+     "pattern": "Warning: ",
+     "level": "attention",
+     "message": "Homebrew found things to tidy up. The technician log lists them with the command that fixes each one; most are harmless."
+    }
+   ]
   }
  },
  {
@@ -627,6 +719,11 @@
    "ok": "The speed test finished.",
    "problem": "The speed test could not run.",
    "notes": [
+    {
+     "pattern": "SPEED_FAIL",
+     "level": "problem",
+     "message": "The speed test could not reach its server. Check the internet connection (run Network check), then try again."
+    },
     {
      "pattern": "Download speed: ([\\d.,]+) Mbps",
      "level": "info",
