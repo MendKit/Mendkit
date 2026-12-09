@@ -147,6 +147,17 @@ function wingetNotes(n: string) {
 }
 
 /** One command per chosen app, so one failure does not stop the rest. Ids not on the list are refused. */
+/**
+ * Apps whose installer is a .pkg need the Mac password (sudo asks through MendKit's dialog). When it is
+ * cancelled or typed wrong, Homebrew stops and keeps the old copy; say so instead of "could not be updated".
+ */
+export function brewPasswordNotes(name: string): NonNullable<NonNullable<CommandDef['friendly']>['notes']> {
+  return [
+    { pattern: 'sudo: \\d+ incorrect password attempt', level: 'attention', message: `${name} was not updated: the Mac password was typed wrong three times. Update it again and type the password of an administrator of this Mac.` },
+    { pattern: 'sudo: (no password was provided|a password is required)', level: 'attention', message: `${name} was not updated because the Mac password was not entered. Its installer needs it: update it again and type the password when MendKit asks.` },
+  ];
+}
+
 export function appUpdateCommands(platform: string, chosen: AppUpdate[]): CommandDef[] {
   return chosen
     .filter((u) => SAFE.test(u.id.replace(/^(cask|formula):/, '')))
@@ -155,7 +166,7 @@ export function appUpdateCommands(platform: string, chosen: AppUpdate[]): Comman
       if (platform === 'win32')
         return { ...base, exec: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', wingetUpdateScript(u)], admin: false, friendly: { title: `Update ${u.name}`, ok: `${u.name} was updated to ${u.available}.`, problem: `${u.name} could not be updated.`, notes: wingetNotes(u.name) } };
       const [kind, name] = u.id.split(':');
-      return { ...base, exec: 'brew', args: ['upgrade', ...(kind === 'cask' ? ['--cask'] : []), name], admin: false, requires: 'brew', friendly: { title: `Update ${u.name}`, ok: `${u.name} was updated to ${u.available}.`, problem: `${u.name} could not be updated.`, notes: [{ pattern: 'is running|quit .* before', level: 'attention' as const, message: `${u.name} is open. Quit it (Command Q), then update it again.` }, { pattern: 'already installed', level: 'good' as const, message: `${u.name} is already up to date.` }] } };
+      return { ...base, exec: 'brew', args: ['upgrade', ...(kind === 'cask' ? ['--cask'] : []), name], admin: false, requires: 'brew', friendly: { title: `Update ${u.name}`, ok: `${u.name} was updated to ${u.available}.`, problem: `${u.name} could not be updated.`, notes: [...brewPasswordNotes(u.name), { pattern: 'is running|quit .* before', level: 'attention' as const, message: `${u.name} is open. Quit it (Command Q), then update it again.` }, { pattern: 'already installed', level: 'good' as const, message: `${u.name} is already up to date.` }] } };
     });
 }
 

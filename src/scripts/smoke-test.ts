@@ -573,8 +573,10 @@ async function main(): Promise<void> {
   }
 
   {
-    // Results a technician must be told plainly: a slow line, a speed server that cannot be reached.
+    // Results a technician must be told plainly: a slow line, a speed server that cannot be reached, a
+    // password dialog that was cancelled during a Mac app's update.
     const { friendlyFor } = await import('../engine/runner');
+    const { appUpdateCommands } = await import('../engine/appupdates');
     for (const plat of ['darwin', 'linux']) {
       const st = (JSON.parse(fs.readFileSync(path.join(defs, `commands.${plat}.json`), 'utf8')) as CommandDef[]).find((c) => c.id === 'speed-test')!;
       const say = (status: 'ok' | 'failed', out: string) => friendlyFor(st, status, out);
@@ -585,7 +587,11 @@ async function main(): Promise<void> {
         assert(f.level === 'problem' && f.message !== st.friendly?.problem && /speed test (server|download)/.test(f.message), `speed test failure "${out}" not explained on ${plat}: ${f.message}`);
       }
     }
-    console.log('plain results: slow line, unreachable speed server OK');
+    const up = appUpdateCommands('darwin', [{ id: 'cask:zoom', name: 'zoom', current: '6.1', available: '6.2' }])[0];
+    const cancelled = friendlyFor(up, 'failed', "==> Upgrading zoom\nError: Failure while executing; `/usr/bin/sudo -A -E -- /usr/sbin/installer -pkg Zoom.pkg -target /` exited with 1. Here's the output:\nsudo: no password was provided\nsudo: a password is required\n");
+    assert(cancelled.level === 'attention' && /password was not entered/.test(cancelled.message), `a cancelled password is not explained: ${cancelled.message}`);
+    assert(/typed wrong/.test(friendlyFor(up, 'failed', 'sudo: 3 incorrect password attempts').message), 'a wrong password is not explained');
+    console.log('plain results: slow line, unreachable speed server, cancelled Mac password OK');
   }
 
   {

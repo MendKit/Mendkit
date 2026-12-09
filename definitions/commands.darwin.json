@@ -200,7 +200,19 @@
   "friendly": {
    "title": "App updates (Homebrew)",
    "ok": "Homebrew apps were updated.",
-   "problem": "Some Homebrew apps could not be updated."
+   "problem": "Some Homebrew apps could not be updated.",
+   "notes": [
+    {
+     "pattern": "sudo: \\d+ incorrect password attempt",
+     "level": "attention",
+     "message": "An app was not updated: the Mac password was typed wrong three times. Update again and type the password of an administrator of this Mac."
+    },
+    {
+     "pattern": "sudo: (no password was provided|a password is required)",
+     "level": "attention",
+     "message": "An app whose installer needs the Mac password was not updated, because the password was not entered. Update again and type the password when MendKit asks."
+    }
+   ]
   }
  },
  {

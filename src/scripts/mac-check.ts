@@ -76,6 +76,80 @@ async function previousRelease(kind: 'formula' | 'cask', name: string): Promise<
 
 const TAP = 'mendkit-ci/old';
 
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** A throwaway password, only ever given to root on GitHub's disposable Macs. */
+const CI_PASSWORD = 'mendkit-ci-throwaway';
+
+interface PasswordMode {
+  /** Stands in for MendKit's password dialog: types the password, or presses Cancel. */
+  askpass: string;
+  /** How many times sudo has asked so far. */
+  asked: () => number;
+  cancel: (on: boolean) => void;
+  restore: () => void;
+}
+
+/**
+ * On a customer's Mac, sudo asks for the password and MendKit's dialog answers through SUDO_ASKPASS.
+ * GitHub's Macs let this user run sudo without a password, so that hook is never used there. On those
+ * disposable machines only, sudo is made to ask (for a throwaway root password), and a stand-in for the
+ * dialog answers, or cancels, and records each time it was asked. Returns why it was not done otherwise.
+ */
+function passwordMode(): PasswordMode | string {
+  if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') return 'only done on GitHub\'s disposable Macs';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-pw-'));
+  fs.chmodSync(dir, 0o755);
+  const log = path.join(dir, 'asked.log');
+  const cancelled = path.join(dir, 'cancel');
+  const askpass = path.join(dir, 'askpass.sh');
+  // Pressing Cancel in the real dialog: osascript prints nothing and exits 1.
+  fs.writeFileSync(askpass, `#!/bin/sh\necho "$*" >> ${shq(log)}\nif [ -e ${shq(cancelled)} ]; then echo "execution error: User canceled. (-128)" >&2; exit 1; fi\nprintf '%s\\n' ${shq(CI_PASSWORD)}\n`, { mode: 0o755 });
+  fs.writeFileSync(log, '');
+  const user = os.userInfo().username;
+  const backup = path.join(dir, 'sudoers.orig');
+  const pw = sh('/usr/bin/sudo', ['-n', '/usr/bin/dscl', '.', '-passwd', '/Users/root', CI_PASSWORD]);
+  if (pw.code !== 0) return `root could not be given a password: ${pw.out}${pw.err}`;
+  // Added at the very end, so it is the last rule that matches and wins over the runner's NOPASSWD rule.
+  const lines = ['', '# MendKit CI only: sudo asks for a password, as on a customer Mac', `Defaults:${user} rootpw`, `${user} ALL=(ALL) PASSWD: ALL`];
+  const edit = `set -e; cp -p /etc/sudoers ${shq(backup)}; t=$(mktemp); cat /etc/sudoers > "$t"; printf '%s\\n' ${lines.map(shq).join(' ')} >> "$t"; /usr/sbin/visudo -c -q -f "$t"; cat "$t" > /etc/sudoers; rm -f "$t"`;
+  const ed = sh('/usr/bin/sudo', ['-n', '/bin/sh', '-c', edit]);
+  if (ed.code !== 0) return `sudo could not be made to ask for a password: ${ed.out}${ed.err}`;
+  const asked = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+  const restore = () => {
+    fs.rmSync(cancelled, { force: true });
+    const r = sh('/usr/bin/sudo', ['-A', '/bin/sh', '-c', `cat ${shq(backup)} > /etc/sudoers`], { env: { ...process.env, SUDO_ASKPASS: askpass } });
+    if (r.code !== 0 || sh('/usr/bin/sudo', ['-n', 'true']).code !== 0) fail(`the runner's sudo settings could not be put back: ${r.out}${r.err}`);
+  };
+  sh('/usr/bin/sudo', ['-K']);
+  const n = sh('/usr/bin/sudo', ['-n', 'true']);
+  if (n.code === 0) {
+    restore();
+    return `sudo still asks for no password:\n${sh('/usr/bin/sudo', ['-n', '-l']).out}`;
+  }
+  const a = sh('/usr/bin/sudo', ['-A', 'true'], { env: { ...process.env, SUDO_ASKPASS: askpass } });
+  if (a.code !== 0 || asked() !== 1) {
+    restore();
+    return `sudo did not take the password through the askpass hook (exit ${a.code}, asked ${asked()} times): ${a.err}`;
+  }
+  sh('/usr/bin/sudo', ['-K']);
+  console.log(`  sudo now asks ${user} for a password, as on a customer's Mac; a stand-in for MendKit's dialog answers`);
+  return { askpass, asked, cancel: (on) => (on ? fs.writeFileSync(cancelled, '') : fs.rmSync(cancelled, { force: true })), restore };
+}
+
+/** The installer receipts a .pkg app leaves (its uninstall pkgutil ids) that are present now. */
+function receipts(name: string): string[] {
+  const r = brew(['info', '--cask', '--json=v2', name]);
+  let ids: string[] = [];
+  try {
+    const art = (JSON.parse(r.out).casks?.[0]?.artifacts ?? []) as Record<string, unknown>[];
+    for (const a of art) for (const u of (a.uninstall ?? []) as { pkgutil?: string | string[] }[]) ids = ids.concat(u?.pkgutil ?? []);
+  } catch {
+    /* none */
+  }
+  return ids.filter((id) => /^[\w.-]+$/.test(id) && sh('pkgutil', ['--pkg-info', id]).code === 0);
+}
+
 /**
  * Installs the previous release of the first candidate that works, from a throwaway tap. Once the tap is
  * removed again, Homebrew measures the installed copy against its normal catalog and sees it as out of date.
@@ -265,30 +339,101 @@ async function main() {
   }
   const versions = (o: Old) => brew(['list', o.kind === 'cask' ? '--cask' : '--formula', '--versions', o.name]).out.trim();
 
-  // One at a time: the chosen one must end up to date, the others exactly as they were.
-  const order = [cask, pkg, formula].filter((o): o is Old => !!o && !!find(o, list));
-  for (let i = 0; i < order.length; i++) {
-    const o = order[i];
-    const u = find(o, list)!;
-    const others = order.slice(i + 1);
-    const before = others.map(versions);
-    const t0 = Date.now();
-    const s = await runDefs(eng, out, `Update ${o.name}`, appUpdateCommands('darwin', [u]), opts);
-    if (s.steps.length !== 1) fail(`choosing ${o.name} gave ${s.steps.length} steps`);
-    const after = listNow();
-    if (find(o, after)) fail(`${o.name} is still on the update list after its update (${versions(o)})`);
-    else if (s.steps[0]?.status === 'ok') console.log(`  ${o.name} is now ${versions(o)} (${Math.round((Date.now() - t0) / 1000)}s)`);
-    if (!new RegExp(`\\b${u.available.split(/[,_]/)[0].replace(/[.+]/g, '\\$&')}`).test(versions(o))) fail(`${o.name} should be at ${u.available} but Homebrew says: ${versions(o)}`);
-    others.forEach((x, n) => {
-      if (versions(x) !== before[n] || !find(x, after)) fail(`updating ${o.name} also changed ${x.name}: ${before[n]} became ${versions(x)}`);
-    });
-    if (others.length) console.log(`  not chosen, left alone: ${others.map(versions).join('; ')}`);
+  // From here on, sudo asks for a password as it does on a customer's Mac (on GitHub's machines only).
+  section('Password dialog: sudo asks for the password, as on a customer\'s Mac');
+  const pwm = passwordMode();
+  if (typeof pwm === 'string') {
+    if (process.env.GITHUB_ACTIONS === 'true') fail(`the password dialog could not be tested: ${pwm}`);
+    else console.log(`  not tested: ${pwm}`);
   }
-  if (pkg && find(pkg, list)) {
-    const text = out.get(`app-update-cask:${pkg.name}`) ?? '';
-    if (!/installer|\.pkg/i.test(text)) fail(`the ${pkg.name} update did not run a .pkg installer, so the password hook was not exercised:\n${tail(text, 1500)}`);
-    else console.log(`  ${pkg.name}: its .pkg installer ran through sudo with MendKit's password hook set, and finished`);
+  const pw = typeof pwm === 'string' ? null : pwm;
+  const mendkitAskpass = process.env.SUDO_ASKPASS;
+  if (pw) process.env.SUDO_ASKPASS = pw.askpass;
+  try {
+    // Cancel in the dialog while a .pkg app updates: the update must stop at once, say why, and leave the
+    // old copy installed (Homebrew removes the old copy before installing the new one).
+    const pu = pkg ? find(pkg, list) : undefined;
+    if (pw && pkg && pu) {
+      section(`Update ${pkg.name} and press Cancel in the password dialog`);
+      const had = receipts(pkg.name);
+      const was = versions(pkg);
+      sh('/usr/bin/sudo', ['-K']);
+      pw.cancel(true);
+      const n0 = pw.asked();
+      const t0 = Date.now();
+      const s = await eng.runSteps('update-cancelled', `Update ${pkg.name}`, 'command', appUpdateCommands('darwin', [pu]), opts);
+      pw.cancel(false);
+      const secs = Math.round((Date.now() - t0) / 1000);
+      const st = s.steps[0];
+      const text = out.get(`app-update-cask:${pkg.name}`) ?? '';
+      console.log(`  ${st?.status} ${st?.friendly.level} ${secs}s, asked ${pw.asked() - n0} time(s): ${st?.friendly.message}`);
+      if (pw.asked() === n0) fail(`the ${pkg.name} update never asked for the password:\n${tail(text, 1500)}`);
+      if (!st || st.status === 'ok') fail(`the ${pkg.name} update reported success although the password was not given`);
+      if (secs > 300) fail(`the ${pkg.name} update took ${secs}s to stop after Cancel`);
+      if (!/password/i.test(st?.friendly.message ?? '')) fail(`after Cancel the result does not say the password was not entered: "${st?.friendly.message}"\n${tail(text, 1500)}`);
+      if (versions(pkg) !== was) fail(`after Cancel ${pkg.name} changed from "${was}" to "${versions(pkg)}"`);
+      const left = receipts(pkg.name);
+      if (!had.length) console.log(`  ::warning::${pkg.name} lists no installer receipts, so only its version was compared`);
+      if (had.some((id) => !left.includes(id))) fail(`after Cancel ${pkg.name}'s installer receipts are gone (${had.join(', ')}; now ${left.join(', ') || 'none'}): the old copy was removed`);
+      if (!find(pkg, listNow())) fail(`after Cancel ${pkg.name} is no longer on the update list`);
+      else console.log(`  ${pkg.name} is still ${was}${had.length ? ` with its installer receipts (${had.join(', ')})` : ''}, and still on the update list`);
+    }
+
+    // One at a time: the chosen one must end up to date, the others exactly as they were.
+    section('App updates: only the chosen one is updated');
+    const order = [cask, pkg, formula].filter((o): o is Old => !!o && !!find(o, list));
+    for (let i = 0; i < order.length; i++) {
+      const o = order[i];
+      const u = find(o, list)!;
+      const others = order.slice(i + 1);
+      const before = others.map(versions);
+      sh('/usr/bin/sudo', ['-K']);
+      const n0 = pw?.asked() ?? 0;
+      const t0 = Date.now();
+      const s = await runDefs(eng, out, `Update ${o.name}`, appUpdateCommands('darwin', [u]), opts);
+      const asked = (pw?.asked() ?? 0) - n0;
+      if (s.steps.length !== 1) fail(`choosing ${o.name} gave ${s.steps.length} steps`);
+      const after = listNow();
+      if (find(o, after)) fail(`${o.name} is still on the update list after its update (${versions(o)})`);
+      else if (s.steps[0]?.status === 'ok') console.log(`  ${o.name} is now ${versions(o)} (${Math.round((Date.now() - t0) / 1000)}s${pw ? `, password asked ${asked} time(s)` : ''})`);
+      if (!new RegExp(`\\b${u.available.split(/[,_]/)[0].replace(/[.+]/g, '\\$&')}`).test(versions(o))) fail(`${o.name} should be at ${u.available} but Homebrew says: ${versions(o)}`);
+      others.forEach((x, n) => {
+        if (versions(x) !== before[n] || !find(x, after)) fail(`updating ${o.name} also changed ${x.name}: ${before[n]} became ${versions(x)}`);
+      });
+      if (others.length) console.log(`  not chosen, left alone: ${others.map(versions).join('; ')}`);
+      if (o === pkg) {
+        const text = out.get(`app-update-cask:${pkg.name}`) ?? '';
+        if (!/installer|\.pkg/i.test(text)) fail(`the ${pkg.name} update did not run a .pkg installer, so the password hook was not used:\n${tail(text, 1500)}`);
+        else if (pw && !asked) fail(`the ${pkg.name} update ran its .pkg installer without asking for the password`);
+        else console.log(`  ${pkg.name}: its .pkg installer ran through sudo${pw ? ', which asked for the password through the hook, and finished' : ' with the hook set (sudo asked for no password here)'}`);
+      }
+    }
+
+    // MendKit's own administrator steps: one root shell per run, opened through the password dialog.
+    if (pw) {
+      section('Administrator steps: the password dialog opens MendKit\'s root shell');
+      sh('/usr/bin/sudo', ['-K']);
+      let n0 = pw.asked();
+      await runIds(eng, out, 'An administrator step, password typed', ['profiles-list'], opts);
+      if (pw.asked() === n0) fail('the administrator step did not ask for the password');
+      sh('/usr/bin/sudo', ['-K']);
+      pw.cancel(true);
+      n0 = pw.asked();
+      const t0 = Date.now();
+      const s = await eng.runCommands('admin-cancelled', 'An administrator step, password cancelled', ['profiles-list'], opts);
+      pw.cancel(false);
+      const st = s.steps[0];
+      const secs = Math.round((Date.now() - t0) / 1000);
+      console.log(`  Cancel: ${st?.status} ${st?.friendly.level} ${secs}s, asked ${pw.asked() - n0} time(s): ${st?.friendly.message}`);
+      if (pw.asked() === n0) fail('the administrator step did not ask for the password');
+      if (st?.status !== 'needs-admin') fail(`after Cancel the administrator step gave ${st?.status}, expected it to be skipped`);
+      if (secs > 60) fail(`after Cancel the administrator step took ${secs}s to give up`);
+    }
+  } finally {
+    pw?.restore();
+    process.env.SUDO_ASKPASS = mendkitAskpass;
   }
+
   // A name that was never on the list must be refused before anything runs.
   if (appUpdateCommands('darwin', [{ id: 'formula:htop; rm -rf ~', name: 'x', current: '1', available: '2' }]).length) fail('an unsafe app id was turned into a command');
 }

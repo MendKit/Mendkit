@@ -59,28 +59,13 @@ jobs:
       - run: brew install testdisk
       - run: node dist/scripts/recover-check.js
 
-  # MendKit used the way a technician uses it on a Mac: every read-only command, the Updates screen,
-  # tool installs through Homebrew, and app updates chosen one at a time (one of them a .pkg installer).
+  # MendKit used the way a technician uses it on a Mac. One job, because GitHub's Macs are in short supply
+  # (a second Mac job sometimes waits 15 minutes and is then dropped without ever starting):
+  #  - the app as a customer gets it: built, signed ad hoc like a release without a certificate, started
+  #    with the short PATH the Finder gives, and used through its own screens;
+  #  - every read-only command, the Updates screen, tool installs through Homebrew, and app updates chosen
+  #    one at a time (one of them a .pkg installer), with sudo asking for a password as on a customer's Mac.
   mac-real:
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npx tsc -p tsconfig.json
-      - run: node dist/scripts/mac-check.js
-        env:
-          # Only used to read Homebrew's public history on GitHub, to find each test app's previous release.
-          GH_TOKEN: ${{ github.token }}
-
-  # The app as a customer gets it: built, signed ad hoc like a release without a certificate, started
-  # with the short PATH the Finder gives, and used through its own screens.
-  mac-app:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -97,7 +82,12 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Check the signature
-        run: |
-          codesign --verify --deep --strict --verbose=2 release/mac-arm64/MendKit.app
+        run: codesign --verify --deep --strict --verbose=2 release/mac-arm64/MendKit.app
       - name: Start the built app and use it
         run: node dist/scripts/packaged-check.js release/mac-arm64/MendKit.app/Contents/MacOS/MendKit
+      - name: Use MendKit on this Mac (read-only commands, tools, app updates, the password dialog)
+        if: ${{ !cancelled() }}
+        run: node dist/scripts/mac-check.js
+        env:
+          # Only used to read Homebrew's public history on GitHub, to find each test app's previous release.
+          GH_TOKEN: ${{ github.token }}
