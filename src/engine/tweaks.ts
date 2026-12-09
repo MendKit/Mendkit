@@ -281,14 +281,16 @@ export class TweakManager {
     fs.writeFileSync(this.journalFile, JSON.stringify(j, null, 2));
   }
 
-  /** Ids of tweaks MendKit itself turned on and can put back exactly. */
+  /** Ids of tweaks MendKit itself turned on and can put back exactly (only tweaks this copy still knows). */
   journalIds(): string[] {
-    return Object.keys(this.journal());
+    return Object.keys(this.journal()).filter((id) => this.defs.some((d) => d.id === id));
   }
 
   /** Tweaks MendKit turned on, with when it did so. */
   journalEntries(): { id: string; name: string; appliedAt: string }[] {
-    return Object.entries(this.journal()).map(([id, j]) => ({ id, name: this.defs.find((d) => d.id === id)?.name ?? id, appliedAt: j.appliedAt }));
+    return Object.entries(this.journal())
+      .filter(([id]) => this.defs.some((d) => d.id === id))
+      .map(([id, j]) => ({ id, name: this.defs.find((d) => d.id === id)?.name ?? id, appliedAt: j.appliedAt }));
   }
 
   async isOn(def: TweakDef): Promise<boolean> {

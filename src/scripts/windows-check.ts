@@ -17,6 +17,8 @@ import { upgradePlan } from '../engine/upgrade';
 import { publisherDownload, newestLink } from '../engine/publisher';
 import { offlineInstallCommand } from '../engine/offline';
 import { grantAccessCommand, lockedFolders } from '../engine/olddrive';
+import { selfTempFolder, startupToggle } from '../engine/wintools';
+import { windowsElevated } from '../main/system';
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -114,6 +116,97 @@ async function main() {
     console.log(`startup items: ${items.length} found (${kinds.join(', ')})`);
   } catch (e) {
     fail(`windows-startup.ps1 output: ${(e as Error).message}: ${startup.stdout.slice(0, 300)} ${startup.stderr.slice(0, 300)}`);
+  }
+
+  // Names with accents and symbols: a startup item called "Zoë’s Müsic ★" must come back from the script
+  // letter for letter, or turning it off writes to a value that does not exist and changes nothing.
+  try {
+    const name = 'MendKit t\u00e9st Zo\u00eb\u2019s M\u00fcsic \u2605';
+    const run = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+    const approved = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run';
+    spawnSync('reg.exe', ['add', run, '/v', name, '/t', 'REG_SZ', '/d', '"C:\\Windows\\System32\\cmd.exe" /c exit', '/f']);
+    const list = () => JSON.parse(spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(psDir, 'windows-startup.ps1')], { encoding: 'utf8', timeout: 180000 }).stdout.trim() || '[]') as any[];
+    try {
+      const names = list().filter((i) => i.kind === 'run').map((i) => String(i.name));
+      const item = list().find((i) => i.kind === 'run' && i.name === name);
+      if (!item) throw new Error(`the name came back changed: ${JSON.stringify(names.filter((n) => /MendKit/.test(n)))}`);
+      if (item.enabled !== true) throw new Error('a new startup item should read as on');
+      const off = startupToggle({ ...item, id: 'w0' }, false);
+      const r = spawnSync(off.exec, off.args, { encoding: 'utf8' });
+      const after = list().find((i) => i.kind === 'run' && i.name === name);
+      if (r.status !== 0 || !after || after.enabled !== false) throw new Error(`turning it off did not take: ${r.stdout} ${r.stderr} ${JSON.stringify(after)}`);
+      console.log(`startup items: "${name}" read letter for letter and turned off`);
+    } finally {
+      spawnSync('reg.exe', ['delete', run, '/v', name, '/f']);
+      spawnSync('reg.exe', ['delete', approved, '/v', name, '/f']);
+    }
+  } catch (e) {
+    fail(`startup item with accents: ${(e as Error).message}`);
+  }
+
+  // Administrator rights: MendKit's answer matches Windows' own, with the Server service running and stopped.
+  // (`net session`, the first test, depends on that service on some Windows versions; the integrity level,
+  // the second test, depends on nothing.)
+  try {
+    const admin = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"], { encoding: 'utf8' }).stdout.trim() === 'True';
+    if (windowsElevated() !== admin) throw new Error(`MendKit says ${windowsElevated()}, Windows says ${admin}`);
+    if (admin) {
+      const stop = spawnSync('net.exe', ['stop', 'LanmanServer', '/y'], { encoding: 'utf8', timeout: 120000 });
+      const state = /STATE\s*:\s*\d+\s+(\w+)/.exec(spawnSync('sc.exe', ['query', 'LanmanServer'], { encoding: 'utf8' }).stdout)?.[1] ?? 'unknown';
+      const ns = spawnSync('net.exe', ['session'], { encoding: 'utf8' });
+      const seen = windowsElevated();
+      spawnSync('net.exe', ['start', 'LanmanServer'], { encoding: 'utf8', timeout: 120000 });
+      if (!seen) throw new Error('with the Server service stopped, an administrator was taken for a standard user');
+      console.log(`administrator check: right with the Server service running, and with it ${state} (net stop exit ${stop.status}; net session exit ${ns.status}${ns.status ? `: ${String(ns.stderr).trim().split(/\r?\n/)[0]}` : ''})`);
+    } else console.log('administrator check: matches Windows (not elevated here)');
+  } catch (e) {
+    fail(`administrator check: ${(e as Error).message}`);
+  }
+
+  // DISM answers in English whatever language Windows is in, because MendKit reads "repairable" from its
+  // answer: in any other language damaged system files used to be reported as "No damage is recorded".
+  try {
+    const d = loadCatalog(defs, 'win32').commands.get('dism-check')!;
+    if (!d.args.includes('/English')) throw new Error('dism-check does not ask for English');
+    const r = spawnSync(d.exec, d.args, { encoding: 'utf8', timeout: 600000 });
+    if (r.status !== 0 || !/No component store corruption detected|repairable/i.test(r.stdout)) throw new Error(`exit ${r.status}: ${r.stdout.slice(-400)} ${r.stderr.slice(-200)}`);
+    console.log(`DISM quick check with /English: ${/repairable/i.test(r.stdout) ? 'repairable damage' : 'no damage'} reported in English`);
+  } catch (e) {
+    fail(`DISM in English: ${(e as Error).message}`);
+  }
+
+  // The temp clean-up step leaves the folder a portable MendKit unpacked itself into, and clears the rest.
+  try {
+    const cat0 = loadCatalog(defs, 'win32');
+    const script = cat0.commands.get('temp-cleanup')!.args.slice(-1)[0];
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-temp-'));
+    const self = path.join(scratch, '2abcXYZ portable');
+    fs.mkdirSync(path.join(self, 'resources'), { recursive: true });
+    fs.writeFileSync(path.join(self, 'resources', 'windows-startup.ps1'), 'script');
+    fs.mkdirSync(path.join(scratch, 'junk'));
+    fs.writeFileSync(path.join(scratch, 'junk', 'a.tmp'), 'x');
+    // The same script, pointed at a scratch folder instead of the real temp folders.
+    const target = '$env:TEMP, "$env:SystemRoot\\Temp"';
+    if (!script.includes(target)) throw new Error('the clean-up script changed; update this check');
+    const scoped = script.replace(target, '$env:MK_SCRATCH');
+    // The folder to keep is found even when the temp folder comes in its short form (C:\Users\RUNNER~1\..., as
+    // on this machine) and the program's own path in the long form.
+    const short = scratch;
+    fs.writeFileSync(path.join(self, 'MendKit.exe'), '');
+    const exe = path.join(fs.realpathSync.native(self), 'MendKit.exe');
+    const found = selfTempFolder(exe, short);
+    if (path.basename(found) !== path.basename(self)) throw new Error(`portable folder not found from ${exe} with temp ${short}: "${found}"`);
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: short, MENDKIT_KEEP: found } });
+    if (!fs.existsSync(path.join(self, 'resources', 'windows-startup.ps1')) || fs.existsSync(path.join(scratch, 'junk'))) throw new Error(`kept ${fs.existsSync(self)}, junk left ${fs.existsSync(path.join(scratch, 'junk'))}, temp given as ${short}, keep ${found}: ${r.stdout} ${r.stderr}`);
+    // The same from the Free up space screen's own step.
+    fs.mkdirSync(path.join(scratch, 'junk2'));
+    await (winSpaceCategories({ local: '', temp: short, keep: found }).find((c) => c.id === 'user-temp')!.step as any).action(() => undefined);
+    if (!fs.existsSync(exe) || fs.existsSync(path.join(scratch, 'junk2'))) throw new Error(`Free up space: kept ${fs.existsSync(exe)}, junk left ${fs.existsSync(path.join(scratch, 'junk2'))}`);
+    const all = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: scratch, MENDKIT_KEEP: '' } });
+    if (fs.readdirSync(scratch).length) throw new Error(`with nothing to keep the folder was not emptied: ${all.stdout} ${all.stderr}`);
+    console.log(`temp clean-up: a portable copy in the temp folder is kept, everything else is cleared (temp folder given as ${short}, program at ${exe})`);
+  } catch (e) {
+    fail(`temp clean-up: ${(e as Error).message}`);
   }
 
   // Browser cleanup: a made-up adware policy in this account's registry is found, read and removed.

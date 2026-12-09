@@ -1,6 +1,8 @@
 # Lists what starts with Windows: Run keys, Startup folders, sign-in and start-up scheduled tasks,
 # and automatic services that are not part of Windows. Read-only. Prints JSON.
 $ErrorActionPreference = 'SilentlyContinue'
+# Print UTF-8, so names with accents or symbols (a phone, a user folder, a startup item) reach MendKit intact.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 function Get-Exe([string]$cmd) {
   if (-not $cmd) { return '' }
   $c = [Environment]::ExpandEnvironmentVariables($cmd).Trim()

@@ -1,5 +1,7 @@
 # Lists drive letters with their file system, size and the kind of disk they are on, for Recover deleted files. Read-only.
 $ErrorActionPreference = 'SilentlyContinue'
+# Print UTF-8, so names with accents or symbols (a phone, a user folder, a startup item) reach MendKit intact.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $out = @()
 foreach ($v in Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -in @('Fixed', 'Removable') }) {
   $bus = ''; $media = ''; $diskNo = $null; $partNo = $null; $offset = $null

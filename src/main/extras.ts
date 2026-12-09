@@ -98,7 +98,15 @@ export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: 
         .readFileSync(historyFile, 'utf8')
         .split('\n')
         .filter(Boolean)
-        .map((l) => JSON.parse(l) as HistoryEntry);
+        .flatMap((l) => {
+          // A line cut short by a crash is skipped, not allowed to hide the whole history.
+          try {
+            const e = JSON.parse(l) as HistoryEntry;
+            return e && typeof e.title === 'string' ? [e] : [];
+          } catch {
+            return [];
+          }
+        });
     } catch {
       return [];
     }
@@ -109,7 +117,11 @@ export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: 
     if (e.type === 'run-end') {
       const s = e.summary;
       const entry: HistoryEntry = { startedAt: s.startedAt, title: s.title, kind: s.kind, outcome: s.outcome, overall: s.overall, freeBeforeGb: freeBefore, freeAfterGb: freeGb(), logFile: path.basename(s.logFile) };
-      fs.appendFileSync(historyFile, JSON.stringify(entry) + '\n');
+      try {
+        fs.appendFileSync(historyFile, JSON.stringify(entry) + '\n');
+      } catch {
+        /* a full drive must not turn a finished job into an error */
+      }
     }
   });
   ipcMain.handle('history', () => ({ machine, entries: history().reverse().slice(0, 200) }));

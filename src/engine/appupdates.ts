@@ -30,10 +30,14 @@ export function parseWingetUpgrade(out: string): AppUpdate[] {
     tables++;
     for (let j = i + 1; j < lines.length; j++) {
       const row = lines[j];
-      if (!row.trim() || /^\d+ /.test(row.trim()) || /^-{10,}\s*$/.test(lines[j + 1] ?? '')) break;
+      if (!row.trim() || /^-{10,}\s*$/.test(lines[j + 1] ?? '')) break;
       const col = (k: number) => row.slice(starts[k], k + 1 < starts.length ? starts[k + 1] : undefined).trim();
       // A long name can push the line out of step: fall back to splitting on runs of spaces from the right.
       let name = col(0), id = col(1), current = col(2), available = col(3), source = col(4);
+      // The line after the last app starts with a count ("3 upgrades available."). An app's name can start
+      // with a number too ("010 Editor", "7 Taskbar Tweaker"), so a line only ends the table when it does not
+      // read as a row: an id under the Id title and a version number under Available.
+      if (/^\d+ /.test(row.trim()) && !(/^[\w.+\-]+$/.test(id) && /\d/.test(available))) break;
       const parts = row.trim().split(/\s{1,}/);
       if (!/^[\w.+\-]+$/.test(id) || !available) {
         if (parts.length < 5) continue;

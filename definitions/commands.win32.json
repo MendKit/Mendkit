@@ -50,6 +50,7 @@
   "exec": "DISM.exe",
   "args": [
    "/Online",
+   "/English",
    "/Cleanup-Image",
    "/CheckHealth"
   ],
@@ -75,6 +76,7 @@
   "exec": "DISM.exe",
   "args": [
    "/Online",
+   "/English",
    "/Cleanup-Image",
    "/ScanHealth"
   ],
@@ -101,6 +103,7 @@
   "exec": "DISM.exe",
   "args": [
    "/Online",
+   "/English",
    "/Cleanup-Image",
    "/RestoreHealth"
   ],
@@ -232,7 +235,7 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "Get-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Write-Output 'Temp folders cleaned.'; exit 0"
+   "Get-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Where-Object { -not $env:MENDKIT_KEEP -or $_.Name -ne (Split-Path $env:MENDKIT_KEEP -Leaf) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Write-Output 'Temp folders cleaned.'; exit 0"
   ],
   "admin": true,
   "typicalMinutes": 1,

@@ -73,6 +73,31 @@ async function copyHashed(src: string, dst: string, shouldStop: () => boolean, o
   }
 }
 
+/**
+ * Where an arriving file goes without ever replacing a different file: its own name if that is free (or
+ * already holds a file of the same size), else "name (restored)", "name (restored 2)" and so on.
+ * `exists` is true when the file at `target` is already the same size and needs no copy.
+ */
+export function freeTarget(target: string, size: number, suffix: string): { target: string; exists: boolean } {
+  const sameSize = (p: string): boolean | null => {
+    try {
+      return fs.statSync(p).size === size;
+    } catch {
+      return null;
+    }
+  };
+  const first = sameSize(target);
+  if (first !== false) return { target, exists: first === true };
+  const ext = path.extname(target);
+  const stem = target.slice(0, target.length - ext.length);
+  for (let n = 1; n < 10000; n++) {
+    const alt = `${stem} (${suffix}${n === 1 ? '' : ` ${n}`})${ext}`;
+    const st = sameSize(alt);
+    if (st !== false) return { target: alt, exists: st === true };
+  }
+  throw new Error('Too many copies of this file are already here');
+}
+
 function reason(err: unknown): string {
   const code = (err as NodeJS.ErrnoException).code;
   if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') return 'The file is open in another program or is protected';
@@ -120,7 +145,16 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
 
     const indexFile = path.join(opts.dir, 'index.jsonl');
     const old = readIndex(indexFile);
-    const lines: string[] = [];
+    // The new index starts from the old one, so files saved by an earlier run stay restorable when this run
+    // is stopped early, leaves a folder out, or cannot read a file that was saved before.
+    const next = new Map(old);
+    const seen = new Set<string>();
+    let oldManifest: BackupManifest | null = null;
+    try {
+      oldManifest = readBackup(opts.dir);
+    } catch {
+      /* first backup into this folder */
+    }
     const appsListed = countApps(opts.apps);
     const summary: MigrateSummary = { role: 'backup', peer: opts.dir, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed, cancelled: false };
     const { state, emit } = progressor(opts.onEvent, totalBytes, totalFiles);
@@ -130,6 +164,7 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
         if (cancelled) break outer;
         const label = `${spec.label}/${f.rel}`;
         const key = `${spec.id}/${f.rel}`;
+        seen.add(key);
         try {
           const st = await fs.promises.stat(f.abs);
           const dst = safeTarget(path.join(opts.dir, 'files', spec.id), f.rel);
@@ -141,7 +176,6 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
             have = false;
           }
           if (have) {
-            lines.push(JSON.stringify(prev));
             summary.skipped++;
             state.bytesDone += st.size;
           } else {
@@ -149,7 +183,7 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
               state.bytesDone += n;
               emit(label);
             });
-            lines.push(JSON.stringify({ item: spec.id, rel: f.rel, size: st.size, mtime: Math.floor(st.mtimeMs), sha256 } satisfies IndexLine));
+            next.set(key, { item: spec.id, rel: f.rel, size: st.size, mtime: Math.floor(st.mtimeMs), sha256 });
             summary.copied++;
             summary.copiedBytes += st.size;
           }
@@ -163,9 +197,50 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
         emit(label);
       }
     }
-    fs.writeFileSync(indexFile, lines.join('\n') + (lines.length ? '\n' : ''));
-    const manifest: BackupManifest = { mendkit: 'backup', version: 1, computer: opts.computer, platform: process.platform, createdAt: new Date().toISOString(), items: scanned, apps: opts.apps };
-    fs.writeFileSync(path.join(opts.dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+    // A run that went through every chosen folder drops the files that are no longer on the computer.
+    // A run stopped early (Cancel, or the drive filled up) drops nothing.
+    if (!cancelled) {
+      // A folder that could not be opened at all this time (a network or cloud folder that is offline) says
+      // nothing about which of its files still exist: what was saved from it before stays listed.
+      const chosen = new Set<string>();
+      for (const i of opts.items) {
+        try {
+          await fs.promises.readdir(i.root);
+          chosen.add(i.id);
+        } catch {
+          /* not readable now */
+        }
+      }
+      for (const [key, e] of old) if (chosen.has(e.item) && !seen.has(key)) next.delete(key);
+    }
+    const lines = [...next.values()].map((e) => JSON.stringify(e));
+    // Folders saved by an earlier run and not part of this one stay listed, counted from what the index holds.
+    const now = new Set(scanned.map((i) => i.id));
+    const kept: ScannedItem[] = [];
+    for (const i of oldManifest?.items ?? []) {
+      if (now.has(i.id) || kept.some((k) => k.id === i.id)) continue;
+      const mine = [...next.values()].filter((e) => e.item === i.id);
+      if (mine.length) kept.push({ id: i.id, label: i.label, files: mine.length, bytes: mine.reduce((n, e) => n + e.size, 0) });
+    }
+    // Written beside the old file and swapped in, so a full or unplugged drive cannot leave half an index.
+    const swapIn = (file: string, text: string) => {
+      const tmp = `${file}.mendkit-part`;
+      try {
+        fs.writeFileSync(tmp, text);
+        fs.renameSync(tmp, file);
+      } catch (err) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+    };
+    const manifest: BackupManifest = { mendkit: 'backup', version: 1, computer: opts.computer, platform: process.platform, createdAt: new Date().toISOString(), items: [...scanned, ...kept], apps: opts.apps ?? oldManifest?.apps ?? null };
+    try {
+      swapIn(indexFile, lines.join('\n') + (lines.length ? '\n' : ''));
+      swapIn(path.join(opts.dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+    } catch (err) {
+      // The files copied so far are on the drive, but the list of them could not be saved.
+      summary.failed.push({ file: 'The list of backed-up files (index.jsonl)', reason: reason(err) });
+    }
     summary.cancelled = cancelled;
     summary.seconds = Math.round((Date.now() - t0) / 1000);
     emit('', true);
@@ -212,20 +287,7 @@ export function runRestore(opts: { dir: string; roots: Record<string, string>; i
         const root = opts.roots[e.item];
         if (!root) throw new Error('This computer has no matching folder');
         const src = safeTarget(path.join(opts.dir, 'files', e.item), e.rel);
-        let target = safeTarget(root, e.rel);
-        const sameSize = (p: string) => {
-          try {
-            return fs.statSync(p).size === e.size;
-          } catch {
-            return null;
-          }
-        };
-        let exists = sameSize(target);
-        if (exists === false) {
-          const ext = path.extname(target);
-          target = `${target.slice(0, target.length - ext.length)} (restored)${ext}`;
-          exists = sameSize(target);
-        }
+        const { target, exists } = freeTarget(safeTarget(root, e.rel), e.size, 'restored');
         if (exists) {
           summary.skipped++;
           state.bytesDone += e.size;
@@ -284,20 +346,7 @@ export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record
           const root = opts.roots[spec.id];
           if (!root) throw new Error('This computer has no matching folder');
           const st = await fs.promises.stat(f.abs);
-          let target = safeTarget(root, f.rel);
-          const sameSize = (p: string) => {
-            try {
-              return fs.statSync(p).size === st.size;
-            } catch {
-              return null;
-            }
-          };
-          let exists = sameSize(target);
-          if (exists === false) {
-            const ext = path.extname(target);
-            target = `${target.slice(0, target.length - ext.length)} (restored)${ext}`;
-            exists = sameSize(target);
-          }
+          const { target, exists } = freeTarget(safeTarget(root, f.rel), st.size, 'restored');
           if (exists) {
             summary.skipped++;
             state.bytesDone += st.size;

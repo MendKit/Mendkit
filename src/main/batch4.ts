@@ -7,7 +7,7 @@ import { onPath } from '../engine/catalog';
 import { analyse, CrashEvent, parseBugcheckMessage, parseDumpHeader } from '../engine/crash';
 import { ActionStep, Engine } from '../engine/runner';
 import { CommandDef, RunSummary } from '../engine/types';
-import { isProtected, measure, shredPaths, wipeFreeSpace } from '../engine/wipe';
+import { isProtected, measure, sameDrive, shredPaths, ShownDrive, wipeFreeSpace } from '../engine/wipe';
 import { isElevated, powershellScript } from './system';
 
 /** Backup image before repair, secure wipe and the crash analyzer. */
@@ -162,7 +162,22 @@ $t=@(Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter) -n
     stop = false;
     if (win32) {
       const def: CommandDef = { id: 'wipe-free-space', name: `Overwrite free space on ${t.id}:`, description: '', exec: 'cipher.exe', args: [`/w:${t.dir}`], admin: false, heavy: true, timeoutMinutes: 2880, typicalMinutes: 60, friendly: { title: 'Free space', ok: `The free space on drive ${t.id}: was overwritten three times. Files deleted earlier can no longer be recovered from it.`, problem: 'The free space could not be overwritten.' } };
-      return engine.runSteps('wipe-free-space', 'Secure erase: free space', 'command', [def], opts());
+      // cipher fills a folder named EFSTMPWP at the top of the drive and removes it when it finishes. Stopped
+      // part-way (Cancel, or the time limit) it leaves the folder behind with the drive full, so tidy it up,
+      // but only when it was not there before this run.
+      const leftover = path.join(t.dir, 'EFSTMPWP');
+      const wasThere = fs.existsSync(leftover);
+      const summary = await engine.runSteps('wipe-free-space', 'Secure erase: free space', 'command', [def], opts());
+      if (!wasThere && summary.steps[0]?.status !== 'ok') {
+        for (let i = 0; i < 10 && fs.existsSync(leftover); i++) {
+          try {
+            fs.rmSync(leftover, { recursive: true, force: true });
+          } catch {
+            await new Promise((r) => setTimeout(r, 500)); // cipher is still letting go of its files
+          }
+        }
+      }
+      return summary;
     }
     const step: ActionStep = {
       id: 'wipe-free-space',
@@ -223,12 +238,20 @@ Get-Disk | ForEach-Object { $d=$_; $l=@(Get-Partition -DiskNumber $d.Number | Wh
       .filter((d: any) => d.type === 'disk' && (on(d.rm) || on(d.hotplug) || d.tran === 'usb') && !mounts(d).some(sys) && /^\/dev\/[a-z0-9]+$/.test(String(d.path)))
       .map((d: any) => ({ id: String(d.path), name: String(d.model || 'Removable drive').trim(), size: Number(d.size) || 0, detail: `${d.path}${d.tran ? `, ${d.tran}` : ''}`, mounts: parts(d).filter((p) => p.mountpoint).map((p) => String(p.path)) }));
   };
-  ipcMain.handle('wipe-drives', async () => (await wipeDrives()).map((d) => ({ id: d.id, name: d.name, size: gb(d.size), detail: d.detail })));
+  // What the screen last listed: the drive erased must be the one that was shown under that id.
+  let shownDrives: ShownDrive[] = [];
+  ipcMain.handle('wipe-drives', async () => {
+    const list = await wipeDrives();
+    shownDrives = list.map((d) => ({ id: d.id, name: d.name, size: d.size, detail: d.detail }));
+    return list.map((d) => ({ id: d.id, name: d.name, size: gb(d.size), detail: d.detail }));
+  });
   ipcMain.handle('wipe-drive-start', async (_e, id: string, confirm: string): Promise<RunSummary> => {
     if (String(confirm) !== 'ERASE') throw new Error('Type ERASE to confirm');
     // The list is read again here, so only a drive that is safe to erase right now can be named.
     const d = (await wipeDrives()).find((x) => x.id === String(id));
     if (!d) throw new Error('That drive is no longer connected, or it is not one MendKit will erase');
+    // Disk numbers are handed out again when drives are swapped: never erase a different drive from the one listed.
+    if (!sameDrive(shownDrives.find((x) => x.id === d.id), d)) throw new Error('The connected drives have changed since this list was made. Open this screen again and choose the drive from the new list.');
     const minutes = Math.max(10, Math.round(d.size / 1024 ** 3 / 2));
     const base = { description: '', admin: true, heavy: true, timeoutMinutes: 4320, typicalMinutes: minutes };
     const ok = `Every part of "${d.name}" (${gb(d.size)}) was overwritten with zeros. Nothing that was on it can be recovered with software.`;

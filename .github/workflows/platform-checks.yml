@@ -19,6 +19,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npx tsc -p tsconfig.json
       - run: node dist/scripts/windows-check.js
+      - name: Regression tests for fixed defects (backup, restore, migration, clean-up, erase)
+        run: node dist/scripts/bug-hunt-tests.js
       - name: Install PhotoRec the way MendKit does (winget), or from its zip if winget is missing
         shell: pwsh
         run: |
@@ -54,5 +56,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npx tsc -p tsconfig.json
       - run: node dist/scripts/distro-check.js
+      - name: Regression tests for fixed defects, with the Mac's own /bin/sh as the root shell
+        run: node dist/scripts/bug-hunt-tests.js
       - run: brew install testdisk
       - run: node dist/scripts/recover-check.js
