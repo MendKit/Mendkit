@@ -1,5 +1,7 @@
 # Windows 11 upgrade readiness, read-only. Run as administrator for the TPM, Secure Boot and BitLocker answers.
 $ErrorActionPreference = 'SilentlyContinue'
+# Print UTF-8, so names with accents or symbols (a phone, a user folder, a startup item) reach MendKit intact.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1

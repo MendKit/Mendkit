@@ -1,5 +1,7 @@
 # What can be restored without a deep scan: the Recycle Bin, shadow copies (Previous Versions) and File History. Read-only.
 $ErrorActionPreference = 'SilentlyContinue'
+# Print UTF-8, so names with accents or symbols (a phone, a user folder, a startup item) reach MendKit intact.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $bin = 0; $binBytes = [int64]0
 try {
   $items = (New-Object -ComObject Shell.Application).NameSpace(10).Items()

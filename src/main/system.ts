@@ -14,11 +14,22 @@ export interface SystemInfo {
   elevated: boolean;
 }
 
+/**
+ * Windows: true when this process runs elevated. `net session` is the quick test, but it fails on computers
+ * where the Server service is stopped or disabled (common after "debloat" scripts), even for an administrator.
+ * The process's integrity level does not depend on any service: High (S-1-16-12288) or System (S-1-16-16384).
+ */
+export function windowsElevated(): boolean {
+  if (spawnSync('net.exe', ['session'], { windowsHide: true, stdio: 'ignore' }).status === 0) return true;
+  const who = spawnSync('whoami.exe', ['/groups', '/fo', 'csv', '/nh'], { windowsHide: true, encoding: 'utf8' });
+  return who.status === 0 && /S-1-16-(12288|16384)\b/.test(String(who.stdout));
+}
+
 let elevatedCache: boolean | null = null;
 /** Whether MendKit has administrator rights. This cannot change while it runs, so it is worked out once. */
 export function isElevated(): boolean {
   if (elevatedCache === null) {
-    elevatedCache = process.platform === 'win32' ? spawnSync('net.exe', ['session'], { windowsHide: true, stdio: 'ignore' }).status === 0 : typeof process.getuid === 'function' && process.getuid() === 0;
+    elevatedCache = process.platform === 'win32' ? windowsElevated() : typeof process.getuid === 'function' && process.getuid() === 0;
   }
   return elevatedCache;
 }

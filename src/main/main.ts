@@ -35,6 +35,7 @@ import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
 import { DestinationHandle, discover, ItemSpec, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, SourceHandle, startDestination } from '../engine/migrate';
 import { getSpecs, getDrives, getSystemInfo, getTemps, isElevated } from './system';
+import { selfTempFolder } from '../engine/wintools';
 
 type Mode = 'simple' | 'technician';
 interface Settings {
@@ -659,7 +660,7 @@ function registerIpc(): void {
   };
   ipcMain.handle('backup-plan', async () => {
     const p = readPlan();
-    return { supported: jobsSupported(), enabled: !!p && (await jobScheduled(BACKUP_JOB)), dir: p?.dir ?? null, connected: !!p && fs.existsSync(p.dir), lastRun: p?.lastRun ?? null, lastOk: p?.lastOk ?? null, when: 'every Friday at 12:30' };
+    return { supported: jobsSupported(), enabled: !!p && (await jobScheduled(BACKUP_JOB)), dir: p?.dir ?? null, connected: !!p && (fs.existsSync(p.dir) || fs.existsSync(path.dirname(p.dir))), lastRun: p?.lastRun ?? null, lastOk: p?.lastOk ?? null, when: 'every Friday at 12:30' };
   });
   ipcMain.handle('backup-plan-pick', async () => {
     const r = await dialog.showOpenDialog(win!, { title: 'Choose the external drive for the weekly backup', properties: ['openDirectory', 'createDirectory'] });
@@ -760,7 +761,15 @@ function registerIpc(): void {
       .sort()
       .reverse()
       .slice(0, 100)
-      .map((f) => JSON.parse(fs.readFileSync(path.join(logDir, f), 'utf8')) as RunSummary),
+      // One unreadable report (cut short by a crash or a full drive) must not hide all the others.
+      .flatMap((f) => {
+        try {
+          const s = JSON.parse(fs.readFileSync(path.join(logDir, f), 'utf8')) as RunSummary;
+          return s && Array.isArray(s.steps) && typeof s.title === 'string' ? [s] : [];
+        } catch {
+          return [];
+        }
+      }),
   );
   ipcMain.handle('report-log', (_e, file: string) => {
     const full = path.join(logDir, path.basename(String(file)));
@@ -915,6 +924,8 @@ let plannedBackup: (() => Promise<RunSummary>) | null = null;
 // Windows PowerShell 5.1, which MendKit runs for its checks, cannot load its own modules when it inherits
 // PowerShell 7's module path (MendKit started from pwsh); without one it builds its own.
 if (process.platform === 'win32') delete process.env.PSModulePath;
+// The single-file portable copy unpacks itself into the temporary folder: cleanup steps are told to leave that folder alone.
+if (process.platform === 'win32') process.env.MENDKIT_KEEP = selfTempFolder(process.execPath, os.tmpdir());
 
 app.whenReady().then(() => {
   // Apps started from the Finder or a desktop menu get a short PATH that misses Homebrew and local tools.

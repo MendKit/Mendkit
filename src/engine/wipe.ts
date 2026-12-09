@@ -146,6 +146,10 @@ export async function shredPaths(targets: string[], onProgress: (done: WipeCount
  * Stops `keepBytes` short of full so the system keeps working while it runs.
  */
 export async function wipeFreeSpace(dir: string, onProgress: (written: number, total: number) => void, shouldStop: () => boolean, keepBytes = 512 * 1024 * 1024, maxBytes = Infinity): Promise<{ written: number }> {
+  // Fill files left by a run that never got to tidy up (power cut, crash) would keep the drive full: remove them first.
+  for (const n of await fs.promises.readdir(dir).catch(() => [] as string[])) {
+    if (/^mendkit-wipe-[0-9a-f]{8}$/.test(n)) await fs.promises.rm(path.join(dir, n), { recursive: true, force: true }).catch(() => undefined);
+  }
   const work = path.join(dir, `mendkit-wipe-${crypto.randomBytes(4).toString('hex')}`);
   await fs.promises.mkdir(work, { recursive: true });
   const zeros = Buffer.alloc(4 * CHUNK);
@@ -183,4 +187,20 @@ export async function wipeFreeSpace(dir: string, onProgress: (written: number, t
     await fs.promises.rm(work, { recursive: true, force: true });
   }
   return { written };
+}
+
+/** What the erase screen showed for a drive. */
+export interface ShownDrive {
+  id: string;
+  name: string;
+  size: number;
+  detail: string;
+}
+
+/**
+ * True when the drive about to be erased is the one the person was shown. Disk numbers and device names
+ * are handed out again when drives are unplugged and plugged in, so the same id can come to mean another drive.
+ */
+export function sameDrive(shown: ShownDrive | undefined, now: ShownDrive | undefined): boolean {
+  return !!shown && !!now && shown.id === now.id && shown.name === now.name && shown.size === now.size && shown.detail === now.detail;
 }

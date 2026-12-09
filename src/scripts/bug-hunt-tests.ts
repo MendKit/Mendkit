@@ -1,0 +1,317 @@
+import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+import { loadCatalog } from '../engine/catalog';
+import { Engine } from '../engine/runner';
+import { Catalog, CommandDef } from '../engine/types';
+import { readBackup, runBackup, runRestore } from '../engine/backup';
+import { runSource, startDestination } from '../engine/migrate';
+
+/**
+ * Regression tests for defects found by reading the code: each one failed before its fix.
+ * Run as part of the smoke test, on every system.
+ */
+
+function assert(cond: unknown, msg: string): void {
+  if (!cond) throw new Error(msg);
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/* eslint-disable @typescript-eslint/no-var-requires */
+
+/** Cancel and time limits must reach steps that run in the root shell (macOS and Linux). */
+async function testRootShellStops(tmp: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  const cmd = (id: string, script: string, extra: Partial<CommandDef> = {}): CommandDef => ({ id, name: id, description: '', exec: 'sh', args: ['-c', script], admin: true, ...extra });
+  const commands = new Map<string, CommandDef>([
+    ['slow', cmd('slow', 'echo started; sleep 60; echo finished')],
+    // Like the deleted-file search: a background worker, a wait loop and a tidy-up on TERM.
+    ['worker', cmd('worker', `sleep 60 & p=$!; stop() { kill $p 2>/dev/null; echo tidied > '${path.join(tmp, 'tidied')}'; exit 130; }; trap stop TERM; while kill -0 $p 2>/dev/null; do sleep 1 & wait $!; done`)],
+    ['limit', cmd('limit', 'sleep 60', { timeoutMinutes: 0.02 })],
+    ['after', cmd('after', 'echo after')],
+  ]);
+  const catalog: Catalog = { platform: 'linux', manager: null, commands, tools: [], recipes: [] };
+  const shell = () => spawn('sh', ['-s'], { stdio: 'pipe' });
+
+  for (const id of ['slow', 'worker']) {
+    const engine = new Engine(catalog, tmp, shell);
+    const t0 = Date.now();
+    setTimeout(() => engine.cancel(), 1500);
+    const sum = await engine.runCommand(id, { elevated: false });
+    const took = Date.now() - t0;
+    assert(sum.steps[0].status === 'cancelled' && took < 20000, `Cancel did not stop the admin step "${id}": ${sum.steps[0].status} after ${Math.round(took / 1000)} s`);
+  }
+  assert(fs.existsSync(path.join(tmp, 'tidied')), 'a cancelled admin step was not given the chance to tidy up');
+
+  const engine = new Engine(catalog, tmp, shell);
+  const t0 = Date.now();
+  const sum = await engine.runCommands('x', 'x', ['limit', 'after'], { elevated: false });
+  assert(sum.steps[0].status === 'failed' && /longer than/.test(sum.steps[0].note ?? '') && Date.now() - t0 < 25000, `time limit ignored for an admin step: ${sum.steps[0].status} after ${Math.round((Date.now() - t0) / 1000)} s`);
+  // The same root shell carries on with the next step afterwards.
+  assert(sum.steps[1].status === 'ok', `the step after a stopped one did not run: ${sum.steps[1].status}`);
+  // With a real root shell where this account may use sudo without a password (the CI machines): the step
+  // belongs to root, so a signal from this account cannot reach it, which is exactly the case in the app.
+  const { spawnSync } = require('child_process');
+  if (typeof process.getuid === 'function' && process.getuid() !== 0 && spawnSync('sudo', ['-n', 'true']).status === 0) {
+    const root = new Engine(catalog, tmp, () => spawn('sudo', ['-n', '/bin/sh', '-s'], { stdio: 'pipe' }));
+    const t1 = Date.now();
+    setTimeout(() => root.cancel(), 1500);
+    const r = await root.runCommand('slow', { elevated: false });
+    assert(r.steps[0].status === 'cancelled' && Date.now() - t1 < 20000, `Cancel did not stop a step owned by root: ${r.steps[0].status} after ${Math.round((Date.now() - t1) / 1000)} s`);
+    const left = spawnSync('pgrep', ['-u', '0', '-f', '^sleep 60$'], { encoding: 'utf8' }).stdout.trim();
+    assert(!left, `the cancelled step's program is still running as root (pid ${left})`);
+    console.log('root shell: a step owned by root is stopped by Cancel OK');
+  }
+  console.log('root shell: Cancel and time limits stop admin steps, and the run carries on OK');
+}
+
+/** A log folder that cannot be written (full drive) must not crash the run. */
+async function testLogFailure(): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-nolog-'));
+  const commands = new Map<string, CommandDef>([['e', { id: 'e', name: 'e', description: '', exec: process.execPath, args: ['-e', 'console.log("hello")'], admin: false }]]);
+  const engine = new Engine({ platform: 'linux', manager: null, commands, tools: [], recipes: [] }, dir);
+  fs.rmSync(dir, { recursive: true, force: true }); // the log file can no longer be created
+  const sum = await engine.runCommand('e', { elevated: true });
+  assert(sum.steps[0].status === 'ok', `a run with no writable log folder: ${sum.steps[0].status}`);
+  console.log('engine: a job still runs when its log cannot be written OK');
+}
+
+/** Backups: earlier files stay restorable; restore never replaces a different file. */
+async function testBackupKeeps(tmp: string): Promise<void> {
+  const root = fs.mkdtempSync(path.join(tmp, 'bk-'));
+  const docs = path.join(root, 'src', 'Documents');
+  const pics = path.join(root, 'src', 'Pictures');
+  fs.mkdirSync(docs, { recursive: true });
+  fs.mkdirSync(pics, { recursive: true });
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(docs, `d${i}.txt`), `document ${i} `.repeat(200));
+  fs.writeFileSync(path.join(pics, 'p1.jpg'), 'picture one');
+  fs.writeFileSync(path.join(pics, 'p2.jpg'), 'picture two!');
+  const dir = path.join(root, 'backup');
+  const items = [
+    { id: 'documents', label: 'Documents', root: docs },
+    { id: 'pictures', label: 'Pictures', root: pics },
+  ];
+  const lines = () => fs.readFileSync(path.join(dir, 'index.jsonl'), 'utf8').split('\n').filter(Boolean).length;
+  const first = await runBackup({ dir, computer: 'pc', items, apps: null, onEvent: () => undefined }).done;
+  assert(first.copied === 42 && lines() === 42, `first backup: ${first.copied} copied, ${lines()} listed`);
+
+  // 1. A later backup of one folder only must not make the other folder impossible to restore.
+  fs.writeFileSync(path.join(docs, 'new.txt'), 'new');
+  await runBackup({ dir, computer: 'pc', items: [items[0]], apps: null, onEvent: () => undefined }).done;
+  assert(lines() === 43, `backing up Documents alone dropped Pictures from the backup's list: ${lines()} files listed, expected 43`);
+  assert(readBackup(dir).items.some((i) => i.id === 'pictures' && i.files === 2), 'Pictures is no longer offered for restore');
+
+  // 2. A backup stopped early must not forget what earlier backups saved.
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(docs, `d${i}.txt`), `changed ${i} `.repeat(300));
+  const h = runBackup({ dir, computer: 'pc', items, apps: null, onEvent: (e) => e.phase === 'manifest' && h.cancel() }); // stopped as the copying starts
+  const stopped = await h.done;
+  assert(stopped.cancelled && stopped.copied < 40, `the backup was not stopped early (${stopped.copied} copied)`);
+  assert(lines() === 43, `a backup stopped early left only ${lines()} of 43 files restorable`);
+
+  // 3. A file deleted from the computer leaves the list after a complete run.
+  fs.rmSync(path.join(docs, 'new.txt'));
+  await runBackup({ dir, computer: 'pc', items, apps: null, onEvent: () => undefined }).done;
+  assert(lines() === 42, `after a full run the list holds ${lines()} files, expected 42`);
+
+  // 4. Restore: every file comes back, and a file the person changed after an earlier restore is kept.
+  const out = path.join(root, 'restore');
+  fs.mkdirSync(path.join(out, 'Pictures'), { recursive: true });
+  fs.writeFileSync(path.join(out, 'Pictures', 'p1.jpg'), 'a different picture with this name');
+  const roots = { documents: path.join(out, 'Documents'), pictures: path.join(out, 'Pictures') };
+  const r1 = await runRestore({ dir, roots, itemIds: ['documents', 'pictures'], onEvent: () => undefined }).done;
+  assert(r1.copied === 42 && !r1.failed.length, `restore copied ${r1.copied}, failed ${r1.failed.length}`);
+  const beside = path.join(out, 'Pictures', 'p1 (restored).jpg');
+  assert(fs.readFileSync(beside, 'utf8') === 'picture one', 'the restored copy was not put beside the existing file');
+  fs.writeFileSync(beside, 'the person edited the restored copy'); // a different size now
+  await runRestore({ dir, roots, itemIds: ['pictures'], onEvent: () => undefined }).done;
+  assert(fs.readFileSync(beside, 'utf8') === 'the person edited the restored copy', 'a second restore overwrote a file that had been changed');
+  assert(fs.readFileSync(path.join(out, 'Pictures', 'p1 (restored 2).jpg'), 'utf8') === 'picture one', 'the second restore did not keep both files');
+  assert(fs.readFileSync(path.join(out, 'Pictures', 'p1.jpg'), 'utf8') === 'a different picture with this name', 'the original file was changed');
+  console.log('backup: earlier files stay restorable after a partial or stopped run; restore never replaces a changed file OK');
+}
+
+/** Migration over the network: a second transfer must not replace a "(migrated)" copy the person has changed. */
+async function testMigrateKeeps(tmp: string): Promise<void> {
+  const root = fs.mkdtempSync(path.join(tmp, 'mg-'));
+  const src = path.join(root, 'old');
+  const dst = path.join(root, 'new');
+  fs.mkdirSync(src, { recursive: true });
+  fs.mkdirSync(dst, { recursive: true });
+  fs.writeFileSync(path.join(src, 'notes.txt'), 'from the old computer');
+  fs.writeFileSync(path.join(dst, 'notes.txt'), 'already on the new computer, different');
+  const dest = await startDestination({ name: 'new', roots: { documents: dst }, onEvent: () => undefined, port: 0, beacon: false });
+  const send = () => runSource({ host: '127.0.0.1', port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, onEvent: () => undefined }).done;
+  await send();
+  const beside = path.join(dst, 'notes (migrated).txt');
+  assert(fs.readFileSync(beside, 'utf8') === 'from the old computer', 'the migrated copy was not put beside the existing file');
+  fs.writeFileSync(beside, 'edited on the new computer since');
+  await send();
+  dest.stop();
+  assert(fs.readFileSync(beside, 'utf8') === 'edited on the new computer since', 'a second transfer overwrote a file that had been changed');
+  assert(fs.readFileSync(path.join(dst, 'notes (migrated 2).txt'), 'utf8') === 'from the old computer', 'the second transfer did not keep both files');
+  console.log('migration: a repeated transfer never replaces a changed file OK');
+}
+
+/** A transfer must end, not hang, when the other computer goes away while this one is waiting to send. */
+async function testChannelClose(): Promise<void> {
+  const { Channel } = require('../engine/migrate');
+  assert(typeof Channel === 'function', 'the migration channel cannot be tested');
+  const server = net.createServer((s) => {
+    s.pause(); // never reads, so the sender's buffer fills up
+    setTimeout(() => s.destroy(), 1500);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const sock = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
+  await new Promise((r) => sock.once('connect', r));
+  const ch = new Channel(sock);
+  ch.sendKey = Buffer.alloc(32, 1);
+  const result = await Promise.race([
+    (async () => {
+      try {
+        for (let i = 0; i < 4000; i++) await ch.send(2, Buffer.alloc(256 * 1024));
+        return 'sent everything';
+      } catch {
+        return 'ended';
+      }
+    })(),
+    sleep(8000).then(() => 'hung'),
+  ]);
+  sock.destroy();
+  server.close();
+  assert(result === 'ended', `sending to a computer that went away: ${result}`);
+  console.log('migration: a transfer ends when the other computer goes away mid-send OK');
+}
+
+function testParsers(defs: string): void {
+  // winget: an app whose name starts with a number must not end the list.
+  const { parseWingetUpgrade } = require('../engine/appupdates');
+  const out = [
+    'Name                 Id                    Version   Available  Source',
+    '---------------------------------------------------------------------',
+    '7-Zip 24.08 (x64)    7zip.7zip             24.08     24.09      winget',
+    '010 Editor           SweetScape.010Editor  14.0      15.0.1     winget',
+    '7 Taskbar Tweaker    RaMMicHaeL.7+TT       5.14      5.15       winget',
+    'Zoom Workplace       Zoom.Zoom             6.1.0     6.2.3      winget',
+    '4 upgrades available.',
+    '2 package(s) have version numbers that cannot be determined. Use --include-unknown to see all results.',
+  ].join('\r\n');
+  const ids = parseWingetUpgrade(out).map((x: { id: string }) => x.id).join(',');
+  assert(ids === '7zip.7zip,SweetScape.010Editor,RaMMicHaeL.7+TT,Zoom.Zoom', `winget list with numbered names read as ${ids}`);
+  // Footers in other languages still end the list (French has five words).
+  const fr = ['Nom        ID            Version  Disponible  Source', '----------------------------------------------------', 'Zoom       Zoom.Zoom     6.1.0    6.2.3       winget', '1 mises à niveau disponibles.'].join('\r\n');
+  assert(parseWingetUpgrade(fr).length === 1, `a translated footer was read as an app: ${JSON.stringify(parseWingetUpgrade(fr))}`);
+
+  // Browsers: the names Linux really shows for running browsers.
+  const { browserProcesses } = require('../engine/browsers');
+  const chromium: string[] = browserProcesses('Chromium (Snap)', 'linux');
+  const firefox: string[] = browserProcesses('Firefox', 'linux');
+  assert(chromium.includes('chrome') && chromium.includes('chromium-browse') && firefox.includes('firefox-esr'), `a running browser would be missed on Linux: ${chromium} / ${firefox}`);
+
+  // Health history: fewer crashes than before is not "up from".
+  const { healthTrends } = require('../engine/history');
+  const snap = (daysAgo: number, crashes: number) => ({ at: new Date(Date.now() - daysAgo * 86400000).toISOString(), freeGb: 100, freePercent: 50, driveHealthy: true, wear: null, driveErrors: null, temperature: null, batteryPercent: null, crashes });
+  const fewer = healthTrends([snap(2, 6), snap(0, 3)]).find((t: { id: string }) => t.id === 'crashes');
+  assert(fewer && !/up from/.test(fewer.message) && !/More crashes/.test(fewer.title), `fewer crashes reported as more: ${fewer?.title} / ${fewer?.message}`);
+  const more = healthTrends([snap(2, 1), snap(0, 4)]).find((t: { id: string }) => t.id === 'crashes');
+  assert(more && /up from 1/.test(more.message) && /More crashes/.test(more.title), 'more crashes not reported');
+
+  // Tweaks: a journal entry for a tweak this copy does not know must not break "Undo all".
+  const { TweakManager, memoryRegistry, loadTweaks } = require('../engine/tweaks');
+  const jf = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mk-tw-')), 'journal.json');
+  const { tweaks } = loadTweaks(defs);
+  fs.writeFileSync(jf, JSON.stringify({ 'a-tweak-from-another-version': { appliedAt: new Date().toISOString(), entries: [] }, [tweaks[0].id]: { appliedAt: new Date().toISOString(), entries: [] } }));
+  const mgr = new TweakManager(tweaks, memoryRegistry(), jf);
+  mgr.journalIds().map((id: string) => mgr.step(id, false)); // threw "Unknown tweak" before
+  assert(mgr.journalIds().join() === tweaks[0].id, 'undo list wrong');
+
+  // Every PowerShell script prints UTF-8, so names with accents or symbols come back as they are.
+  for (const f of fs.readdirSync(path.join(defs, 'scripts')).filter((n) => n.endsWith('.ps1'))) {
+    const text = fs.readFileSync(path.join(defs, 'scripts', f), 'utf8');
+    assert(/\[Console\]::OutputEncoding\s*=\s*\[Text\.Encoding\]::UTF8/.test(text), `${f} does not print UTF-8`);
+    const first = text.split('\n').find((l) => l.trim() && !l.startsWith('#')) ?? '';
+    assert(!/^param\(/.test(first) || text.indexOf('param(') < text.indexOf('OutputEncoding'), `${f}: param() must stay the first statement`);
+    // eslint-disable-next-line no-control-regex
+    assert(!/[^\x00-\x7F]/.test(text), `${f} holds a character Windows PowerShell would misread in a file without a byte-order mark`);
+  }
+  console.log('parsers: winget names starting with a number, Linux browser names, crash trend wording, undo list, script output OK');
+}
+
+/** Cleaning temporary files must leave the folder a portable MendKit unpacked itself into. */
+async function testTempKeepsSelf(defs: string, tmp: string): Promise<void> {
+  const { selfTempFolder, winSpaceCategories } = require('../engine/wintools');
+  assert(typeof selfTempFolder === 'function', 'no protection for a portable copy running from the temporary folder');
+  const w = path.win32;
+  assert(selfTempFolder('C:\\Users\\Admin User\\AppData\\Local\\Temp\\2abcXYZ\\MendKit.exe', 'C:\\Users\\ADMINU~1\\AppData\\Local\\Temp', w) === '' , 'short and long paths are different folders here');
+  assert(selfTempFolder('C:\\Users\\José\\AppData\\Local\\Temp\\2abcXYZ\\MendKit.exe', 'C:\\Users\\José\\AppData\\Local\\Temp', w) === 'C:\\Users\\José\\AppData\\Local\\Temp\\2abcXYZ', 'portable folder not found');
+  assert(selfTempFolder('C:\\Users\\a\\AppData\\Local\\Temp\\x\\resources\\deep\\MendKit.exe', 'c:\\users\\a\\appdata\\local\\temp\\', w).toLowerCase() === 'c:\\users\\a\\appdata\\local\\temp\\x', 'letter case or a deeper folder confused it');
+  assert(selfTempFolder('C:\\Program Files\\MendKit\\MendKit.exe', 'C:\\Users\\a\\AppData\\Local\\Temp', w) === '' && selfTempFolder('C:\\Users\\a\\AppData\\Local\\Temp\\MendKit.exe', 'C:\\Users\\a\\AppData\\Local\\Temp', w) === '', 'an installed copy was treated as portable');
+
+  const temp = fs.mkdtempSync(path.join(tmp, 'temp-'));
+  const self = path.join(temp, '2abcXYZ');
+  fs.mkdirSync(path.join(self, 'resources'), { recursive: true });
+  fs.writeFileSync(path.join(self, 'resources', 'windows-startup.ps1'), 'script');
+  fs.mkdirSync(path.join(temp, 'junk'));
+  fs.writeFileSync(path.join(temp, 'junk', 'a.tmp'), 'x');
+  fs.writeFileSync(path.join(temp, 'b.tmp'), 'x');
+  const step = winSpaceCategories({ local: path.join(tmp, 'no-such'), temp, keep: self }).find((c: { id: string }) => c.id === 'user-temp').step;
+  await step.action(() => undefined);
+  assert(fs.existsSync(path.join(self, 'resources', 'windows-startup.ps1')), 'clearing temporary files deleted the running portable MendKit');
+  assert(!fs.existsSync(path.join(temp, 'junk')) && !fs.existsSync(path.join(temp, 'b.tmp')), 'temporary files were not cleared');
+
+  // The repair recipes' own clean-up step carries the same protection.
+  const win = loadCatalog(defs, 'win32', () => true);
+  assert(/MENDKIT_KEEP/.test(win.commands.get('temp-cleanup')!.args.join(' ')), 'the temp clean-up step would delete a portable MendKit');
+  console.log('temp clean-up: a portable copy running from the temporary folder is left alone OK');
+}
+
+async function testWipeGuards(tmp: string): Promise<void> {
+  const wipe = require('../engine/wipe');
+  assert(typeof wipe.sameDrive === 'function', 'a swapped drive is not noticed before erasing');
+  const a = { id: '1', name: 'SanDisk Ultra', size: 32e9, detail: 'Disk 1, USB, drive E:' };
+  assert(wipe.sameDrive(a, { ...a }) && !wipe.sameDrive(a, { ...a, name: 'WD Elements', size: 2e12 }) && !wipe.sameDrive(undefined, a) && !wipe.sameDrive(a, { ...a, detail: 'Disk 1, USB, drive F:' }), 'drive identity check wrong');
+  // Fill files left by a free-space erase that was cut short are removed by the next one.
+  const dir = fs.mkdtempSync(path.join(tmp, 'wipe-'));
+  const stale = path.join(dir, 'mendkit-wipe-0123abcd');
+  fs.mkdirSync(stale);
+  fs.writeFileSync(path.join(stale, 'fill-0'), Buffer.alloc(1024 * 1024));
+  fs.mkdirSync(path.join(dir, 'mendkit-wipe-notes')); // not one of ours: left alone
+  await wipe.wipeFreeSpace(dir, () => undefined, () => false, 0, 1024 * 1024);
+  assert(!fs.existsSync(stale) && fs.existsSync(path.join(dir, 'mendkit-wipe-notes')), 'leftover fill files from an interrupted erase were not removed');
+  console.log('erase: a swapped drive is refused, leftover fill files are removed OK');
+}
+
+export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
+  const tests: [string, () => void | Promise<void>][] = [
+    ['parsers', () => testParsers(defs)],
+    ['temp clean-up', () => testTempKeepsSelf(defs, tmp)],
+    ['erase', () => testWipeGuards(tmp)],
+    ['log', () => testLogFailure()],
+    ['backup', () => testBackupKeeps(tmp)],
+    ['migration', () => testMigrateKeeps(tmp)],
+    ['channel', () => testChannelClose()],
+    ['root shell', () => testRootShellStops(tmp)],
+  ];
+  // MENDKIT_TEST_KEEP_GOING=1 runs every test and lists all the failures, instead of stopping at the first.
+  const failed: string[] = [];
+  for (const [name, run] of tests) {
+    try {
+      await run();
+    } catch (err) {
+      if (!process.env.MENDKIT_TEST_KEEP_GOING) throw err;
+      failed.push(`${name}: ${(err as Error).message}`);
+    }
+  }
+  if (failed.length) throw new Error(`${failed.length} failed:\n  ${failed.join('\n  ')}`);
+}
+
+if (require.main === module) {
+  const defs = path.join(__dirname, '..', '..', 'definitions');
+  bugHuntTests(defs, fs.mkdtempSync(path.join(os.tmpdir(), 'mk-bugs-'))).then(
+    () => console.log('Bug hunt tests passed.'),
+    (err) => {
+      console.error(err);
+      process.exit(1);
+    },
+  );
+}

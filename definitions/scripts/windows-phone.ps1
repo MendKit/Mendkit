@@ -2,6 +2,8 @@
 # -List prints the devices and how many photos and videos each holds; -Copy copies new ones to -Dest.
 param([switch]$List, [switch]$Copy, [string]$Device = '', [string]$Dest = '')
 $ErrorActionPreference = 'SilentlyContinue'
+# Print UTF-8, so names with accents or symbols (a phone, a user folder, a startup item) reach MendKit intact.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $shell = New-Object -ComObject Shell.Application
 $media = '\.(jpe?g|heic|heif|png|gif|webp|dng|mov|mp4|m4v|3gp|avi|mkv|webm)$'
 

@@ -1,5 +1,7 @@
 # Measures what can be cleared on Windows. Read-only. Prints JSON.
 $ErrorActionPreference = 'SilentlyContinue'
+# Print UTF-8, so names with accents or symbols (a phone, a user folder, a startup item) reach MendKit intact.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 function Get-Size([string[]]$paths, [string]$filter = '*') {
   $total = [int64]0
   foreach ($p in $paths) {
@@ -45,7 +47,7 @@ foreach ($root in @("$env:APPDATA\Apple Computer\MobileSync\Backup", "$env:USERP
     $name = ''; $date = ''
     $info = Join-Path $d.FullName 'Info.plist'
     if (Test-Path -LiteralPath $info) {
-      $t = Get-Content -LiteralPath $info -Raw
+      $t = Get-Content -LiteralPath $info -Raw -Encoding UTF8
       $m = [regex]::Match($t, '<key>Device Name</key>\s*<string>([^<]*)</string>'); if ($m.Success) { $name = $m.Groups[1].Value }
       $m = [regex]::Match($t, '<key>Last Backup Date</key>\s*<date>([^<]*)</date>'); if ($m.Success) { $date = $m.Groups[1].Value }
     }

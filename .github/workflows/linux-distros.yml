@@ -38,6 +38,9 @@ jobs:
       - name: Check MendKit's Linux commands on this distribution
         shell: sh
         run: node dist/scripts/distro-check.js
+      - name: Regression tests for fixed defects, with this distribution's own /bin/sh as the root shell
+        shell: sh
+        run: node dist/scripts/bug-hunt-tests.js
 
   # The apt and dnf/zypper repositories: build them from test packages with a throwaway key, then install
   # through each distribution's own package manager with signature checks on.

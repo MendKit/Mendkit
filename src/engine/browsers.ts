@@ -289,7 +289,9 @@ export function browserProcesses(browser: string, platform: string): string[] {
   const table: Record<string, Record<string, string[]>> = {
     win32: { 'Google Chrome': ['chrome.exe'], 'Microsoft Edge': ['msedge.exe'], Brave: ['brave.exe'], Vivaldi: ['vivaldi.exe'], Firefox: ['firefox.exe'] },
     darwin: { 'Google Chrome': ['Google Chrome'], 'Microsoft Edge': ['Microsoft Edge'], Brave: ['Brave Browser'], Vivaldi: ['Vivaldi'], Firefox: ['firefox'] },
-    linux: { 'Google Chrome': ['chrome'], Chromium: ['chromium', 'chromium-browser'], 'Microsoft Edge': ['msedge'], Brave: ['brave'], Vivaldi: ['vivaldi-bin'], Firefox: ['firefox', 'firefox-bin'] },
+    // Linux shows at most 15 letters of a program's name ("chromium-browse"), the Snap build of Chromium runs as
+    // "chrome", and Debian's Firefox runs as "firefox-esr". Missing one means editing a browser that is open.
+    linux: { 'Google Chrome': ['chrome'], Chromium: ['chromium', 'chromium-browser', 'chromium-browse', 'chrome'], 'Microsoft Edge': ['msedge'], Brave: ['brave'], Vivaldi: ['vivaldi-bin'], Firefox: ['firefox', 'firefox-bin', 'firefox-esr'] },
   };
   return table[platform]?.[b] ?? [];
 }

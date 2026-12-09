@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as ofs from 'original-fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pipeline } from 'stream/promises';
 import { onPath } from '../engine/catalog';
 import { ActionStep, Engine } from '../engine/runner';
 import { RunSummary } from '../engine/types';
@@ -265,6 +266,8 @@ export function registerBatch5(ctx: { engine: Engine; getWin: () => BrowserWindo
         action: async (write) => {
           if (!fs.existsSync(electronDist)) return { ok: false, note: 'This copy of MendKit has no runtime to take along. Run "npm install" in its folder first.' };
           const base = path.join(dir, 'MendKit');
+          // Building onto the stick this copy runs from would copy every file onto itself.
+          if (path.resolve(base, 'app').toLowerCase() === path.resolve(appRoot).toLowerCase()) return { ok: true, note: 'This drive already holds the portable MendKit you are running.' };
           const r = await copyTree(appRoot, path.join(base, 'app'), skipApp, progress(write, treeSize(appRoot, skipApp)), () => stop);
           if (stop) return { ok: false, note: 'Cancelled.' };
           fs.writeFileSync(path.join(base, 'app', 'portable'), 'MendKit keeps its data in the MendKitData folder beside this app folder.\n');
@@ -337,21 +340,21 @@ export function registerBatch5(ctx: { engine: Engine; getWin: () => BrowserWindo
                 continue;
               }
               write(`Copying ${path.basename(f)} (${gb(st.size)})...\n`);
-              await new Promise<void>((resolve, reject) => {
-                const rs = fs.createReadStream(f, { highWaterMark: 4 * 1024 * 1024 });
-                const ws = fs.createWriteStream(`${dst}.mendkit-part`);
-                rs.on('data', (d) => {
-                  tick(d.length);
-                  if (stop) rs.destroy(new Error('Cancelled'));
-                });
-                rs.on('error', reject);
-                ws.on('error', reject);
-                ws.on('finish', resolve);
-                rs.pipe(ws);
+              const rs = fs.createReadStream(f, { highWaterMark: 4 * 1024 * 1024 });
+              rs.on('data', (d) => {
+                tick(d.length);
+                if (stop) rs.destroy(new Error('Cancelled'));
               });
+              // pipeline closes both files when either side fails or the copy is cancelled, so the
+              // unfinished piece can be removed (an open file cannot be deleted on Windows).
+              await pipeline(rs, fs.createWriteStream(`${dst}.mendkit-part`));
               fs.renameSync(`${dst}.mendkit-part`, dst);
             } catch (err) {
-              fs.rmSync(`${dst}.mendkit-part`, { force: true });
+              try {
+                fs.rmSync(`${dst}.mendkit-part`, { force: true });
+              } catch {
+                /* still held open: it is only an unfinished copy */
+              }
               const code = (err as NodeJS.ErrnoException).code;
               failed.push(`${path.basename(f)}: ${code === 'ENOSPC' ? 'the drive is full' : code === 'EFBIG' ? 'too big for a FAT32 drive (4 GB limit); Ventoy sticks use exFAT' : (err as Error).message}`);
             }

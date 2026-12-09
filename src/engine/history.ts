@@ -92,7 +92,7 @@ export function healthTrends(history: HealthSnapshot[], now = Date.now()): Trend
   const crashes = last.crashes ?? 0;
   const prev = [...before].reverse().find((s) => typeof s.crashes === 'number')?.crashes ?? null;
   if (crashes >= 3 || (prev !== null && crashes >= prev + 2))
-    out.push({ id: 'crashes', level: 'attention', title: 'More crashes than before', message: `${crashes} ${crashes === 1 ? 'crash or unexpected shutdown' : 'crashes or unexpected shutdowns'} in the last 30 days${prev !== null ? `, up from ${prev}` : ''}. Run the Crash Analyzer to see what is behind them.` });
+    out.push({ id: 'crashes', level: 'attention', title: prev !== null && crashes <= prev ? 'The computer keeps crashing' : 'More crashes than before', message: `${crashes} ${crashes === 1 ? 'crash or unexpected shutdown' : 'crashes or unexpected shutdowns'} in the last 30 days${prev !== null && crashes > prev ? `, up from ${prev}` : ''}. Run the Crash Analyzer to see what is behind them.` });
 
   // Temperature: the drive running much hotter than it used to.
   const temps = series(history, 'temperature', 90, now);

@@ -61,10 +61,11 @@ export type MigrateEvent =
 
 // ---------- encrypted channel ----------
 
-class Channel {
+export class Channel {
   private buf: Buffer[] = [];
   private len = 0;
   private waiter: (() => void) | null = null;
+  private drainers: (() => void)[] = [];
   private closed = false;
   private sendCtr = 0n;
   private recvCtr = 0n;
@@ -90,6 +91,12 @@ class Channel {
     const w = this.waiter;
     this.waiter = null;
     w?.();
+    if (this.closed) {
+      // Nothing more will be sent: let go of anyone waiting for room in the send buffer.
+      const d = this.drainers;
+      this.drainers = [];
+      for (const fail of d) fail();
+    }
   }
 
   close(): void {
@@ -112,9 +119,20 @@ class Channel {
 
   private write(b: Buffer): Promise<void> {
     if (this.closed) return Promise.reject(new Error('The connection closed'));
-    return new Promise((resolve) => {
-      if (this.sock.write(b)) resolve();
-      else this.sock.once('drain', resolve);
+    return new Promise((resolve, reject) => {
+      if (this.sock.write(b)) return resolve();
+      // The other computer can go away while this one waits for room to send (Wi-Fi dropped, lid closed):
+      // then 'drain' never comes, so the wait also ends when the connection closes.
+      const fail = () => {
+        this.sock.removeListener('drain', ok);
+        reject(new Error('The connection closed'));
+      };
+      const ok = () => {
+        this.drainers = this.drainers.filter((x) => x !== fail);
+        resolve();
+      };
+      this.drainers.push(fail);
+      this.sock.once('drain', ok);
     });
   }
 
@@ -396,18 +414,28 @@ export async function startDestination(opts: {
         continue;
       }
       // Never overwrite: same size means it is already here; a different file keeps both.
-      const sameSize = (p: string) => {
-        try {
-          return fs.statSync(p).size === size;
-        } catch {
-          return null;
-        }
-      };
-      let exists = sameSize(target);
-      if (exists === false) {
+      let exists = false;
+      try {
+        const sameSize = (p: string): boolean | null => {
+          try {
+            return fs.statSync(p).size === size;
+          } catch {
+            return null;
+          }
+        };
+        let st = sameSize(target);
         const ext = path.extname(target);
-        target = `${target.slice(0, target.length - ext.length)} (migrated)${ext}`;
-        exists = sameSize(target);
+        const stem = target.slice(0, target.length - ext.length);
+        for (let n = 1; st === false; n++) {
+          if (n > 9999) throw new Error('Too many copies of this file are already here');
+          target = `${stem} (migrated${n === 1 ? '' : ` ${n}`})${ext}`;
+          st = sameSize(target);
+        }
+        exists = st === true;
+      } catch (err) {
+        summary.failed.push({ file: label, reason: (err as Error).message });
+        await ch.sendJson({ t: 'file-reply', action: 'skip' });
+        continue;
       }
       if (exists) {
         summary.skipped++;
@@ -429,7 +457,15 @@ export async function startDestination(opts: {
         error = (err as Error).message;
       }
       for (;;) {
-        const f = await ch.recv();
+        let f: { type: number; payload: Buffer };
+        try {
+          f = await ch.recv();
+        } catch (err) {
+          // The connection dropped part-way through this file: do not leave the unfinished piece behind.
+          await fh?.close().catch(() => undefined);
+          await fs.promises.unlink(part).catch(() => undefined);
+          throw err;
+        }
         if (f.type === T_CHUNK) {
           bytesDone += f.payload.length;
           progress(label);

@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { Catalog, CommandDef, EngineEvent, PackageManager, RecipeStep, RunKind, RunOptions, RunSummary, StepResult, StepStatus, ToolDef } from './types';
 
@@ -54,6 +55,8 @@ export interface ActionStep {
  */
 export class Engine extends EventEmitter {
   private child: ChildProcess | null = null;
+  /** The root shell of the run in progress (macOS and Linux), so Cancel and time limits reach admin steps too. */
+  private shell: PrivilegedShell | null = null;
   private cancelled = false;
   private busy = false;
 
@@ -161,6 +164,7 @@ export class Engine extends EventEmitter {
 
   cancel(): void {
     this.cancelled = true;
+    this.shell?.stopCurrent();
     const child = this.child;
     if (!child || child.pid === undefined) return;
     if (process.platform === 'win32') {
@@ -182,9 +186,12 @@ export class Engine extends EventEmitter {
     const base = path.join(this.logDir, `${stamp(started)}_${id}`);
     const logFile = `${base}.log`;
     const log = fs.createWriteStream(logFile, { encoding: 'utf8' });
+    // A full or unwritable drive must not stop the job (freeing space is often the job): carry on without the log.
+    let logBroken = false;
+    log.on('error', () => (logBroken = true));
     let stepOutput = '';
     const write = (text: string) => {
-      log.write(text);
+      if (!logBroken) log.write(text);
       stepOutput = (stepOutput + text).slice(-40000);
       this.send({ type: 'output', text });
     };
@@ -221,6 +228,12 @@ export class Engine extends EventEmitter {
               shellRefused = true;
               shell = null;
             }
+          }
+          this.shell = shell;
+          // Cancel pressed while the password prompt was open: do not start the step.
+          if (shell && this.cancelled) {
+            outcome = 'cancelled';
+            break;
           }
           if (shell) viaShell = await this.execPrivileged(shell, def, write);
           if (viaShell === null && shell) {
@@ -259,6 +272,7 @@ export class Engine extends EventEmitter {
       }
     } finally {
       shell?.close();
+      this.shell = null;
       this.busy = false;
       this.child = null;
     }
@@ -281,19 +295,37 @@ export class Engine extends EventEmitter {
       logFile,
     };
     write(`\nFinished ${finished.toLocaleString()} - ${outcome}${needsRestart ? ' - restart needed' : ''}\n`);
-    await new Promise<void>((resolve) => log.end(resolve));
-    fs.writeFileSync(`${base}.json`, JSON.stringify(summary, null, 2));
+    await new Promise<void>((resolve) => {
+      if (logBroken || log.destroyed) return resolve();
+      log.once('error', () => resolve());
+      log.end(resolve);
+    });
+    try {
+      fs.writeFileSync(`${base}.json`, JSON.stringify(summary, null, 2));
+    } catch {
+      /* no room or no access for the report file: the results are still shown */
+    }
     this.send({ type: 'run-end', summary });
     return summary;
   }
 
   private async execPrivileged(shell: PrivilegedShell, def: CommandDef, write: (t: string) => void): Promise<Omit<StepResult, 'friendly'> | null> {
     const t0 = Date.now();
+    let timedOut = false;
+    const timer = def.timeoutMinutes
+      ? setTimeout(() => {
+          timedOut = true;
+          write(`\nStopped: no result after ${def.timeoutMinutes} minutes.\n`);
+          shell.stopCurrent();
+        }, def.timeoutMinutes * 60000)
+      : null;
     const code = await shell.run(expandEnv(def.exec), def.args.map(expandEnv), write);
+    if (timer) clearTimeout(timer);
     if (code === null) return null;
     const seconds = Math.round((Date.now() - t0) / 1000);
     const base = { command: def.id, name: def.name, exitCode: code, seconds };
     if (this.cancelled) return { ...base, status: 'cancelled' };
+    if (timedOut) return { ...base, status: 'failed', note: `Took longer than ${def.timeoutMinutes} minutes and was stopped` };
     if (code === 127) return { ...base, status: 'error', note: 'Program not found on this computer' };
     const ok = (def.okExitCodes ?? [0]).includes(code);
     return { ...base, status: ok ? 'ok' : 'failed', note: ok ? undefined : def.exitNotes?.[String(code)] ?? `Exit code ${code}` };
@@ -557,6 +589,25 @@ export class PrivilegedShell {
   private dead = false;
   private wake: (() => void) | null = null;
   private readonly marker = `__MENDKIT_${Math.random().toString(36).slice(2)}__`;
+  private stopDir: string | null = null;
+  private stopFile: string | null = null;
+  private steps = 0;
+
+  /** A fresh file name for "stop this command", in a folder only this account can write to. */
+  private newStopFile(): string | null {
+    try {
+      this.stopDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-stop-'));
+      this.stopFile = path.join(this.stopDir, `stop-${++this.steps}`);
+      return this.stopFile;
+    } catch {
+      this.stopFile = null;
+      return null;
+    }
+  }
+  private clearStopFile(): void {
+    if (this.stopFile) fs.rmSync(this.stopFile, { force: true });
+    this.stopFile = null;
+  }
 
   constructor(private child: ChildProcess) {
     const onData = (d: Buffer) => {
@@ -574,17 +625,42 @@ export class PrivilegedShell {
     child.stdin?.on('error', end);
   }
 
+  /**
+   * Asks the root shell to stop the command it is running. The shell and what it runs belong to root, so a
+   * signal from this account cannot reach them; instead a watcher inside the shell looks for this file once
+   * a second and stops the command itself.
+   */
+  stopCurrent(): void {
+    if (this.dead || !this.stopFile) return;
+    try {
+      fs.writeFileSync(this.stopFile, '');
+    } catch {
+      /* the run ends on its own */
+    }
+  }
+
   /** Runs one command line as root. Resolves to its exit code, or null if the shell is gone (password refused). */
   async run(exec: string, args: string[], write: (t: string) => void): Promise<number | null> {
     if (this.dead) return null;
     const line = [exec, ...args].map(shq).join(' ');
-    this.child.stdin?.write(`${line} </dev/null 2>&1; printf '\\n${this.marker} %d\\n' $?\n`);
+    const stop = this.newStopFile();
+    if (!stop) {
+      this.child.stdin?.write(`${line} </dev/null 2>&1; printf '\\n${this.marker} %d\\n' $?\n`);
+    } else {
+      // The command runs in the background of the root shell with a watcher beside it. When the stop file
+      // appears, the watcher asks the command to stop, then the programs it started, and gives them ten
+      // seconds to tidy up before ending them for good.
+      const f = shq(stop);
+      const watcher = `( while kill -0 $__mk 2>/dev/null; do if [ -e ${f} ]; then c=$(pgrep -P $__mk 2>/dev/null); kill -TERM $__mk 2>/dev/null; sleep 1; [ -n "$c" ] && kill -TERM $c 2>/dev/null; n=0; while kill -0 $__mk 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; [ -n "$c" ] && kill -KILL $c 2>/dev/null; kill -KILL $__mk 2>/dev/null; break; fi; sleep 1; done ) </dev/null >/dev/null 2>&1 &`;
+      this.child.stdin?.write(`${line} </dev/null 2>&1 &\n__mk=$!\n${watcher}\nwait $__mk; printf '\\n${this.marker} %d\\n' $?\n`);
+    }
     const re = new RegExp(`\\n?${this.marker} (\\d+)\\n`);
     for (;;) {
       const m = re.exec(this.buf);
       if (m) {
         if (m.index > 0) write(this.buf.slice(0, m.index) + '\n');
         this.buf = this.buf.slice(m.index + m[0].length);
+        this.clearStopFile();
         return Number(m[1]);
       }
       // Pass output along as it arrives, keeping back enough to recognise the marker.
@@ -596,6 +672,7 @@ export class PrivilegedShell {
       if (this.dead) {
         if (this.buf.trim()) write(this.buf);
         this.buf = '';
+        this.clearStopFile();
         return null;
       }
       await new Promise<void>((r) => (this.wake = r));
@@ -609,5 +686,8 @@ export class PrivilegedShell {
     } catch {
       /* already closed */
     }
+    if (this.stopDir) fs.rmSync(this.stopDir, { recursive: true, force: true });
+    this.stopDir = null;
+    this.stopFile = null;
   }
 }
