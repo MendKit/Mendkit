@@ -20,7 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { loadCatalog, onPath } from '../engine/catalog';
 import { updateCategoriesFor, updateSteps } from '../engine/appupdates';
-import { loadApps } from '../engine/apps';
+import { CONTROL_PACKAGE, installPlan, loadApps, missingPackages, packageAvailableCommand } from '../engine/apps';
 import { parseOsRelease } from '../engine/eol';
 import { linuxDownloadCommand, offlineInstallCommand, offlineSupport } from '../engine/offline';
 import { Engine, installedListCommands, installedTools, toolCheckCommand, toolCommand } from '../engine/runner';
@@ -36,17 +36,7 @@ const newEngine = (cat: ReturnType<typeof loadCatalog>) => {
   return { eng, out: recordOutput(eng) };
 };
 
-/** True when this distribution's repositories have the package. */
-function packageExists(manager: PackageManager, name: string): boolean {
-  if (manager === 'apt') {
-    const r = sh('apt-cache', ['policy', name]);
-    return /Candidate: (?!\(none\))\S/.test(r.out);
-  }
-  if (manager === 'dnf') return sh('dnf', ['-q', 'repoquery', '--available', name]).out.trim() !== '' || sh('dnf', ['-q', 'info', name]).code === 0;
-  if (manager === 'pacman') return sh('pacman', ['-Si', name]).code === 0;
-  if (manager === 'zypper') return sh('zypper', ['--non-interactive', 'search', '--match-exact', '-t', 'package', name]).code === 0;
-  return true;
-}
+const exits0 = async (cmd: string[]) => sh(cmd[0], cmd.slice(1)).code === 0;
 
 const installed = (t: ToolDef, m: PackageManager) => {
   const c = toolCheckCommand(t, m);
@@ -153,14 +143,23 @@ async function main() {
 
   // 3. Every catalog tool has a package here.
   section(`Catalog tools in this distribution's repositories (${m})`);
-  const missing = cat.tools.filter((t) => !packageExists(m, t.packages[m]!));
+  if (!(await exits0(packageAvailableCommand(m, CONTROL_PACKAGE)!))) fail(`${m} cannot be asked which packages exist (${CONTROL_PACKAGE} was not found)`);
+  const gone = new Set(await missingPackages(m, cat.tools.map((t) => t.packages[m]!), exits0));
+  const missing = cat.tools.filter((t) => gone.has(t.packages[m]!));
   console.log(`  ${cat.tools.length - missing.length} of ${cat.tools.length} found`);
   if (missing.length) fail(`${m} has no package for: ${missing.map((t) => `${t.id} (${t.packages[m]})`).join(', ')}`);
-  // The apps Reinstall apps and the setup profiles install by this package manager.
-  const apps = loadApps(defs).filter((a) => a[m]);
-  const noApp = apps.filter((a) => !packageExists(m, a[m]!));
-  console.log(`  apps: ${apps.length - noApp.length} of ${apps.length} found`);
-  if (noApp.length) fail(`${m} has no package for these apps: ${noApp.map((a) => `${a.id} (${a[m]})`).join(', ')}`);
+  // The apps Reinstall apps and the setup profiles install. A distribution may lack one under the listed
+  // name; MendKit must then plan Flatpak (or say it cannot install it), never a package that does not exist.
+  const table = loadApps(defs);
+  const apps = table.filter((a) => a[m]);
+  const noApp = new Set(await missingPackages(m, apps.map((a) => a[m]!), exits0));
+  console.log(`  apps: ${apps.length - noApp.size} of ${apps.length} found under their ${m} name`);
+  const plan = installPlan({ format: 2, platform: 'linux', winget: null, apps: table.map((a) => a.id), other: [] }, table, m, true, (p) => noApp.has(p));
+  for (const a of apps.filter((x) => noApp.has(x[m]!))) {
+    const how = plan.installs.find((i) => i.app.id === a.id);
+    console.log(`::warning::${osr.PRETTY_NAME}: no ${m} package "${a[m]}" for ${a.name}; MendKit ${how ? `installs it from ${how.manager} (${how.pkg})` : 'lists it as not installable here'}`);
+    if (how && how.manager === m) fail(`${a.name} would be installed from a ${m} package that does not exist`);
+  }
 
   if (!mayInstall) return console.log('\nRead-only parts done. Run with --install on a test machine for the install checks.');
 

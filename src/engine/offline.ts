@@ -197,9 +197,10 @@ export function linuxDownloadCommand(manager: string, pkg: string, folder: strin
   if (manager === 'dnf') return ['sh', '-c', `mkdir -p ${f} && dnf download -y --resolve --destdir ${f} ${p}`];
   // pacman 7 downloads as its own user (alpm), which cannot write inside a home folder or onto most USB
   // sticks ("could not open file ...part: Permission denied"). It downloads to a folder that user can
-  // reach, and the packages are then moved to where they were asked for.
+  // reach, and the packages (not their .sig files, which pacman -U cannot open) are then copied to where
+  // they were asked for.
   if (manager === 'pacman')
-    return ['sh', '-c', `mkdir -p ${f} && d=$(mktemp -d /var/tmp/mendkit-dl-XXXXXX) && chmod 755 "$d" && pacman -Sw --noconfirm --cachedir "$d" ${p}; r=$?; [ $r -eq 0 ] && cp "$d"/*.pkg.tar.* ${f}/; r2=$?; rm -rf "$d"; [ $r -eq 0 ] && exit $r2; exit $r`];
+    return ['sh', '-c', `mkdir -p ${f} && d=$(mktemp -d /var/tmp/mendkit-dl-XXXXXX) && chmod 755 "$d" && pacman -Sw --noconfirm --cachedir "$d" ${p}; r=$?; r2=0; [ $r -eq 0 ] && for x in "$d"/*.pkg.tar.*; do case "$x" in *.sig) ;; *) cp "$x" ${f}/ || r2=1 ;; esac; done; rm -rf "$d"; [ $r -eq 0 ] && exit $r2; exit $r`];
   return null;
 }
 

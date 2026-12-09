@@ -32,7 +32,7 @@ const TASK = 'MendKit monthly maintenance';
 const run = (cmd: string, args: string[], timeout = 30000): Promise<{ ok: boolean; out: string }> =>
   new Promise((resolve) => execFile(cmd, args, { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}` })));
 
-export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr: TweakManager; presets: TweakPreset[]; appTable: AppDef[]; hasFlatpak: boolean; getWin: () => BrowserWindow | null; logDir: string; noteToolRun: (s: RunSummary) => void }): void {
+export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr: TweakManager; presets: TweakPreset[]; appTable: AppDef[]; hasFlatpak: boolean; unavailable: (pkg: string) => boolean; getWin: () => BrowserWindow | null; logDir: string; noteToolRun: (s: RunSummary) => void }): void {
   const { engine, catalog, tweakMgr, appTable } = ctx;
   const userData = app.getPath('userData');
   const defs = path.join(app.getAppPath(), 'definitions');
@@ -59,7 +59,7 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
     tweaks: strings(p?.tweaks),
     tweakPreset: ['standard', 'minimal'].includes(String(p?.tweakPreset)) ? String(p.tweakPreset) : '',
   });
-  const canInstall = (a: AppDef) => !!(catalog.manager && a[catalog.manager]) || (ctx.hasFlatpak && !!a.flatpak);
+  const canInstall = (a: AppDef) => !!(catalog.manager && a[catalog.manager] && !ctx.unavailable(a[catalog.manager]!)) || (ctx.hasFlatpak && !!a.flatpak);
 
   ipcMain.handle('profiles', () => ({
     profiles: all(),
@@ -97,7 +97,7 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
     const p = all().find((x) => x.id === String(id));
     if (!p) throw new Error('Unknown profile');
     const steps: (CommandDef | ActionStep)[] = [];
-    const plan = installPlan({ format: 2, platform: '', winget: null, apps: p.apps, other: [] }, appTable, catalog.manager, ctx.hasFlatpak);
+    const plan = installPlan({ format: 2, platform: '', winget: null, apps: p.apps, other: [] }, appTable, catalog.manager, ctx.hasFlatpak, ctx.unavailable);
     plan.installs.forEach((i, n) => steps.push(toolCommand({ id: `profile-app-${n}`, name: i.app.name, job: '', description: `Installs ${i.app.name}.`, license: 'free', packages: { [i.manager]: i.pkg } }, 'install', i.manager)));
     for (const tid of p.tools) {
       const t = catalog.tools.find((x) => x.id === tid);

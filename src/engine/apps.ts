@@ -79,7 +79,7 @@ export interface InstallPlan {
 }
 
 /** Decides how each listed app gets installed on this computer. */
-export function installPlan(list: AppList, table: AppDef[], manager: PackageManager | null, hasFlatpak: boolean): InstallPlan {
+export function installPlan(list: AppList, table: AppDef[], manager: PackageManager | null, hasFlatpak: boolean, unavailable: (pkg: string) => boolean = () => false): InstallPlan {
   if (manager === 'winget' && list.winget) return { wingetImport: true, installs: [], unmatched: [] };
   const installs: InstallPlan['installs'] = [];
   const unmatched: string[] = [];
@@ -89,12 +89,49 @@ export function installPlan(list: AppList, table: AppDef[], manager: PackageMana
       unmatched.push(id);
       continue;
     }
-    const native = manager ? app[manager] : undefined;
+    // A distribution may not carry the app under the listed name (Debian has no "firefox" package): then Flatpak is used.
+    const native = manager && app[manager] && !unavailable(app[manager]!) ? app[manager] : undefined;
     if (manager && native) installs.push({ app, manager, pkg: native });
     else if (hasFlatpak && app.flatpak) installs.push({ app, manager: 'flatpak', pkg: app.flatpak });
     else unmatched.push(app.name);
   }
   return { wingetImport: false, installs, unmatched: [...unmatched, ...list.other] };
+}
+
+/** The command that exits 0 when this distribution's repositories offer a package. Null when that cannot be asked. */
+export function packageAvailableCommand(manager: PackageManager, pkg: string): string[] | null {
+  if (!/^[A-Za-z0-9.+_-]+$/.test(pkg)) return null;
+  switch (manager) {
+    case 'apt':
+      return ['sh', '-c', `apt-cache policy '${pkg}' | grep -q 'Candidate: [^(]'`];
+    case 'dnf':
+      return ['sh', '-c', `dnf -q repoquery '${pkg}' 2>/dev/null | grep -q .`];
+    case 'pacman':
+      return ['pacman', '-Si', pkg];
+    case 'zypper':
+      return ['zypper', '--non-interactive', 'search', '--match-exact', '-t', 'package', pkg];
+    default:
+      return null;
+  }
+}
+
+/** A package every installation has, to tell "the repositories do not have it" from "the question could not be asked". */
+export const CONTROL_PACKAGE = 'bash';
+
+/**
+ * Which of the given package names this distribution's repositories do not offer. `ok` runs a command and
+ * says whether it exited 0. When even the control package cannot be found (no package lists yet, or no
+ * internet on a system that needs it), nothing is reported missing.
+ */
+export async function missingPackages(manager: PackageManager, names: string[], ok: (cmd: string[]) => Promise<boolean>): Promise<string[]> {
+  const control = packageAvailableCommand(manager, CONTROL_PACKAGE);
+  if (!control || !(await ok(control))) return [];
+  const missing: string[] = [];
+  for (const n of [...new Set(names)]) {
+    const c = packageAvailableCommand(manager, n);
+    if (c && !(await ok(c))) missing.push(n);
+  }
+  return missing;
 }
 
 // ---------- settings that need a hand after they arrive ----------

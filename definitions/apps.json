@@ -159,7 +159,6 @@
     "winget": "Telegram.TelegramDesktop",
     "brew": "cask:telegram",
     "macApp": "Telegram.app",
-    "apt": "telegram-desktop",
     "pacman": "telegram-desktop",
     "flatpak": "org.telegram.desktop"
   },
@@ -296,8 +295,9 @@
     "name": "7-Zip",
     "winget": "7zip.7zip",
     "brew": "sevenzip",
-    "apt": "p7zip-full",
-    "dnf": "p7zip",
-    "pacman": "p7zip"
+    "apt": "7zip",
+    "dnf": "7zip",
+    "pacman": "7zip",
+    "zypper": "7zip"
   }
 ]

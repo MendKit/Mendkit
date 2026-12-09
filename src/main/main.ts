@@ -8,7 +8,7 @@ import { directToolDirs, Engine, installedListCommands, installedTools, toolChec
 import { EngineEvent, Level, RunSummary, StepResult, ToolDef } from '../engine/types';
 import { publisherDownload, publisherInstall } from '../engine/publisher';
 import { AppUpdate, parseWingetUpgrade, parseBrewOutdated, appUpdateCommands, updateCategoriesFor, updateSteps, MAC_ASKPASS_SCRIPT } from '../engine/appupdates';
-import { AppList, bookmarksToHtml, installPlan, loadApps, normalizeAppList, registerMozillaProfiles } from '../engine/apps';
+import { AppList, bookmarksToHtml, installPlan, loadApps, missingPackages, normalizeAppList, registerMozillaProfiles } from '../engine/apps';
 import { detectApps } from './apps';
 import { advise } from '../engine/advisor';
 import { registerExtras } from './extras';
@@ -370,8 +370,17 @@ function registerIpc(): void {
   // ----- App matching between systems -----
   const appTable = loadApps(path.join(app.getAppPath(), 'definitions'));
   const hasFlatpak = process.platform === 'linux' && onPath('flatpak');
+  // Linux: app packages this distribution does not carry under the listed name, found in the background
+  // at start, so installs fall back to Flatpak instead of failing.
+  const nativeMissing = new Set<string>();
+  const linuxManager = process.platform === 'linux' ? catalog.manager : null;
+  if (linuxManager) {
+    const ok = (cmd: string[]) => new Promise<boolean>((resolve) => execFile(cmd[0], cmd.slice(1), { timeout: 60000 }, (err) => resolve(!err)));
+    void missingPackages(linuxManager, appTable.map((a) => a[linuxManager]).filter((x): x is string => !!x), ok).then((list) => list.forEach((n) => nativeMissing.add(n)), () => undefined);
+  }
+  const unavailable = (pkg: string) => nativeMissing.has(pkg);
   registerSwitchLinux({ appTable });
-  registerBatch3({ engine, catalog, tweakMgr, presets: tweakData.presets, appTable, hasFlatpak, getWin: () => win, logDir, noteToolRun: extras.noteToolRun });
+  registerBatch3({ engine, catalog, tweakMgr, presets: tweakData.presets, appTable, hasFlatpak, unavailable, getWin: () => win, logDir, noteToolRun: extras.noteToolRun });
   registerBatch4({ engine, getWin: () => win, logDir });
   registerMacTools({ engine, getWin: () => win });
   registerPermissions();
@@ -395,7 +404,7 @@ function registerIpc(): void {
   };
   const appPlan = () => {
     const list = receivedApps();
-    return list ? { list, plan: installPlan(list, appTable, catalog.manager, hasFlatpak) } : null;
+    return list ? { list, plan: installPlan(list, appTable, catalog.manager, hasFlatpak, unavailable) } : null;
   };
   const canInstallApps = () => {
     const p = appPlan();

@@ -232,6 +232,14 @@ function testCrossSystem(defs: string, tmp: string): void {
   assert(fromMac.installs.map((i) => i.pkg).join() === 'VideoLAN.VLC,Zoom.Zoom' && fromMac.unmatched.join() === 'Final Cut Pro', 'mac to windows plan wrong');
   // Linux with only Flatpak.
   assert(installPlan({ format: 2, platform: 'win32', winget: null, apps: ['zoom'], other: [] }, table, null, true).installs[0].manager === 'flatpak', 'flatpak fallback missing');
+  // A package this distribution does not carry falls back to Flatpak, or is listed as not installable.
+  {
+    const ff = [{ id: 'firefox', name: 'Firefox', apt: 'firefox', flatpak: 'org.mozilla.firefox' }];
+    const l = { format: 2 as const, platform: 'win32', winget: null, apps: ['firefox'], other: [] };
+    assert(installPlan(l, ff, 'apt', true, (p) => p === 'firefox').installs[0].manager === 'flatpak', 'a missing apt package should fall back to Flatpak');
+    assert(installPlan(l, ff, 'apt', false, (p) => p === 'firefox').unmatched[0] === 'Firefox', 'a missing apt package with no Flatpak should be listed as not installable');
+    assert(installPlan(l, ff, 'apt', true).installs[0].manager === 'apt', 'an available apt package should be used');
+  }
 
   // A Windows-layout Firefox profile arriving beside an existing Linux-layout one.
   const ff = path.join(tmp, 'ff');
