@@ -1279,11 +1279,16 @@
      "onFail": "continue"
     },
     {
-     "command": "app-updates-install",
+     "command": "backup-check",
      "onFail": "continue"
     },
     {
-     "command": "backup-check",
+     "command": "restore-point",
+     "gate": true,
+     "overridable": true
+    },
+    {
+     "command": "app-updates-install",
      "onFail": "continue"
     }
    ],

@@ -34,7 +34,7 @@
    "allows": [
     "delete-recursive"
    ],
-   "reason": "Asks macOS to thin its own local snapshots; marked remove, so it asks first and the recipe preview says what goes."
+   "reason": "Deletes only older Time Machine local snapshots and always keeps the newest, so the snapshot a recipe has just saved stays; marked remove, so it asks first and the recipe preview says what goes."
   },
   {
    "command": "reset-home-permissions",
@@ -91,6 +91,13 @@
     "uninstall"
    ],
    "reason": "Removes only Snap revisions that Snap has already switched off; the copies in use stay."
+  },
+  {
+   "command": "codecs",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "On Fedora only, RPM Fusion's documented swap of the limited ffmpeg for the full one, which replaces the packages it conflicts with; marked change, and in First setup it comes after the snapshot step."
   },
   {
    "command": "journal-vacuum",
@@ -386,8 +393,8 @@
   {
    "file": "src/main/offline.ts",
    "kind": "fs-delete",
-   "lines": 11,
-   "reason": "Manages MendKit's own offline installer cache folder (unfinished downloads, replaced entries, entries the technician removes)."
+   "lines": 9,
+   "reason": "Manages MendKit's own offline installer cache folder (unfinished downloads, entries the technician removes, an older copy of an entry being replaced). A folder in the chosen cache folder that MendKit did not make is never replaced (placeEntry)."
   },
   {
    "file": "src/main/offline.ts",

@@ -258,13 +258,14 @@
  {
   "id": "apt-upgrade",
   "name": "Install all updates (apt)",
-  "description": "Installs every available update.",
+  "description": "Installs every available update, adding new packages an update needs. It never removes a package: an update that would need one removed is held back and named.",
   "exec": "env",
   "args": [
    "DEBIAN_FRONTEND=noninteractive",
    "apt-get",
    "-y",
-   "full-upgrade"
+   "upgrade",
+   "--with-new-pkgs"
   ],
   "admin": true,
   "safety": {
@@ -276,7 +277,14 @@
   "friendly": {
    "title": "System updates",
    "ok": "All updates were installed.",
-   "problem": "Some updates could not be installed."
+   "problem": "Some updates could not be installed.",
+   "notes": [
+    {
+     "pattern": "have been kept back",
+     "level": "attention",
+     "message": "Some updates were held back and the log names them. Usually the system is handing them out in stages and they arrive in a later update. Otherwise installing them would remove another package, which MendKit never does while updating: review them in the system's own Software Updater, which shows anything it would remove before it asks."
+    }
+   ]
   }
  },
  {
@@ -2447,7 +2455,9 @@
   ],
   "admin": true,
   "safety": {
-   "level": "routine"
+   "level": "change",
+   "warn": "Installs extra software for playing video and music. On Fedora it also adds the RPM Fusion software sources and swaps Fedora's limited ffmpeg for the full one, which replaces a few packages.",
+   "undo": "Remove the codec packages in the software manager. Fedora: sudo dnf swap ffmpeg ffmpeg-free --allowerasing"
   },
   "typicalMinutes": 10,
   "friendly": {

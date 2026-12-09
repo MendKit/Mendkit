@@ -199,6 +199,13 @@ $t=@(Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter) -n
     } catch {
       /* no offline cache set up */
     }
+    // The weekly backup's folder: the drive holding the customer's backup is never offered for erasing.
+    try {
+      const plan = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'backup-plan.json'), 'utf8'));
+      if (typeof plan?.dir === 'string' && plan.dir && fs.existsSync(plan.dir)) list.push(plan.dir);
+    } catch {
+      /* no weekly backup set up */
+    }
     return [...new Set(list.filter(Boolean))];
   };
   /** The device each kept folder is on (macOS and Linux). A folder that does not exist yet counts as its nearest parent. */

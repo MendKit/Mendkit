@@ -2523,7 +2523,7 @@ api.onSelfUpdate((u) => {
 });
 
 /** Lists apps with updates waiting and lets the user tick which ones to update. */
-async function paintAppUpdates(chk, list) {
+async function paintAppUpdates(chk, list, net) {
   if (state.running) return;
   chk.disabled = true;
   chk.textContent = 'Checking...';
@@ -2575,10 +2575,28 @@ async function paintAppUpdates(chk, list) {
   }
   go.onclick = () => {
     const ids = rows.filter((r) => r.box.checked).map((r) => r.u.id);
-    if (ids.length) run(async () => showResults(await api.appUpdatesSelected(ids)));
+    if (ids.length) run(async () => showResults(await api.appUpdatesSelected(ids, net.override())));
   };
   paint();
   list.replaceChildren(el('div', { className: 'toolbar' }, count, selAll, selNone), t, el('div', { className: 'toolbar' }, go));
+}
+
+/**
+ * What protects app updates, said before they run. On Windows with administrator rights a restore point is
+ * saved first; in Technician mode there is a choice to go ahead if it cannot be saved.
+ */
+function appUpdateNet() {
+  const win = state.info.platform === 'win32';
+  const canSave = win && state.info.elevated;
+  const text = !win
+    ? 'Each app is updated on its own, so one that fails does not stop the rest. MendKit never uninstalls an app.'
+    : canSave
+      ? 'MendKit saves a restore point first, then checks each app after its update: one that its own update removed is installed again. MendKit never uninstalls an app.'
+      : 'MendKit is not running as administrator, so it cannot save a restore point first. Each app is still checked after its update: one that its own update removed is installed again.';
+  const box = el('input', { type: 'checkbox' });
+  const els = [el('p', { className: 'lead note', textContent: text })];
+  if (canSave && state.mode === 'technician') els.push(el('label', { className: 'switch' }, box, 'Go ahead even if a restore point cannot be saved'));
+  return { text, els, undo: win ? 'Use the restore point (Undo Center, Open System Restore), or install the older version from the maker\'s website.' : 'Install the older version from the maker\'s website.', override: () => box.checked };
 }
 
 async function renderUpdates(view) {
@@ -2605,17 +2623,29 @@ async function renderUpdates(view) {
     if (c.choose) {
       const chk = el('button', { className: 'run', textContent: 'Check for app updates' });
       const all = el('button', { className: 'ghost run', textContent: 'Update everything' });
+      const net = appUpdateNet();
       // Everything goes through the same one-app-at-a-time updates, so one failure does not stop the rest and each gets its own fix.
-      all.onclick = () =>
-        run(async () => {
-          const ups = await api.appUpdatesChoose();
-          if (!ups.length) return list.replaceChildren(el('p', { className: 'lead good-text', textContent: 'All your apps are up to date.' }));
-          showResults(await api.appUpdatesSelected(ups.map((u) => u.id)));
+      // It changes every app on the computer, so it says which ones and asks first.
+      all.onclick = async () => {
+        let ups = null;
+        await run(async () => {
+          ups = await api.appUpdatesChoose();
         });
+        if (!ups) return;
+        if (!ups.length) return list.replaceChildren(el('p', { className: 'lead good-text', textContent: 'All your apps are up to date.' }));
+        const names = ups.map((u) => u.name);
+        confirmFirst(all, {
+          title: `Update all ${ups.length} app${ups.length === 1 ? '' : 's'}?`,
+          lines: [`${names.slice(0, 12).join(', ')}${names.length > 12 ? `, and ${names.length - 12} more` : ''}.`, net.text],
+          undo: net.undo,
+          yes: 'Yes, update them',
+          danger: false,
+        }, () => run(async () => showResults(await api.appUpdatesSelected(ups.map((u) => u.id), net.override()))));
+      };
       const list = el('div', { className: 'pick-list' });
-      chk.onclick = () => paintAppUpdates(chk, list);
+      chk.onclick = () => paintAppUpdates(chk, list, net);
       bar.append(chk, all);
-      box.append(bar, list);
+      box.append(bar, ...net.els, list);
       view.append(box);
       continue;
     }
@@ -2675,6 +2705,7 @@ async function renderUpdates(view) {
     toggle.onclick = () => set(!sch.enabled);
     upd.onchange = () => sch.enabled && set(true);
     box.append(el('div', { className: 'toolbar' }, toggle, state2, el('label', { className: 'switch' }, upd, 'Also install app updates')));
+    if (state.info.platform === 'win32') box.append(el('p', { className: 'lead note', textContent: 'With app updates, a restore point is saved first. If it cannot be saved, the app updates wait for next month. MendKit never uninstalls an app; one that its own update removed is installed again.' }));
     if (state.info.platform === 'win32' && !sch.elevated && !sch.enabled) box.append(el('p', { className: 'lead note', textContent: 'Turn it on while MendKit is running as administrator, or the monthly run will skip the cleanup and scan steps.' }));
     const now = el('button', { className: 'ghost run', textContent: 'Run it now' });
     now.onclick = () => showPreview(upd.checked ? 'light-maintenance-updates' : 'light-maintenance');
@@ -3752,7 +3783,7 @@ async function renderDrive(view) {
   view.append(sb);
 
   // Whole drive
-  const db = el('div', { className: 'card up' }, el('strong', { textContent: 'Erase a whole drive' }), el('p', { className: 'lead', textContent: 'Overwrites every part of an external or second drive with zeros. Everything on it is destroyed. The drive this computer runs from, and any drive that holds MendKit or its saved installers, is never listed.' }));
+  const db = el('div', { className: 'card up' }, el('strong', { textContent: 'Erase a whole drive' }), el('p', { className: 'lead', textContent: 'Overwrites every part of an external or second drive with zeros. Everything on it is destroyed. The drive this computer runs from, and any drive that holds MendKit, its saved installers or the weekly backup, is never listed.' }));
   if (drives.length) {
     const dsel = el('select', { className: 'text' }, ...drives.map((d) => el('option', { value: d.id, textContent: `${d.name}, ${d.size} (${d.detail})` })));
     const dconfirm = confirmBox();

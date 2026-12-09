@@ -154,7 +154,7 @@ G('mk-offline',GR,'Offline installers','Saving tool installers while online, so 
  sec('Save them while online',[
   S('In Technician mode open Tools. Tick the tools you will want offline.'),
   S('Optional: click Check download sizes to see roughly how much space they need.'),
-  S('Click Save selected for offline use.', see='Each tool downloads into the cache. The Offline column then shows its version and size.', tip='Save again later to pick up newer versions. Change folder moves the cache, for example to a USB stick.')],'steps'),
+  S('Click Save selected for offline use.', see='Each tool downloads into the cache. The Offline column then shows its version and size.', tip='Save again later to pick up newer versions. Change folder moves the cache, for example to a USB stick. A folder already there with a tool\'s name that MendKit did not make is left alone, and that tool is not saved.')],'steps'),
  sec('Install without internet',[
   S('Run MendKit as administrator. Without internet there is nothing to ask permission part-way through.'),
   S('On the Tools screen tick the tools and click Install selected.', see='The button reads Install from cache, and the saved copies are used automatically.')],'steps'),
@@ -255,11 +255,11 @@ G('mk-updates',GR,'Updates, drivers and monthly maintenance','Checking for and i
   S('Untick any app you do not want updated now. Click a row anywhere to tick or untick it, or use Select all and Select none.', tip='Leave an app on its current version when the person relies on it working exactly as it does, for example accounting software in the middle of tax season, or a program their work makes them keep on a set version.'),
   S('Click Update N selected (N is how many are ticked).', see='The bottom panel updates each app in turn and the results list each one: updated, or the reason it could not be. One failure does not stop the others.', tip='Close the apps first. An app that is open, such as a browser, often cannot be updated until it is closed.'),
   S('Click Check for app updates again to confirm the list is empty, or shows only the apps you left.', see='"All your apps are up to date." when nothing is left.'),
-  S('To update every app without choosing, click Update everything instead.')],'steps'),
+  S('To update every app without choosing, click Update everything instead.', see='A question listing every app that will be updated, with Yes, update them and Cancel.', tip='MendKit never uninstalls an app. On Windows, run as administrator so a restore point is saved first; an app that its own update removed is installed again straight away.')],'steps'),
  sec('System updates',[
   S('Windows: click Open Windows Update and click Check for updates there.', tip='Windows and driver updates come from Windows Update. Restart when it says "Restart required".'),
   S('Mac: in the macOS updates box, click Check, then Install updates.', see='Apple\'s own updates, such as "macOS Sequoia 15.1.1". A restart is usually needed.'),
-  S('Linux: in System updates, click Check, then Install updates.', tip='Linux system updates install together: installing only some packages can leave the system broken, so there is no list to choose from.'),
+  S('Linux: in System updates, click Check, then Install updates.', tip='Linux system updates install together: installing only some packages can leave the system broken, so there is no list to choose from. On Ubuntu, Mint and Debian nothing is removed: an update that would need a package removed is held back and named.'),
   S('Restart if asked, then check again until nothing is left.')],'steps'),
  sec('Drivers and firmware',[
   'On Windows, the maker\'s own update tool (Dell, Lenovo, Intel) is offered when it fits this computer. See its guide.',
@@ -269,7 +269,8 @@ G('mk-updates',GR,'Updates, drivers and monthly maintenance','Checking for and i
  sec('Monthly light maintenance',[
   S('Turn on Monthly light maintenance. It runs on the 1st of each month at noon.', tip='On Windows, turn it on while running as administrator so it can clean up and scan.'),
   'It is silent. MendKit only opens and shows a notification when something needs attention.',
-  'Tick Also install app updates to include app updates. Run it now does it straight away.'],'steps'),
+  'Tick Also install app updates to include app updates. Run it now does it straight away.',
+  'On Windows the app updates come after a restore point. If one cannot be saved, they wait until next month.'],'steps'),
  sec('Updating MendKit',[
   'A few seconds after starting, MendKit checks for a newer version. "Update available" appears at the bottom left.',
   S('Open Updates. The MendKit itself card shows your version and the new one. Click Download the update, then Restart and install.'),
@@ -325,7 +326,7 @@ G('mk-backup-erase',GR,'Backup image and secure erase','Making a full backup ima
   S('Read the list twice. Type ERASE in the box and click Erase them.', warn='Erasing cannot be undone. The files are overwritten with random data, then deleted.')],'steps'),
  sec('Erase free space',['Overwrites the empty part of a drive so files deleted earlier cannot be recovered. Files still on the drive are not touched. It can take hours on a large drive.']),
  sec('Erase a whole drive',[
-  S('For an external or second drive only: choose it, type ERASE and click Erase the drive. The drive the computer runs from is never offered.'),
+  S('For an external or second drive only: choose it, type ERASE and click Erase the drive. The drive the computer runs from is never offered, nor a drive that holds MendKit, its offline installers or the weekly backup.', tip='If drives were plugged in or out after the list was shown, nothing is erased: open Secure erase again and choose from the new list.'),
   'To wipe the whole computer before selling it: on Windows use Reset this PC, Remove everything, Change settings, Clean data. On a Mac use Erase All Content and Settings. Or boot ShredOS from the ISO Library.',
   'On SSDs and USB sticks, overwriting may not reach every old copy. Erase the whole drive, or use the maker\'s secure erase tool.'],'steps')],
  systems=ALL, time='30 minutes to several hours', level='Needs care', screen='drive', need=['An external drive for the image'], related=['basics-backup','mk-iso']),

@@ -391,7 +391,9 @@
   ],
   "admin": true,
   "safety": {
-   "level": "routine"
+   "level": "change",
+   "warn": "Updates every app winget can update, one after another. A few apps' own installers remove the old version before putting in the new one. If the new one then fails, MendKit installs the app again and says so.",
+   "undo": "Use the restore point MendKit saves first (Undo Center, Open System Restore), or install the older version from the maker's website."
   },
   "typicalMinutes": 15,
   "friendly": {

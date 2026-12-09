@@ -104,6 +104,17 @@ export class Engine extends EventEmitter {
     return this.run(def.id, def.name, 'command', [{ def: net, step: { command: net.id, gate: true, overridable: true } }, { def, step: { command: def.id } }], opts);
   }
 
+  /**
+   * Like runSteps, with the restore point or snapshot first: if it cannot be saved, none of the steps run
+   * (unless the technician chose to carry on without one). `netProblem` says what that means here.
+   */
+  runStepsGuarded(netId: string, id: string, title: string, steps: CommandDef[], opts: RunOptions, netProblem?: string): Promise<RunSummary> {
+    const net = this.catalog.commands.get(netId);
+    const items: Item[] = steps.map((def) => ({ def, step: { command: def.id, onFail: 'continue' as const } }));
+    if (net) items.unshift({ def: netProblem ? { ...net, friendly: { title: net.name, ok: 'Completed.', ...net.friendly, problem: netProblem } } : net, step: { command: net.id, gate: true, overridable: true } });
+    return this.run(id, title, 'command', items, opts);
+  }
+
   /** Installs or removes a catalog tool through the system package manager. */
   runTool(toolId: string, action: 'install' | 'remove', opts: RunOptions): Promise<RunSummary> {
     const tool = this.catalog.tools.find((t) => t.id === toolId);

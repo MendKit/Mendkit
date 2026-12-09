@@ -30,7 +30,6 @@
       ],
       "linux": [
         "problem-reports",
-        "auto-empty-trash",
         "auto-clean-temp",
         "gnome-min-max",
         "cinnamon-date",

@@ -213,12 +213,19 @@ export interface AccessGrant {
   backup?: string;
 }
 
-/** True when a folder is a user's folder on the computer MendKit is running on, not one from an old drive. */
-export function isLiveProfile(home: string, myHome: string, platform: string = process.platform): boolean {
-  const norm = (p: string) => (platform === 'win32' ? p.replace(/[\\/]+$/, '').toLowerCase() : p.replace(/\/+$/, ''));
-  const sep = platform === 'win32' ? '\\' : '/';
+/**
+ * True when a folder is a user's folder on the computer MendKit is running on, not one from an old drive:
+ * it sits beside this account's own folder, or in the system's usual place for users (C:\Users, /Users,
+ * /home). The usual place counts too, so running as root or from an account kept elsewhere changes nothing.
+ */
+export function isLiveProfile(home: string, myHome: string, platform: string = process.platform, systemDrive: string = process.env.SystemDrive || 'C:'): boolean {
+  const win = platform === 'win32';
+  const norm = (p: string) => (win ? p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase() : p.replace(/\/+$/, ''));
   const cut = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')));
-  return norm(cut(norm(home))) === norm(cut(norm(myHome))) && norm(home).includes(sep);
+  const h = norm(home);
+  if (!h.includes(win ? '\\' : '/')) return false;
+  const roots = [norm(cut(norm(myHome))), win ? norm(`${systemDrive}\\Users`) : platform === 'darwin' ? '/Users' : '/home'].filter(Boolean);
+  return roots.includes(norm(cut(h))) || (!win && h === '/root');
 }
 
 /**

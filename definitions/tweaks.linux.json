@@ -52,7 +52,7 @@
     "group": "Privacy",
     "admin": false,
     "name": "Empty the trash automatically",
-    "description": "Deletes files that have been in the trash for a month.",
+    "description": "Deletes files for good once they have been in the trash for a month, starting with the ones already there. Files deleted this way cannot be put back, and turning it off again does not bring them back.",
     "entries": [
       {
         "path": "org.gnome.desktop.privacy",

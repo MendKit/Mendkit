@@ -902,11 +902,16 @@ function registerIpc(): void {
     } else appUpdateList = [];
     return appUpdateList;
   });
-  ipcMain.handle('app-updates-selected', (_e, ids: string[]) => {
+  ipcMain.handle('app-updates-selected', (_e, ids: string[], overrideGates?: boolean) => {
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const chosen = appUpdateList.filter((u) => want.has(u.id));
     if (!chosen.length) throw new Error('Choose at least one app to update');
-    return engine.runSteps('app-updates-selected', `Update ${chosen.length} app${chosen.length === 1 ? '' : 's'}`, 'command', appUpdateCommands(catalog.platform, chosen), { elevated: isElevated() });
+    const title = `Update ${chosen.length} app${chosen.length === 1 ? '' : 's'}`;
+    // Windows: a restore point first whenever MendKit can save one (it needs administrator rights). If it cannot
+    // be saved, no app is updated, unless the technician ticked "Go ahead even if a restore point cannot be saved".
+    if (catalog.platform === 'win32' && isElevated() && catalog.commands.has(SAFETY_NET.win32))
+      return engine.runStepsGuarded(SAFETY_NET.win32, 'app-updates-selected', title, appUpdateCommands(catalog.platform, chosen), { elevated: true, overrideGates: settings.mode === 'technician' && overrideGates === true }, 'A restore point could not be saved, so no app was updated. This often happens while a Windows update is waiting for a restart: restart the computer and try again.');
+    return engine.runSteps('app-updates-selected', title, 'command', appUpdateCommands(catalog.platform, chosen), { elevated: isElevated() });
   });
   ipcMain.handle('run-update', (_e, catId: string, action: string, confirmed?: boolean) => {
     const cat = updateCategories.find((c) => c.id === String(catId));

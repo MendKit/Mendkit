@@ -39,6 +39,8 @@ export async function runSafetyChecks(root: string): Promise<void> {
       problems.push(...safetyProblems(c));
       if (c.safety?.level === 'read' && looksMutating(c)) problems.push(`${platform} "${c.id}" is marked read but its command line changes something`);
       problems.push(...dangerProblems(c, allow.commands, `${platform} `));
+      // The real-machine checks run every command marked readOnly for real, so it must be one that changes nothing.
+      if ((c as CommandDef & { readOnly?: boolean }).readOnly && c.safety?.level !== 'read') problems.push(`${platform} "${c.id}" is marked readOnly but its safety level is ${c.safety?.level}; only "read" commands may be run as checks`);
     }
     for (const r of catalog.recipes) problems.push(...recipeProblems(r, platform, catalog.commands));
     // A safety net that is itself risky, or missing, would make the recipe rule meaningless.
@@ -71,6 +73,14 @@ export async function runSafetyChecks(root: string): Promise<void> {
     if (line) built.push({ id: `offline-download-${m}`, name: '', description: '', exec: line[0], args: line.slice(1), admin: true });
   }
   for (const c of built) problems.push(...dangerProblems(c, allow.commands, 'built '));
+
+  // Tweak presets and setup profiles are applied in one go, so none may switch on a tweak that deletes files for good.
+  const presets = JSON.parse(fs.readFileSync(path.join(defs, 'tweak-presets.json'), 'utf8')) as { id: string; tweaks: Record<string, string[]> }[];
+  for (const p of PLATFORMS) {
+    const tweaks = JSON.parse(fs.readFileSync(path.join(defs, `tweaks.${p}.json`), 'utf8')) as { id: string; description: string }[];
+    const deletes = new Set(tweaks.filter((t) => /\bfor good\b|\bpermanently\b/i.test(t.description)).map((t) => t.id));
+    for (const pr of presets) for (const id of pr.tweaks[p] ?? []) if (deletes.has(id)) problems.push(`The ${pr.id} tweak preset (${p}) switches on "${id}", which deletes files for good; leave it for the technician to tick`);
+  }
 
   // 3. MendKit's own code: every line that deletes, erases, uninstalls or changes ownership is counted and explained.
   problems.push(...sourceProblems(root, ['src/engine', 'src/main', 'definitions/scripts'], allow.sources));
@@ -122,6 +132,13 @@ export async function runSafetyChecks(root: string): Promise<void> {
     must(stopped.outcome === 'stopped' && !fs.existsSync(marker), 'a risky command ran although its restore point failed');
     const forced = await engine.runGuarded('restore-point', 'risky', { elevated: true, overrideGates: true });
     must(forced.outcome === 'completed' && fs.existsSync(marker), 'the override for a failed restore point did not work');
+    // App updates chosen on Windows: no restore point, no updates (unless overridden).
+    fs.rmSync(marker, { force: true });
+    const upd = cmd('app-update-x', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`);
+    const held = await engine.runStepsGuarded('restore-point', 'app-updates-selected', 'Update 1 app', [upd], { elevated: true }, 'no restore point');
+    must(held.outcome === 'stopped' && !fs.existsSync(marker) && held.steps[0].friendly.message.includes('no restore point'), 'app updates ran although the restore point failed');
+    const anyway = await engine.runStepsGuarded('restore-point', 'app-updates-selected', 'Update 1 app', [upd], { elevated: true, overrideGates: true });
+    must(anyway.outcome === 'completed' && fs.existsSync(marker), 'the override for app updates without a restore point did not work');
 
     // Copies never replace a file that is already there, including an earlier "(restored)" copy that was edited.
     const dest = path.join(tmp, 'dest');
@@ -157,7 +174,8 @@ export async function runSafetyChecks(root: string): Promise<void> {
     must(cats.find((c) => c.id === 'downloads')?.step === null, 'Free up space must never delete Downloads');
 
     // Permission grants: never on this computer's own users, and each one can be taken back.
-    must(isLiveProfile('C:\\Users\\Bob', 'C:\\Users\\Tech', 'win32') && !isLiveProfile('C:\\Windows.old\\Users\\Bob', 'C:\\Users\\Tech', 'win32') && !isLiveProfile('E:\\Users\\Bob', 'C:\\Users\\Tech', 'win32'), 'live Windows profiles not told apart from old ones');
+    must(isLiveProfile('C:\\Users\\Bob', 'C:\\Users\\Tech', 'win32', 'C:') && !isLiveProfile('C:\\Windows.old\\Users\\Bob', 'C:\\Users\\Tech', 'win32', 'C:') && !isLiveProfile('E:\\Users\\Bob', 'C:\\Users\\Tech', 'win32', 'C:'), 'live Windows profiles not told apart from old ones');
+    must(isLiveProfile('C:/Users/Bob/', 'D:\\Profiles\\Tech', 'win32', 'C:') && isLiveProfile('/home/bob', '/root', 'linux') && isLiveProfile('/root', '/home/tech', 'linux') && isLiveProfile('/Users/bob', '/var/root', 'darwin'), 'a user of this computer was not recognised when MendKit runs as root or from an account kept elsewhere');
     must(isLiveProfile('/home/bob', '/home/tech', 'linux') && !isLiveProfile('/media/tech/disk/home/bob', '/home/tech', 'linux') && isLiveProfile('/Users/bob', '/Users/tech', 'darwin') && !isLiveProfile('/Volumes/Old/Users/bob', '/Users/tech', 'darwin'), 'live profiles not told apart from old ones');
     const gw = grantAccessCommand('win32', 'E:\\Users\\Ann', who, 'C:\\b\\acl.txt').args[3];
     must(/icacls \$h \/save 'C:\\b\\acl.txt'/.test(gw) && gw.indexOf('/save') < gw.indexOf('/grant'), 'Windows permissions are not saved before they are changed');

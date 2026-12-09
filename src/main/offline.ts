@@ -30,6 +30,19 @@ export function getCacheDir(): string {
   return path.join(app.getPath('userData'), 'tool-cache');
 }
 
+/**
+ * Puts a finished download in place as the cache entry `final`. An earlier copy MendKit saved there is replaced.
+ * The cache can be any folder the technician picks (a USB stick, for example), so a folder of the same name that
+ * MendKit did not make is left alone and the save fails instead.
+ */
+function placeEntry(partial: string, final: string): void {
+  if (fs.existsSync(final)) {
+    if (!fs.existsSync(path.join(final, META))) throw new Error(`The offline folder already holds a folder called "${path.basename(final)}" that MendKit did not make, so it was left alone and nothing was saved. Rename or move that folder, or choose another folder for offline installers.`);
+    fs.rmSync(final, { recursive: true, force: true });
+  }
+  fs.renameSync(partial, final);
+}
+
 export function readCache(dir = getCacheDir()): Map<string, CacheEntry> {
   const out = new Map<string, CacheEntry>();
   let names: string[] = [];
@@ -168,9 +181,7 @@ export function registerOffline(ctx: { engine: Engine; catalog: Catalog; getWin:
             for (const n of fs.readdirSync(partial)) if (!files.includes(n)) fs.rmSync(path.join(partial, n), { recursive: true, force: true });
             const entry: CacheEntry = { tool: t.id, wingetId: '', version: files.find((n) => n.startsWith(t.packages[m]!))?.replace(/\.(deb|rpm|pkg\.tar\.\w+)$/, '') ?? 'unknown', file: 'pkgs', size: folderSize(partial), sha256: await hashFolder(partial), installerType: `linux-${m}`, downloaded: new Date().toISOString() };
             fs.writeFileSync(path.join(path.dirname(partial), META), JSON.stringify(entry, null, 2));
-            const final = path.join(dir, t.id);
-            fs.rmSync(final, { recursive: true, force: true });
-            fs.renameSync(path.dirname(partial), final);
+            placeEntry(path.dirname(partial), path.join(dir, t.id));
             return { ok: true, note: `${t.name} saved with ${files.length} package${files.length === 1 ? '' : 's'} (${gbmb(entry.size)}).` };
           } catch (err) {
             fs.rmSync(path.dirname(partial), { recursive: true, force: true });
@@ -296,9 +307,7 @@ export function registerOffline(ctx: { engine: Engine; catalog: Catalog; getWin:
               downloaded: new Date().toISOString(),
             };
             fs.writeFileSync(path.join(partial, META), JSON.stringify(entry, null, 2));
-            const final = path.join(dir, t.id);
-            fs.rmSync(final, { recursive: true, force: true });
-            fs.renameSync(partial, final);
+            placeEntry(partial, path.join(dir, t.id));
             return { ok: true, note: `${t.name} saved from the publisher's own download (${gbmb(entry.size)}), signature checked.` };
           }
           if (code !== 0 || !installer || !yaml) throw new Error(code === null ? 'winget could not be started. Install "App Installer" from the Microsoft Store.' : 'winget did not save an installer. The log has its message. Older winget versions do not have the download command: update "App Installer".');
@@ -319,9 +328,7 @@ export function registerOffline(ctx: { engine: Engine; catalog: Catalog; getWin:
             downloaded: new Date().toISOString(),
           };
           fs.writeFileSync(path.join(partial, META), JSON.stringify(entry, null, 2));
-          const final = path.join(dir, t.id);
-          fs.rmSync(final, { recursive: true, force: true });
-          fs.renameSync(partial, final);
+          placeEntry(partial, path.join(dir, t.id));
           const support = offlineSupport(entry);
           return {
             ok: true,
