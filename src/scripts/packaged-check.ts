@@ -202,6 +202,14 @@ async function main() {
     }
     const info = await win.call<Record<string, unknown>>('systemInfo');
     if (!Object.values(info).some((x) => typeof x === 'string' && x.length > 2)) fail(`system information is empty: ${JSON.stringify(info).slice(0, 300)}`);
+    if (!mac) {
+      // MendKit gets root through pkexec only: the Permissions screen must not say repairs can run without it.
+      const admin = (await win.call<{ id: string; state: string }[]>('permList')).find((p) => p.id === 'admin');
+      const pkexec = sh('sh', ['-c', 'command -v pkexec']).code === 0;
+      if (!admin) fail('the Permissions screen has no row for the password prompt');
+      else if ((admin.state === 'granted') !== pkexec) fail(`the Permissions screen says the password prompt is "${admin.state}", but pkexec is ${pkexec ? '' : 'not '}installed`);
+      else console.log(`  Permissions screen: password prompt ${admin.state} (pkexec ${pkexec ? 'installed' : 'missing'})`);
+    }
 
     section('Run a command and a recipe, and read the results back');
     await win.call('setMode', ['technician']);
@@ -209,8 +217,11 @@ async function main() {
     checkSummary('os-info', one, () => true);
     logs = path.dirname(one.logFile);
     const recipe = await win.call<RunSummary>('runRecipe', ['network-check', false], 10);
-    // Ping is not allowed out of GitHub's machines; the other steps must work.
-    checkSummary('network-check', recipe, (c) => !/^ping-/.test(c));
+    // Ping is not allowed out of GitHub's machines; the other steps must work. Cloudflare's speed server
+    // now and then stalls or turns these machines away: allowed only when MendKit says that is what happened.
+    checkSummary('network-check', recipe, (c) => !/^ping-/.test(c) && c !== 'speed-test');
+    const speed = recipe.steps?.find((st) => st.command === 'speed-test');
+    if (speed && speed.status !== 'ok' && !/speed test (server|download)/i.test(speed.friendly?.message ?? '')) fail(`the speed test failed without saying why: ${speed.friendly?.message}`);
     const reports = await win.call<RunSummary[]>('reports');
     for (const s of [one, recipe]) {
       if (!reports.some((r) => r.logFile === s.logFile)) fail(`the Reports screen does not list ${path.basename(s.logFile)}`);
@@ -221,6 +232,17 @@ async function main() {
     const hist = await win.call<{ entries: { title: string }[] }>('history');
     if (!hist.entries?.length) fail('job history is empty after two runs');
 
+    // On Linux the CI may let this user through the desktop's password prompt (a polkit rule stands in
+    // for typing the password): then administrator steps must really run as root through pkexec.
+    const adminPrompt = !mac && process.env.MENDKIT_CHECK_PKEXEC === '1';
+    if (adminPrompt) {
+      section('Administrator steps through the desktop\'s password prompt (pkexec)');
+      for (const id of ['hardware-errors', 'security-status']) {
+        const s = await win.call<RunSummary>('runCommand', [id]);
+        checkSummary(id, s, () => true);
+      }
+    }
+
     section('Updates screen: Check');
     const rows = await win.call<{ id: string; name: string; hasCheck: boolean }[]>('updateCategories');
     console.log(`  rows: ${rows.map((r) => r.id).join(', ')}`);
@@ -228,8 +250,8 @@ async function main() {
     if (!row?.hasCheck) fail(`the Updates screen has no ${mac ? 'Homebrew apps' : 'System updates'} row with a Check button`);
     else {
       const s = await win.call<RunSummary>('runUpdate', [row.id, 'check'], 15);
-      // Refreshing apt's lists needs the desktop's password prompt, which a CI machine cannot answer.
-      checkSummary(`Check ${row.name}`, s, (c) => mac || c !== 'apt-update');
+      // Refreshing apt's lists needs the desktop's password prompt, which only works here with the polkit rule.
+      checkSummary(`Check ${row.name}`, s, (c) => mac || adminPrompt || c !== 'apt-update');
     }
     if (mac) {
       const ask = path.join(path.dirname(logs), 'askpass.sh');

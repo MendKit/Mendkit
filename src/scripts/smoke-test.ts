@@ -573,6 +573,22 @@ async function main(): Promise<void> {
   }
 
   {
+    // Results a technician must be told plainly: a slow line, a speed server that cannot be reached.
+    const { friendlyFor } = await import('../engine/runner');
+    for (const plat of ['darwin', 'linux']) {
+      const st = (JSON.parse(fs.readFileSync(path.join(defs, `commands.${plat}.json`), 'utf8')) as CommandDef[]).find((c) => c.id === 'speed-test')!;
+      const say = (status: 'ok' | 'failed', out: string) => friendlyFor(st, status, out);
+      assert(say('ok', 'Download speed: 523.8 Mbps').level === 'info' && /523\.8 Mbps\.$/.test(say('ok', 'Download speed: 523.8 Mbps').message), `speed result not read on ${plat}`);
+      assert(say('ok', 'Download speed: 1.2 Mbps, SLOW: only 13 MB of the 25 MB test file arrived in 90 seconds').level === 'attention', `a slow line is not flagged on ${plat}`);
+      for (const out of ['SPEED_UNREACHABLE: the speed test server did not answer (curl error 6)', 'SPEED_STALLED: the download started but stopped (curl error 28, 524288 bytes)', 'SPEED_SERVER_ERROR: HTTP 429']) {
+        const f = say('failed', out);
+        assert(f.level === 'problem' && f.message !== st.friendly?.problem && /speed test (server|download)/.test(f.message), `speed test failure "${out}" not explained on ${plat}: ${f.message}`);
+      }
+    }
+    console.log('plain results: slow line, unreachable speed server OK');
+  }
+
+  {
     const { isNewer, latestFileName, parseLatest, installerFor } = await import('../engine/update');
     const mac = parseLatest('version: 0.19.0\nfiles:\n  - url: MendKit-0.19.0-arm64.dmg\n    sha512: x\n  - url: MendKit-0.19.0-x64.dmg\n    sha512: y\npath: MendKit-0.19.0-arm64.dmg\n')!;
     assert(installerFor(mac, 'x64') === 'MendKit-0.19.0-x64.dmg' && installerFor(mac, 'arm64') === 'MendKit-0.19.0-arm64.dmg' && installerFor({ ...mac, files: [] }, 'x64') === mac.path, 'installer for this processor wrong');

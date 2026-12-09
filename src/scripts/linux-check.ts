@@ -25,7 +25,7 @@ import { parseOsRelease } from '../engine/eol';
 import { linuxDownloadCommand, offlineInstallCommand, offlineSupport } from '../engine/offline';
 import { Engine, installedListCommands, installedTools, toolCheckCommand, toolCommand } from '../engine/runner';
 import { CommandDef, PackageManager, ToolDef } from '../engine/types';
-import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh } from './real-lib';
+import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED } from './real-lib';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const isRoot = process.getuid?.() === 0;
@@ -117,6 +117,7 @@ async function main() {
   const allowed: Record<string, Allowed> = {
     'ping-internet': { status: ['failed'], why: cloud },
     'ping-router': { status: ['failed'], why: cloud },
+    'speed-test': SPEED_SERVER_ALLOWED,
     'printer-list': { status: ['failed'], why: 'no printer is set up here' },
     'wifi-signal': { status: ['failed'], why: 'there is no Wi-Fi here' },
     'smart-health': { status: ['failed'], why: 'virtual drives report no health' },

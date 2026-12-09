@@ -103,7 +103,8 @@ export function packageAvailableCommand(manager: PackageManager, pkg: string): s
   if (!/^[A-Za-z0-9.+_-]+$/.test(pkg)) return null;
   switch (manager) {
     case 'apt':
-      return ['sh', '-c', `apt-cache policy '${pkg}' | grep -q 'Candidate: [^(]'`];
+      // apt translates "Candidate:"; read it in English.
+      return ['sh', '-c', `LC_ALL=C apt-cache policy '${pkg}' | grep -q 'Candidate: [^(]'`];
     case 'dnf':
       return ['sh', '-c', `dnf -q repoquery '${pkg}' 2>/dev/null | grep -q .`];
     case 'pacman':

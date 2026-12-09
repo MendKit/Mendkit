@@ -16,8 +16,16 @@ export const fail = (m: string) => {
 export interface Allowed {
   status?: StepStatus[];
   level?: Level[];
+  /** Only allowed when the step's output matches: MendKit recognised the situation and said so clearly. */
+  output?: RegExp;
   why: string;
 }
+
+/**
+ * The download speed test needs Cloudflare's speed server, which now and then stalls or turns away
+ * GitHub's machines. That is allowed only when MendKit recognised it and told the technician why.
+ */
+export const SPEED_SERVER_ALLOWED: Allowed = { status: ['failed'], output: /SPEED_(UNREACHABLE|STALLED|SERVER_ERROR)/, why: 'Cloudflare\'s speed server did not serve this machine this time, and MendKit said so' };
 
 /** What each step wrote, by command id, collected from the engine's events. */
 export function recordOutput(eng: Engine): Map<string, string> {
@@ -40,7 +48,8 @@ export function recordOutput(eng: Engine): Map<string, string> {
  */
 export function checkSteps(what: string, s: RunSummary, output: Map<string, string>, allowed: Record<string, Allowed> = {}): void {
   for (const st of s.steps) {
-    const a = allowed[st.command];
+    const a0 = allowed[st.command];
+    const a = a0 && (!a0.output || a0.output.test(output.get(st.command) ?? '')) ? a0 : undefined;
     const statusOk = st.status === 'ok' || !!a?.status?.includes(st.status);
     const levelOk = !['problem', 'skipped'].includes(st.friendly.level) || !!a?.level?.includes(st.friendly.level) || (st.status !== 'ok' && !!a?.status?.includes(st.status));
     const good = statusOk && levelOk && !!st.friendly.message;

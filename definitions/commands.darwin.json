@@ -631,7 +631,7 @@
   "exec": "sh",
   "args": [
    "-c",
-   "b=$(curl -s -m 120 -o /dev/null -w \"%{speed_download}\" \"https://speed.cloudflare.com/__down?bytes=25000000\") || { echo SPEED_FAIL; exit 1; }; echo \"$b\" | awk '{printf \"Download speed: %.1f Mbps\\n\", $1*8/1000000}'"
+   "u=\"https://speed.cloudflare.com/__down?bytes=25000000\"\nfor n in 1 2; do\n  r=$(curl -sS -o /dev/null --connect-timeout 15 -m 90 -y 20 -Y 20000 -w \"%{http_code} %{size_download} %{speed_download}\" \"$u\"); c=$?\n  set -- $r\n  [ \"${2:-0}\" -ge 2000000 ] && break\n  [ \"$n\" = 1 ] && sleep 3\ndone\nif [ \"${2:-0}\" -ge 2000000 ] && [ \"$1\" = 200 ]; then\n  m=$(echo \"$3\" | awk '{printf \"%.1f\", $1*8/1000000}')\n  if [ \"$c\" = 0 ]; then echo \"Download speed: $m Mbps\"; else echo \"Download speed: $m Mbps, SLOW: only $(($2 / 1000000)) MB of the 25 MB test file arrived in 90 seconds\"; fi\n  exit 0\nfi\ncase \"${1:-000}\" in\n  000) echo \"SPEED_UNREACHABLE: the speed test server did not answer (curl error $c)\" ;;\n  200) echo \"SPEED_STALLED: the download started but stopped (curl error $c, $2 bytes)\" ;;\n  *) echo \"SPEED_SERVER_ERROR: HTTP $1\" ;;\nesac\nexit 1"
   ],
   "admin": false,
   "readOnly": true,
@@ -643,9 +643,29 @@
    "problem": "The speed test could not run.",
    "notes": [
     {
+     "pattern": "Download speed: ([\\d.,]+) Mbps, SLOW: (.*)",
+     "level": "attention",
+     "message": "Download speed is about $1 Mbps, which is slow: $2."
+    },
+    {
      "pattern": "Download speed: ([\\d.,]+) Mbps",
      "level": "info",
      "message": "Download speed is about $1 Mbps."
+    },
+    {
+     "pattern": "SPEED_UNREACHABLE",
+     "level": "problem",
+     "message": "The speed test server (speed.cloudflare.com) could not be reached, so the speed was not measured. If websites open normally, a firewall, web filter or VPN is probably blocking it; if they do not, run Reach the internet and Website name lookup."
+    },
+    {
+     "pattern": "SPEED_STALLED",
+     "level": "problem",
+     "message": "The speed test download started but stalled, twice, so the speed was not measured. The connection may be dropping out: run Reach the internet to check for lost packets, then try again."
+    },
+    {
+     "pattern": "SPEED_SERVER_ERROR: HTTP (\\d+)",
+     "level": "problem",
+     "message": "The speed test server turned the test away (HTTP $1), so the speed was not measured. Try again in a few minutes."
     }
    ]
   }

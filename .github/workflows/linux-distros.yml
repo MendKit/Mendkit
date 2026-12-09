@@ -84,7 +84,17 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ./release/MendKit-*-amd64.deb xvfb
           dpkg -s mendkit | grep -E '^(Version|Status)'
+      - name: Let this user through the desktop's password prompt, as typing the password does (a polkit rule)
+        run: |
+          command -v pkexec >/dev/null || sudo apt-get install -y -qq pkexec polkitd >/dev/null
+          printf '%s\n' 'polkit.addRule(function (action, subject) {' \
+            "  if (action.id == \"org.freedesktop.policykit.exec\" && subject.user == \"$USER\") return polkit.Result.YES;" \
+            '});' | sudo tee /etc/polkit-1/rules.d/49-mendkit-ci.rules
+          sudo systemctl restart polkit || true
+          echo "pkexec runs as user $(pkexec /usr/bin/id -u </dev/null)"
       - name: Start the installed app and use it
+        env:
+          MENDKIT_CHECK_PKEXEC: '1'
         run: |
           # A desktop login has a systemd session for the user; give this machine one too.
           sudo loginctl enable-linger "$USER" || true

@@ -22,7 +22,7 @@ import { loadCatalog, withToolPaths } from '../engine/catalog';
 import { AppUpdate, appUpdateCommands, MAC_ASKPASS_SCRIPT, parseBrewOutdated, updateCategoriesFor, updateSteps } from '../engine/appupdates';
 import { Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
 import { CommandDef, ToolDef } from '../engine/types';
-import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, tail } from './real-lib';
+import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED, tail } from './real-lib';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -132,6 +132,7 @@ async function main() {
   const allowed: Record<string, Allowed> = {
     'ping-internet': { status: ['failed'], why: cloud },
     'ping-router': { status: ['failed'], why: cloud },
+    'speed-test': SPEED_SERVER_ALLOWED,
     'printer-list': { status: ['failed'], why: 'no printer is set up here' },
     'security-status': { level: ['problem'], why: 'GitHub\'s Macs have System Integrity Protection turned off' },
   };
