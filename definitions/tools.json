@@ -132,9 +132,10 @@
     "packages": {
       "winget": "7zip.7zip",
       "brew": "sevenzip",
-      "apt": "p7zip-full",
-      "dnf": "p7zip",
-      "pacman": "p7zip"
+      "apt": "7zip",
+      "dnf": "7zip",
+      "pacman": "7zip",
+      "zypper": "7zip"
     }
   },
   {
@@ -256,7 +257,7 @@
       "apt": "gddrescue",
       "dnf": "ddrescue",
       "pacman": "ddrescue",
-      "zypper": "ddrescue"
+      "zypper": "gnu_ddrescue"
     }
   },
   {
@@ -296,7 +297,7 @@
       "apt": "iperf3",
       "dnf": "iperf3",
       "pacman": "iperf3",
-      "zypper": "iperf3"
+      "zypper": "iperf"
     }
   },
   {
@@ -479,7 +480,7 @@
       "brew": "cask:wireshark-app",
       "apt": "wireshark",
       "dnf": "wireshark",
-      "pacman": "wireshark",
+      "pacman": "wireshark-qt",
       "zypper": "wireshark"
     }
   },
@@ -530,8 +531,7 @@
     "description": "Lists the devices on a network.",
     "license": "open-source",
     "packages": {
-      "winget": "angryziber.AngryIPScanner",
-      "brew": "cask:angry-ip-scanner"
+      "winget": "angryziber.AngryIPScanner"
     }
   },
   {
@@ -553,8 +553,7 @@
     "packages": {
       "apt": "memtester",
       "dnf": "memtester",
-      "pacman": "memtester",
-      "zypper": "memtester"
+      "pacman": "memtester"
     }
   },
   {
@@ -634,8 +633,7 @@
     "packages": {
       "apt": "rkhunter",
       "dnf": "rkhunter",
-      "pacman": "rkhunter",
-      "zypper": "rkhunter"
+      "pacman": "rkhunter"
     }
   },
   {

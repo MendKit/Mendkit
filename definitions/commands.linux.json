@@ -407,20 +407,31 @@
   "id": "pacman-updates-list",
   "name": "List updates (pacman)",
   "description": "Lists packages with updates. Installs nothing.",
-  "exec": "checkupdates",
-  "args": [],
+  "exec": "sh",
+  "args": [
+   "-c",
+   "if command -v checkupdates >/dev/null 2>&1; then checkupdates; r=$?; [ \"$r\" = 2 ] && { echo NO_UPDATES; exit 0; }; exit $r; fi\necho \"checkupdates (package pacman-contrib) is not installed: comparing with the package lists from the last update.\"\npacman -Qu; r=$?; [ \"$r\" = 1 ] && { echo NO_UPDATES; exit 0; }; exit $r"
+  ],
   "admin": false,
   "readOnly": true,
-  "requires": "checkupdates",
+  "requires": "pacman",
   "typicalMinutes": 2,
-  "okExitCodes": [
-   0,
-   2
-  ],
   "friendly": {
    "title": "System updates",
    "ok": "System updates were checked.",
-   "problem": "Updates could not be checked."
+   "problem": "Updates could not be checked.",
+   "notes": [
+    {
+     "pattern": "NO_UPDATES",
+     "level": "good",
+     "message": "The system is up to date."
+    },
+    {
+     "pattern": "^\\S+ \\S+ -> \\S+",
+     "level": "attention",
+     "message": "System updates are available."
+    }
+   ]
   }
  },
  {
@@ -1466,7 +1477,7 @@
   "exec": "sh",
   "args": [
    "-c",
-   "lspci -k 2>/dev/null | awk '/^[0-9a-f]/{if(dev && !drv) {print \"NO_DRIVER: \" dev; n++} dev=$0; drv=0} /Kernel driver in use/{drv=1} END{if(dev && !drv){print \"NO_DRIVER: \" dev; n++} print \"MISSING_COUNT: \" n+0}'\nfw=$(journalctl -k -b --no-pager 2>/dev/null | grep -iE \"firmware: failed|Direct firmware load.*failed|firmware.*not found\" | sed -E 's/.*(firmware[^ ]* [^ ]+).*/\\1/' | sort -u); [ -n \"$fw\" ] && echo \"$fw\" && echo \"FIRMWARE_MISSING\"\nlspci -nn 2>/dev/null | grep -iE \"vga|3d|network|wireless\" "
+   "lspci -k 2>/dev/null | awk '/^[0-9a-f]/{if(dev && !drv) {print \"NO_DRIVER: \" dev; n++} dev=$0; drv=0} /Kernel driver in use/{drv=1} END{if(dev && !drv){print \"NO_DRIVER: \" dev; n++} print \"MISSING_COUNT: \" n+0}'\nfw=$(journalctl -k -b --no-pager 2>/dev/null | grep -iE \"firmware: failed|Direct firmware load.*failed|firmware.*not found\" | grep -v \"regulatory\\.db\" | sed -E 's/^.*kernel: //' | sort -u); [ -n \"$fw\" ] && echo \"$fw\" && echo \"FIRMWARE_MISSING\"\nlspci -nn 2>/dev/null | grep -iE \"vga|3d|network|wireless\"; true"
   ],
   "admin": true,
   "readOnly": true,
@@ -1999,7 +2010,7 @@
   "exec": "sh",
   "args": [
    "-c",
-   "j=$(journalctl -k -b --no-pager 2>/dev/null)\nc(){ n=$(echo \"$j\" | grep -ciE \"$2\"); echo \"$1: $n\"; }\nc DRIVE_ERRORS \"I/O error|ata[0-9.]+: (exception|failed command)|blk_update_request|critical medium error|nvme.*(timeout|reset)\"\nc USB_RESETS \"usb .*reset|usb .*disconnect.*device number|over-current\"\nc THERMAL \"temperature above threshold|cpu clock throttled|thermal.*critical\"\nc MEMORY_CPU \"mce:|machine check|EDAC.*error|corrected error\"\nc GPU \"gpu hang|ring.*timeout|amdgpu.*error|nouveau.*error|i915.*error|NVRM: Xid\"\necho; echo \"$j\" | grep -iE \"I/O error|over-current|throttled|mce:|gpu hang|Xid\" | tail -15"
+   "j=$(journalctl -k -b --no-pager 2>/dev/null)\nc(){ m=$(echo \"$j\" | grep -iE \"$2\"); n=$(echo \"$m\" | grep -c .); echo \"$1: $n\"; [ \"$n\" -gt 0 ] && echo \"$m\" | tail -5 | sed 's/^/    /'; true; }\nc DRIVE_ERRORS \"I/O error|ata[0-9.]+: (exception|failed command)|blk_update_request|critical medium error|nvme.*(I/O [0-9]+.*timeout|timeout, (aborting|reset)|controller is down|reset controller|resetting controller)\"\nc USB_RESETS \"usb .*reset|usb .*disconnect.*device number|over-current\"\nc THERMAL \"temperature above threshold|cpu clock throttled|thermal.*critical\"\nc MEMORY_CPU \"mce:|machine check|EDAC.*error|corrected error\"\nc GPU \"gpu hang|ring [a-z0-9_.]+ timeout|amdgpu.*error|nouveau.*error|i915.*error|NVRM: Xid\""
   ],
   "admin": true,
   "readOnly": true,

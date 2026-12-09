@@ -17,6 +17,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { loadApps } from '../engine/apps';
 import { loadCatalog, withToolPaths } from '../engine/catalog';
 import { AppUpdate, appUpdateCommands, MAC_ASKPASS_SCRIPT, parseBrewOutdated, updateCategoriesFor, updateSteps } from '../engine/appupdates';
 import { Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
@@ -128,6 +129,7 @@ async function main() {
     'ping-internet': { status: ['failed'], why: cloud },
     'ping-router': { status: ['failed'], why: cloud },
     'printer-list': { status: ['failed'], why: 'no printer is set up here' },
+    'security-status': { level: ['problem'], why: 'GitHub\'s Macs have System Integrity Protection turned off' },
   };
   const ro = all.filter((c) => c.readOnly && cat.commands.has(c.id)).map((c) => c.id);
   await runIds(eng, out, 'Read-only checks', ro, opts, allowed);
@@ -164,6 +166,23 @@ async function main() {
     } else if (d.deprecated) console.log(`::warning::${t.id}: Homebrew has deprecated ${pkg} (${d.deprecation_reason ?? 'no reason given'}${d.disable_date ? `, to be disabled ${d.disable_date}` : ''})`);
   }
   console.log(`  ${cat.tools.length - bad} of ${cat.tools.length} can be installed`);
+  // The apps Reinstall apps and the setup profiles install through Homebrew.
+  const apps = loadApps(defs).filter((a) => a.brew);
+  const noApp: string[] = [];
+  for (const a of apps) {
+    const cask = a.brew!.startsWith('cask:');
+    const r = brew(['info', '--json=v2', cask ? '--cask' : '--formula', cask ? a.brew!.slice(5) : a.brew!]);
+    let d: { disabled?: boolean } | undefined;
+    try {
+      const j = JSON.parse(r.out);
+      d = (cask ? j.casks : j.formulae)?.[0];
+    } catch {
+      /* counted below */
+    }
+    if (r.code !== 0 || !d || d.disabled) noApp.push(`${a.id} (${a.brew}${d?.disabled ? ', disabled' : ''})`);
+  }
+  console.log(`  apps: ${apps.length - noApp.length} of ${apps.length} can be installed`);
+  if (noApp.length) fail(`Homebrew cannot install these apps: ${noApp.join(', ')}`);
 
   if (!mayInstall) return console.log('\nRead-only parts done. Run with --install on a test Mac for the install and update checks.');
 
@@ -201,6 +220,18 @@ async function main() {
   const formula = await installOld('formula', ['htop', 'iperf3', 'mtr', 'btop'], repo);
   const un = brew(['untap', '--force', TAP]);
   if (un.code !== 0) fail(`could not remove the test tap: ${tail(un.out + un.err, 400)}`);
+  // An app's install record names the tap it came from. A real old copy names Homebrew's own tap, so the
+  // record is made to say the same; Homebrew then measures the copy against its normal catalog.
+  const caskroom = brew(['--caskroom']).out.trim();
+  for (const o of [cask, pkg]) {
+    const receipt = o ? path.join(caskroom, o.name, '.metadata', 'INSTALL_RECEIPT.json') : '';
+    if (!receipt || !fs.existsSync(receipt)) continue;
+    const j = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+    if (j?.source?.tap === TAP) {
+      j.source.tap = 'homebrew/cask';
+      fs.writeFileSync(receipt, JSON.stringify(j));
+    }
+  }
   if (!cask) fail('no app (cask) could be put back to its previous release');
   if (!pkg) fail('no .pkg app could be put back to its previous release');
   if (!formula) fail('no formula could be put back to its previous release');
@@ -219,7 +250,12 @@ async function main() {
   for (const o of [cask, pkg, formula]) {
     if (!o) continue;
     const u = find(o, list);
-    if (!u) fail(`the previous release of ${o.name} is not on the update list`);
+    if (!u) {
+      fail(`the previous release of ${o.name} is not on the update list`);
+      const kind = o.kind === 'cask' ? '--cask' : '--formula';
+      console.log(tail(`${brew(['outdated', kind, '--greedy', '--verbose']).out}\n${brew(['list', kind, '--versions', o.name]).out}\n${brew(['info', kind, o.name]).out}`, 2500));
+      if (o.kind === 'cask') console.log(tail(sh('sh', ['-c', `cat "${caskroom}/${o.name}/.metadata/INSTALL_RECEIPT.json"; ls -R "${caskroom}/${o.name}" | head -30`]).out, 2500));
+    }
     else if (!u.current || !u.available || u.current === u.available) fail(`${o.name} is listed without proper versions: ${JSON.stringify(u)}`);
   }
   const versions = (o: Old) => brew(['list', o.kind === 'cask' ? '--cask' : '--formula', '--versions', o.name]).out.trim();

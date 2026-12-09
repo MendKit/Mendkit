@@ -494,7 +494,8 @@ export function toolCheckCommand(tool: ToolDef, manager: PackageManager): string
     case 'brew':
       return ['brew', 'list', ...(cask ? ['--cask'] : ['--formula']), name];
     case 'apt':
-      return ['dpkg', '-s', name];
+      // Not "dpkg -s": that also succeeds for a removed package whose settings files were left behind.
+      return ['sh', '-c', `dpkg-query -W -f='\${db:Status-Status}' '${name}' 2>/dev/null | grep -qx installed`];
     case 'pacman':
       return ['pacman', '-Q', name];
     case 'flatpak':

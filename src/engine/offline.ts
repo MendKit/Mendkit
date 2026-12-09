@@ -195,7 +195,11 @@ export function linuxDownloadCommand(manager: string, pkg: string, folder: strin
   const p = shq(pkg);
   if (manager === 'apt') return ['sh', '-c', `mkdir -p ${f}/partial && DEBIAN_FRONTEND=noninteractive apt-get install -y --download-only --reinstall -o Dir::Cache::archives=${f} ${p} && rm -rf ${f}/partial ${f}/lock`];
   if (manager === 'dnf') return ['sh', '-c', `mkdir -p ${f} && dnf download -y --resolve --destdir ${f} ${p}`];
-  if (manager === 'pacman') return ['sh', '-c', `mkdir -p ${f} && pacman -Sw --noconfirm --cachedir ${f} ${p}`];
+  // pacman 7 downloads as its own user (alpm), which cannot write inside a home folder or onto most USB
+  // sticks ("could not open file ...part: Permission denied"). It downloads to a folder that user can
+  // reach, and the packages are then moved to where they were asked for.
+  if (manager === 'pacman')
+    return ['sh', '-c', `mkdir -p ${f} && d=$(mktemp -d /var/tmp/mendkit-dl-XXXXXX) && chmod 755 "$d" && pacman -Sw --noconfirm --cachedir "$d" ${p}; r=$?; [ $r -eq 0 ] && cp "$d"/*.pkg.tar.* ${f}/; r2=$?; rm -rf "$d"; [ $r -eq 0 ] && exit $r2; exit $r`];
   return null;
 }
 

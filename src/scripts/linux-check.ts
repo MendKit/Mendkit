@@ -20,6 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { loadCatalog, onPath } from '../engine/catalog';
 import { updateCategoriesFor, updateSteps } from '../engine/appupdates';
+import { loadApps } from '../engine/apps';
 import { parseOsRelease } from '../engine/eol';
 import { linuxDownloadCommand, offlineInstallCommand, offlineSupport } from '../engine/offline';
 import { Engine, installedListCommands, installedTools, toolCheckCommand, toolCommand } from '../engine/runner';
@@ -64,6 +65,12 @@ async function flatpakCheck(): Promise<void> {
   cat = loadCatalog(defs, 'linux');
   ({ eng, out } = newEngine(cat));
   for (const id of ['flatpak-update', 'flatpak-unused', 'flatpak-repair']) if (!cat.commands.has(id)) fail(`${id} is not offered although flatpak is installed`);
+
+  section('Flatpak: every app MendKit installs from Flathub is still there');
+  const ids = loadApps(defs).filter((a) => a.flatpak).map((a) => a.flatpak!);
+  const gone = ids.filter((id) => sh('flatpak', ['remote-info', 'flathub', id]).code !== 0);
+  console.log(`  ${ids.length - gone.length} of ${ids.length} found`);
+  if (gone.length) fail(`Flathub no longer has: ${gone.join(', ')}`);
 
   section(`Flatpak: install ${app} as Reinstall apps does`);
   const s = await eng.runAppInstalls([{ name: 'Firefox', manager: 'flatpak', pkg: app }], opts);
@@ -149,6 +156,11 @@ async function main() {
   const missing = cat.tools.filter((t) => !packageExists(m, t.packages[m]!));
   console.log(`  ${cat.tools.length - missing.length} of ${cat.tools.length} found`);
   if (missing.length) fail(`${m} has no package for: ${missing.map((t) => `${t.id} (${t.packages[m]})`).join(', ')}`);
+  // The apps Reinstall apps and the setup profiles install by this package manager.
+  const apps = loadApps(defs).filter((a) => a[m]);
+  const noApp = apps.filter((a) => !packageExists(m, a[m]!));
+  console.log(`  apps: ${apps.length - noApp.length} of ${apps.length} found`);
+  if (noApp.length) fail(`${m} has no package for these apps: ${noApp.map((a) => `${a.id} (${a[m]})`).join(', ')}`);
 
   if (!mayInstall) return console.log('\nRead-only parts done. Run with --install on a test machine for the install checks.');
 
