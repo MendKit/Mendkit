@@ -120,6 +120,10 @@ async function testBackupKeeps(tmp: string): Promise<void> {
   await runBackup({ dir, computer: 'pc', items, apps: null, onEvent: () => undefined }).done;
   assert(lines() === 42, `after a full run the list holds ${lines()} files, expected 42`);
 
+  // A folder that cannot be opened this time (offline network folder) keeps what was saved from it before.
+  await runBackup({ dir, computer: 'pc', items: [items[0], { ...items[1], root: path.join(root, 'offline-share') }], apps: null, onEvent: () => undefined }).done;
+  assert(lines() === 42 && readBackup(dir).items.some((i) => i.id === 'pictures'), `a folder that was offline lost its saved files from the list: ${lines()} listed`);
+
   // 4. Restore: every file comes back, and a file the person changed after an earlier restore is kept.
   const out = path.join(root, 'restore');
   fs.mkdirSync(path.join(out, 'Pictures'), { recursive: true });

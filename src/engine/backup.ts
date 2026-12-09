@@ -200,7 +200,17 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
     // A run that went through every chosen folder drops the files that are no longer on the computer.
     // A run stopped early (Cancel, or the drive filled up) drops nothing.
     if (!cancelled) {
-      const chosen = new Set(opts.items.map((i) => i.id));
+      // A folder that could not be opened at all this time (a network or cloud folder that is offline) says
+      // nothing about which of its files still exist: what was saved from it before stays listed.
+      const chosen = new Set<string>();
+      for (const i of opts.items) {
+        try {
+          await fs.promises.readdir(i.root);
+          chosen.add(i.id);
+        } catch {
+          /* not readable now */
+        }
+      }
       for (const [key, e] of old) if (chosen.has(e.item) && !seen.has(key)) next.delete(key);
     }
     const lines = [...next.values()].map((e) => JSON.stringify(e));
