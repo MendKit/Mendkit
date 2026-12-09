@@ -81,17 +81,29 @@ export interface SpaceCategory {
  * somewhere else. The single-file portable MendKit unpacks itself into the temporary folder each time it
  * starts, so clearing temporary files must leave that one folder alone or MendKit deletes parts of itself.
  */
-export function selfTempFolder(execPath: string, temp: string, p: path.PlatformPath = path): string {
+export function selfTempFolder(execPath: string, temp: string, p: path.PlatformPath = path, real: (x: string) => string = realPath): string {
   if (!execPath || !temp) return '';
-  const rel = p.relative(p.resolve(temp), p.resolve(execPath));
+  // Windows hands out the temporary folder in its short form for some accounts (C:\Users\ADMINU~1\...) while
+  // the program's own path is in the long form: both are brought to their real form before comparing.
+  const t = real(p.resolve(temp));
+  const rel = p.relative(t, real(p.resolve(execPath)));
   if (!rel || rel.startsWith('..') || p.isAbsolute(rel)) return '';
   const first = rel.split(p.sep)[0];
-  return first && first !== p.basename(execPath) ? p.join(p.resolve(temp), first) : '';
+  return first && first !== p.basename(execPath) ? p.join(t, first) : '';
+}
+function realPath(x: string): string {
+  try {
+    return fs.realpathSync.native(x);
+  } catch {
+    return x;
+  }
 }
 
 /** What can be cleared on Windows, and how. Sizes come from definitions/scripts/windows-space.ps1. */
 export function winSpaceCategories(env: { local: string; temp: string; keep?: string }): SpaceCategory[] {
-  const keep = (env.keep ?? selfTempFolder(process.execPath, env.temp)).toLowerCase();
+  // Compared by folder name inside the temporary folder, so short and long forms of the path above it do not matter.
+  const keep = path.basename(env.keep ?? selfTempFolder(process.execPath, env.temp)).toLowerCase();
+  const tempDir = env.temp ? path.resolve(env.temp).toLowerCase() : '';
   const emptyIn = (id: string, name: string, dirs: string[], match?: RegExp): ActionStep => ({
     id, name: `Delete ${name.toLowerCase()}`, admin: false, ok: `${name}: deleted. Files in use were skipped.`, problem: `${name} could not be deleted.`,
     action: async (write) => {
@@ -105,7 +117,7 @@ export function winSpaceCategories(env: { local: string; temp: string; keep?: st
         }
         for (const n of names) {
           if (match && !match.test(n)) continue;
-          if (keep && path.join(d, n).toLowerCase() === keep) continue; // MendKit's own unpacked files
+          if (keep && n.toLowerCase() === keep && path.resolve(d).toLowerCase() === tempDir) continue; // MendKit's own unpacked files
           try {
             fs.rmSync(path.join(d, n), { recursive: true, force: true });
           } catch {

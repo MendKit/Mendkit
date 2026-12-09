@@ -59,7 +59,13 @@ async function testRootShellStops(tmp: string): Promise<void> {
     setTimeout(() => root.cancel(), 1500);
     const r = await root.runCommand('slow', { elevated: false });
     assert(r.steps[0].status === 'cancelled' && Date.now() - t1 < 20000, `Cancel did not stop a step owned by root: ${r.steps[0].status} after ${Math.round((Date.now() - t1) / 1000)} s`);
-    const left = spawnSync('pgrep', ['-u', '0', '-f', '^sleep 60$'], { encoding: 'utf8' }).stdout.trim();
+    // The program the step had started is stopped a moment after the step itself.
+    let left = '';
+    for (let i = 0; i < 10; i++) {
+      left = spawnSync('pgrep', ['-u', '0', '-f', '^sleep 60$'], { encoding: 'utf8' }).stdout.trim();
+      if (!left) break;
+      await sleep(1000);
+    }
     assert(!left, `the cancelled step's program is still running as root (pid ${left})`);
     console.log('root shell: a step owned by root is stopped by Cancel OK');
   }
@@ -242,10 +248,13 @@ async function testTempKeepsSelf(defs: string, tmp: string): Promise<void> {
   const { selfTempFolder, winSpaceCategories } = require('../engine/wintools');
   assert(typeof selfTempFolder === 'function', 'no protection for a portable copy running from the temporary folder');
   const w = path.win32;
-  assert(selfTempFolder('C:\\Users\\Admin User\\AppData\\Local\\Temp\\2abcXYZ\\MendKit.exe', 'C:\\Users\\ADMINU~1\\AppData\\Local\\Temp', w) === '' , 'short and long paths are different folders here');
-  assert(selfTempFolder('C:\\Users\\José\\AppData\\Local\\Temp\\2abcXYZ\\MendKit.exe', 'C:\\Users\\José\\AppData\\Local\\Temp', w) === 'C:\\Users\\José\\AppData\\Local\\Temp\\2abcXYZ', 'portable folder not found');
-  assert(selfTempFolder('C:\\Users\\a\\AppData\\Local\\Temp\\x\\resources\\deep\\MendKit.exe', 'c:\\users\\a\\appdata\\local\\temp\\', w).toLowerCase() === 'c:\\users\\a\\appdata\\local\\temp\\x', 'letter case or a deeper folder confused it');
-  assert(selfTempFolder('C:\\Program Files\\MendKit\\MendKit.exe', 'C:\\Users\\a\\AppData\\Local\\Temp', w) === '' && selfTempFolder('C:\\Users\\a\\AppData\\Local\\Temp\\MendKit.exe', 'C:\\Users\\a\\AppData\\Local\\Temp', w) === '', 'an installed copy was treated as portable');
+  const same = (x: string) => x;
+  // The short form of the temporary folder (an account called "Admin User") is the same folder as the long one.
+  const long = (x: string) => x.replace(/ADMINU~1/i, 'Admin User');
+  assert(selfTempFolder('C:\\Users\\Admin User\\AppData\\Local\\Temp\\2abcXYZ\\MendKit.exe', 'C:\\Users\\ADMINU~1\\AppData\\Local\\Temp', w, long) === 'C:\\Users\\Admin User\\AppData\\Local\\Temp\\2abcXYZ', 'the short form of the temp folder hid the portable copy');
+  assert(selfTempFolder('C:\\Users\\José\\AppData\\Local\\Temp\\2abcXYZ\\MendKit.exe', 'C:\\Users\\José\\AppData\\Local\\Temp', w, same) === 'C:\\Users\\José\\AppData\\Local\\Temp\\2abcXYZ', 'portable folder not found');
+  assert(selfTempFolder('C:\\Users\\a\\AppData\\Local\\Temp\\x\\resources\\deep\\MendKit.exe', 'c:\\users\\a\\appdata\\local\\temp\\', w, same).toLowerCase() === 'c:\\users\\a\\appdata\\local\\temp\\x', 'letter case or a deeper folder confused it');
+  assert(selfTempFolder('C:\\Program Files\\MendKit\\MendKit.exe', 'C:\\Users\\a\\AppData\\Local\\Temp', w, same) === '' && selfTempFolder('C:\\Users\\a\\AppData\\Local\\Temp\\MendKit.exe', 'C:\\Users\\a\\AppData\\Local\\Temp', w, same) === '', 'an installed copy was treated as portable');
 
   const temp = fs.mkdtempSync(path.join(tmp, 'temp-'));
   const self = path.join(temp, '2abcXYZ');

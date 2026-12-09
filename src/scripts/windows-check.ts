@@ -17,7 +17,7 @@ import { upgradePlan } from '../engine/upgrade';
 import { publisherDownload, newestLink } from '../engine/publisher';
 import { offlineInstallCommand } from '../engine/offline';
 import { grantAccessCommand, lockedFolders } from '../engine/olddrive';
-import { startupToggle } from '../engine/wintools';
+import { selfTempFolder, startupToggle } from '../engine/wintools';
 import { windowsElevated } from '../main/system';
 
 const root = path.join(__dirname, '..', '..');
@@ -150,12 +150,13 @@ async function main() {
     const admin = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"], { encoding: 'utf8' }).stdout.trim() === 'True';
     if (windowsElevated() !== admin) throw new Error(`MendKit says ${windowsElevated()}, Windows says ${admin}`);
     if (admin) {
-      spawnSync('net.exe', ['stop', 'server', '/y'], { encoding: 'utf8', timeout: 120000 });
-      const netSession = spawnSync('net.exe', ['session'], { stdio: 'ignore' }).status === 0;
+      const stop = spawnSync('net.exe', ['stop', 'LanmanServer', '/y'], { encoding: 'utf8', timeout: 120000 });
+      const state = /STATE\s*:\s*\d+\s+(\w+)/.exec(spawnSync('sc.exe', ['query', 'LanmanServer'], { encoding: 'utf8' }).stdout)?.[1] ?? 'unknown';
+      const ns = spawnSync('net.exe', ['session'], { encoding: 'utf8' });
       const seen = windowsElevated();
-      spawnSync('net.exe', ['start', 'server'], { encoding: 'utf8', timeout: 120000 });
+      spawnSync('net.exe', ['start', 'LanmanServer'], { encoding: 'utf8', timeout: 120000 });
       if (!seen) throw new Error('with the Server service stopped, an administrator was taken for a standard user');
-      console.log(`administrator check: right with the Server service running, and with it stopped (net session ${netSession ? 'still answered' : 'failed there, as on a debloated computer'})`);
+      console.log(`administrator check: right with the Server service running, and with it ${state} (net stop exit ${stop.status}; net session exit ${ns.status}${ns.status ? `: ${String(ns.stderr).trim().split(/\r?\n/)[0]}` : ''})`);
     } else console.log('administrator check: matches Windows (not elevated here)');
   } catch (e) {
     fail(`administrator check: ${(e as Error).message}`);
@@ -187,11 +188,22 @@ async function main() {
     const target = '$env:TEMP, "$env:SystemRoot\\Temp"';
     if (!script.includes(target)) throw new Error('the clean-up script changed; update this check');
     const scoped = script.replace(target, '$env:MK_SCRATCH');
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: scratch, MENDKIT_KEEP: self.toUpperCase() } });
-    if (!fs.existsSync(path.join(self, 'resources', 'windows-startup.ps1')) || fs.existsSync(path.join(scratch, 'junk'))) throw new Error(`kept ${fs.existsSync(self)}, junk left ${fs.existsSync(path.join(scratch, 'junk'))}: ${r.stdout} ${r.stderr}`);
+    // The folder to keep is found from the program's path even when the temp folder is given in its short form.
+    const short = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${scratch}") do @echo %~sI`], { encoding: 'utf8' }).stdout.trim() || scratch;
+    const exe = path.join(self, 'MendKit.exe');
+    fs.writeFileSync(exe, '');
+    const found = selfTempFolder(exe, short);
+    if (path.basename(found) !== path.basename(self)) throw new Error(`portable folder not found from ${exe} with temp ${short}: "${found}"`);
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: short, MENDKIT_KEEP: found } });
+    if (!fs.existsSync(path.join(self, 'resources', 'windows-startup.ps1')) || fs.existsSync(path.join(scratch, 'junk'))) throw new Error(`kept ${fs.existsSync(self)}, junk left ${fs.existsSync(path.join(scratch, 'junk'))}, temp given as ${short}, keep ${found}: ${r.stdout} ${r.stderr}`);
+    // The same from the Free up space screen's own step.
+    fs.mkdirSync(path.join(scratch, 'junk2'));
+    await (winSpaceCategories({ local: '', temp: short, keep: found }).find((c) => c.id === 'user-temp')!.step as any).action(() => undefined);
+    if (!fs.existsSync(exe) || fs.existsSync(path.join(scratch, 'junk2'))) throw new Error(`Free up space: kept ${fs.existsSync(exe)}, junk left ${fs.existsSync(path.join(scratch, 'junk2'))}`);
+    fs.rmSync(exe, { force: true });
     const all = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: scratch, MENDKIT_KEEP: '' } });
     if (fs.readdirSync(scratch).length) throw new Error(`with nothing to keep the folder was not emptied: ${all.stdout} ${all.stderr}`);
-    console.log('temp clean-up: a portable copy in the temp folder is kept, everything else is cleared');
+    console.log(`temp clean-up: a portable copy in the temp folder is kept, everything else is cleared (temp folder given as ${short})`);
   } catch (e) {
     fail(`temp clean-up: ${(e as Error).message}`);
   }
