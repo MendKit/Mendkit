@@ -259,7 +259,15 @@ export function registerRemoteAudit(engine: Engine): void {
     if (!q) throw new Error('That file is not in the quarantine list');
     try {
       fs.mkdirSync(path.dirname(q.from), { recursive: true });
-      fs.renameSync(q.to, q.from);
+      try {
+        fs.renameSync(q.to, q.from);
+      } catch (err) {
+        // The quarantine folder and the file's own place can be on different drives (Downloads moved to D:):
+        // a plain move cannot cross drives, so copy it back and then remove the quarantined copy.
+        if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+        fs.cpSync(q.to, q.from, { recursive: true, preserveTimestamps: true });
+        fs.rmSync(q.to, { recursive: true, force: true });
+      }
     } catch {
       throw new Error('The file could not be put back. Restart MendKit as administrator and try again.');
     }

@@ -50,6 +50,7 @@
   "exec": "DISM.exe",
   "args": [
    "/Online",
+   "/English",
    "/Cleanup-Image",
    "/CheckHealth"
   ],
@@ -75,6 +76,7 @@
   "exec": "DISM.exe",
   "args": [
    "/Online",
+   "/English",
    "/Cleanup-Image",
    "/ScanHealth"
   ],
@@ -101,6 +103,7 @@
   "exec": "DISM.exe",
   "args": [
    "/Online",
+   "/English",
    "/Cleanup-Image",
    "/RestoreHealth"
   ],

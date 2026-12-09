@@ -161,6 +161,18 @@ async function main() {
     fail(`administrator check: ${(e as Error).message}`);
   }
 
+  // DISM answers in English whatever language Windows is in, because MendKit reads "repairable" from its
+  // answer: in any other language damaged system files used to be reported as "No damage is recorded".
+  try {
+    const d = loadCatalog(defs, 'win32').commands.get('dism-check')!;
+    if (!d.args.includes('/English')) throw new Error('dism-check does not ask for English');
+    const r = spawnSync(d.exec, d.args, { encoding: 'utf8', timeout: 600000 });
+    if (r.status !== 0 || !/No component store corruption detected|repairable/i.test(r.stdout)) throw new Error(`exit ${r.status}: ${r.stdout.slice(-400)} ${r.stderr.slice(-200)}`);
+    console.log(`DISM quick check with /English: ${/repairable/i.test(r.stdout) ? 'repairable damage' : 'no damage'} reported in English`);
+  } catch (e) {
+    fail(`DISM in English: ${(e as Error).message}`);
+  }
+
   // The temp clean-up step leaves the folder a portable MendKit unpacked itself into, and clears the rest.
   try {
     const cat0 = loadCatalog(defs, 'win32');
