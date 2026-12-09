@@ -198,14 +198,38 @@ export function lockedFolders(p: OldProfile): string[] {
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** What was done to give this account access, kept so the Undo Center can take it away again. */
+export interface AccessGrant {
+  id: string;
+  when: string;
+  platform: string;
+  home: string;
+  /** How access was given: an added permission, a mounted drive's ownership being ignored, or wider file modes. */
+  kind: 'acl' | 'ownership-ignored' | 'modes';
+  user: string;
+  uid: number;
+  sid?: string;
+  /** The permissions as they were before, saved first (Windows ACLs, or Linux file modes). */
+  backup?: string;
+}
+
+/** True when a folder is a user's folder on the computer MendKit is running on, not one from an old drive. */
+export function isLiveProfile(home: string, myHome: string, platform: string = process.platform): boolean {
+  const norm = (p: string) => (platform === 'win32' ? p.replace(/[\\/]+$/, '').toLowerCase() : p.replace(/\/+$/, ''));
+  const sep = platform === 'win32' ? '\\' : '/';
+  const cut = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')));
+  return norm(cut(norm(home))) === norm(cut(norm(myHome))) && norm(home).includes(sep);
+}
+
 /**
  * The command that lets this account read an old profile. Windows: give this account read access (taking
  * ownership for the Administrators group first where even that is refused). Mac: for a drive plugged in,
  * ignore the old computer's ownership on that volume (nothing on it changes); otherwise add a read-only
  * permission for this account. Linux: add a read-only permission for this account.
+ * When `backup` names a file, the permissions as they are now are saved there first.
  */
-export function grantAccessCommand(platform: string, home: string, who: { user: string; uid: number; sid?: string }): CommandDef {
-  const ok = 'This account can now read the old files. The old drive\'s files were not changed, only who may read them.';
+export function grantAccessCommand(platform: string, home: string, who: { user: string; uid: number; sid?: string }, backup?: string): CommandDef {
+  const ok = 'This account can now read the old files. The files themselves were not changed, only who may read them. The Undo Center can take the permission away again.';
   const base = { id: 'old-access', name: 'Get permission to read the old user folder', description: '', admin: true, typicalMinutes: 3, timeoutMinutes: 60 };
   const notes = [{ pattern: 'ACCESS_PARTIAL', level: 'attention' as const, message: 'Most folders can now be read, but some still refused. Files in those are skipped when copying.' }];
   if (platform === 'win32') {
@@ -213,9 +237,11 @@ export function grantAccessCommand(platform: string, home: string, who: { user: 
     const script = [
       "$ErrorActionPreference='Continue'",
       `$h = ${psq(home)}`,
+      ...(backup ? [`icacls $h /save ${psq(backup)} /T /C /Q *> $null`, `if (Test-Path -LiteralPath ${psq(backup)}) { 'ACL_SAVED' }`] : []),
       `$r = icacls $h /grant ${psq(`${sid}:(OI)(CI)RX`)} /T /C /Q 2>&1 | Out-String`,
       "if ($r -match 'Failed processing ([1-9]\\d*)') {",
       "  'Taking ownership of the old folder for the Administrators group, then trying again (this can take a few minutes)...'",
+      "  'OWNER_CHANGED'",
       '  takeown /F $h /R /D Y /A *> $null',
       `  $r = icacls $h /grant ${psq(`${sid}:(OI)(CI)RX`)} /T /C /Q 2>&1 | Out-String`,
       '}',
@@ -229,8 +255,36 @@ export function grantAccessCommand(platform: string, home: string, who: { user: 
     const script = vol
       ? `diskutil disableOwnership ${shq(vol)} && echo ACCESS_GRANTED`
       : `chmod -R +a ${shq(`${who.user} allow list,search,readattr,readextattr,readsecurity,read,file_inherit,directory_inherit`)} ${shq(home)} 2>/dev/null; echo ACCESS_GRANTED`;
-    return { ...base, exec: 'sh', args: ['-c', script], friendly: { title: base.name, ok: vol ? 'The old drive\'s ownership is now ignored on this Mac, so every file on it can be read. Nothing on the drive was changed.' : ok, problem: 'Permission could not be given.', notes } };
+    return { ...base, exec: 'sh', args: ['-c', script], friendly: { title: base.name, ok: vol ? 'The old drive\'s ownership is now ignored on this Mac, so every file on it can be read. Nothing on the drive was changed. The Undo Center can turn ownership back on.' : ok, problem: 'Permission could not be given.', notes } };
   }
-  const script = `if command -v setfacl >/dev/null 2>&1 && setfacl -R -m u:${who.uid}:rX ${shq(home)} 2>/dev/null; then echo ACCESS_GRANTED; else chmod -R o+rX ${shq(home)} && echo ACCESS_GRANTED; fi`;
+  // Linux: an added permission where the file system takes one; otherwise wider file modes, with the old modes saved first.
+  const save = backup ? `find ${shq(home)} -xdev \\( -type f -o -type d \\) -exec stat -c '%a %n' {} + > ${shq(backup)} 2>/dev/null; ` : '';
+  const script = `if command -v setfacl >/dev/null 2>&1 && setfacl -R -m u:${who.uid}:rX ${shq(home)} 2>/dev/null; then echo ACCESS_GRANTED; else ${save}chmod -R o+rX ${shq(home)} && echo MODES_CHANGED && echo ACCESS_GRANTED; fi`;
   return { ...base, exec: 'sh', args: ['-c', script], friendly: { title: base.name, ok, problem: 'Permission could not be given.', notes } };
+}
+
+/** The record to keep after a grant, worked out from what the command printed. */
+export function grantRecord(platform: string, home: string, who: { user: string; uid: number; sid?: string }, output: string, backup?: string): AccessGrant {
+  const kind: AccessGrant['kind'] = platform === 'darwin' && /^\/Volumes\/[^/]+/.test(home) ? 'ownership-ignored' : /MODES_CHANGED/.test(output) ? 'modes' : 'acl';
+  const when = new Date().toISOString();
+  return { id: when.replace(/[:.]/g, '-'), when, platform, home, kind, user: who.user, uid: who.uid, sid: who.sid, backup };
+}
+
+/** The command that takes back what grantAccessCommand gave. It is built from the record's fields, never from saved command text. */
+export function revokeAccessCommand(g: AccessGrant): CommandDef {
+  const base = { id: 'old-access-undo', name: 'Take back permission to read the old user folder', description: '', admin: true, typicalMinutes: 3, timeoutMinutes: 60 };
+  const friendly = { title: base.name, ok: 'The permission MendKit added was taken away again.', problem: 'The permission could not be taken away. If the old drive is not connected, connect it and try again.' };
+  if (g.platform === 'win32') {
+    const sid = g.sid ? `*${g.sid}` : g.user;
+    if (g.sid && !/^S-1-[\d-]+$/.test(g.sid)) throw new Error('Bad account id');
+    const script = [`$h = ${psq(g.home)}`, "if (-not (Test-Path -LiteralPath $h)) { 'NOT_CONNECTED'; exit 1 }", `icacls $h /remove:g ${psq(sid)} /T /C /Q 2>&1 | Out-String`, "'ACCESS_REMOVED'"].join('\n');
+    return { ...base, exec: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', script], friendly };
+  }
+  if (!Number.isInteger(g.uid) || g.uid < 0) throw new Error('Bad account id');
+  let script: string;
+  if (g.kind === 'ownership-ignored') script = `diskutil enableOwnership ${shq(/^\/Volumes\/[^/]+/.exec(g.home)?.[0] ?? g.home)} && echo ACCESS_REMOVED`;
+  else if (g.platform === 'darwin') script = `chmod -R -a ${shq(`${g.user} allow list,search,readattr,readextattr,readsecurity,read,file_inherit,directory_inherit`)} ${shq(g.home)} 2>/dev/null; echo ACCESS_REMOVED`;
+  else if (g.kind === 'modes') script = `[ -s ${shq(g.backup ?? '')} ] || { echo NO_SAVED_MODES; exit 1; }; while IFS= read -r line; do m=\${line%% *}; f=\${line#* }; [ -e "$f" ] && chmod "$m" "$f"; done < ${shq(g.backup ?? '')}; echo ACCESS_REMOVED`;
+  else script = `[ -d ${shq(g.home)} ] || { echo NOT_CONNECTED; exit 1; }; setfacl -R -x u:${g.uid} ${shq(g.home)} && echo ACCESS_REMOVED`;
+  return { ...base, exec: 'sh', args: ['-c', script], friendly };
 }

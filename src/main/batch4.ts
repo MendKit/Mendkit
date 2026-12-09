@@ -7,7 +7,8 @@ import { onPath } from '../engine/catalog';
 import { analyse, CrashEvent, parseBugcheckMessage, parseDumpHeader } from '../engine/crash';
 import { ActionStep, Engine } from '../engine/runner';
 import { CommandDef, RunSummary } from '../engine/types';
-import { isProtected, measure, shredPaths, wipeFreeSpace } from '../engine/wipe';
+import { driveFingerprint, isProtected, linuxDiskHolds, macPhysicalDisk, measure, shredPaths, wipeFreeSpace } from '../engine/wipe';
+import { getCacheDir } from './offline';
 import { isElevated, powershellScript } from './system';
 
 /** Backup image before repair, secure wipe and the crash analyzer. */
@@ -186,22 +187,49 @@ $t=@(Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter) -n
   });
 
   // ---------- Secure wipe: a whole drive that is not the system drive ----------
+  /**
+   * Folders MendKit must keep: itself, its data and logs, the offline installers, and this account's files.
+   * A drive that holds any of them is never offered for erasing, on any system. That covers a portable
+   * MendKit on a USB stick, which would otherwise look like any other removable drive.
+   */
+  const keepPaths = (): string[] => {
+    const list = [app.getAppPath(), process.execPath, app.getPath('userData'), ctx.logDir, os.homedir(), process.env.PORTABLE_EXECUTABLE_DIR ?? '', process.env.APPIMAGE ?? ''];
+    try {
+      list.push(getCacheDir());
+    } catch {
+      /* no offline cache set up */
+    }
+    return [...new Set(list.filter(Boolean))];
+  };
+  /** The device each kept folder is on (macOS and Linux). A folder that does not exist yet counts as its nearest parent. */
+  const keepDevices = async (): Promise<string[]> => {
+    const out = new Set<string>();
+    for (let p of keepPaths()) {
+      while (!fs.existsSync(p) && path.dirname(p) !== p) p = path.dirname(p);
+      const r = mac ? await run('df', ['-P', p]) : await run('findmnt', ['-no', 'SOURCE', '-T', p]);
+      const dev = mac ? (/^(\/dev\/\S+)/m.exec(r.out.split('\n').slice(1).join('\n'))?.[1] ?? '') : r.out.trim().split('\n')[0].replace(/\[.*\]$/, '');
+      if (dev) out.add(dev);
+    }
+    return [...out];
+  };
   const wipeDrives = async (): Promise<WipeDrive[]> => {
     if (win32) {
       const r = await powershellScript(`
 $ErrorActionPreference='SilentlyContinue'
 Get-Disk | ForEach-Object { $d=$_; $l=@(Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter | ForEach-Object { [string]$_.DriveLetter }); [pscustomobject]@{number=$d.Number; name=$d.FriendlyName; size=$d.Size; bus=[string]$d.BusType; boot=[bool]$d.IsBoot; system=[bool]$d.IsSystem; letters=$l} } | ConvertTo-Json -Depth 3 -Compress`);
-      const keep = new Set([(process.env.SystemDrive ?? 'C:').slice(0, 1).toUpperCase(), app.getAppPath().slice(0, 1).toUpperCase(), app.getPath('userData').slice(0, 1).toUpperCase(), os.homedir().slice(0, 1).toUpperCase()]);
+      const keep = new Set([(process.env.SystemDrive ?? 'C:').slice(0, 1).toUpperCase(), ...keepPaths().filter((p) => /^[A-Za-z]:/.test(p)).map((p) => p.slice(0, 1).toUpperCase())]);
       return arr(r)
         .filter((d: any) => d && d.boot !== true && d.system !== true && Number.isInteger(d.number) && !arr(d.letters).some((l: any) => keep.has(String(l).toUpperCase())))
         .map((d: any) => ({ id: String(d.number), name: String(d.name || 'Drive'), size: Number(d.size) || 0, detail: `Disk ${d.number}, ${d.bus || 'unknown connection'}${arr(d.letters).length ? `, drive ${arr(d.letters).map((l: any) => `${l}:`).join(' ')}` : ', no drive letter'}`, mounts: [] }));
     }
     if (mac) {
       const r = await run('diskutil', ['list', 'external', 'physical']);
+      const everything = (await run('diskutil', ['list'])).out;
+      const mine = new Set((await keepDevices()).map((d) => macPhysicalDisk(d, everything)));
       const out: WipeDrive[] = [];
       for (const block of r.out.split(/\n(?=\/dev\/disk)/)) {
         const m = /^\/dev\/(disk\d+)/.exec(block);
-        if (!m) continue;
+        if (!m || mine.has(m[1])) continue;
         const size = /\*([\d.]+) (GB|TB|MB)/.exec(block);
         const bytes = size ? Number(size[1]) * (size[2] === 'TB' ? 1e12 : size[2] === 'GB' ? 1e9 : 1e6) : 0;
         out.push({ id: m[1], name: `External drive ${m[1]}`, size: bytes, detail: `/dev/${m[1]}`, mounts: [] });
@@ -219,16 +247,19 @@ Get-Disk | ForEach-Object { $d=$_; $l=@(Get-Partition -DiskNumber $d.Number | Wh
     const mounts = (d: any): string[] => [d.mountpoint, ...arr(d.children).flatMap(mounts)].filter(Boolean);
     const parts = (d: any): any[] => [d, ...arr(d.children).flatMap(parts)];
     const sys = (m: string) => m === '/' || m === '[SWAP]' || /^\/(boot|home|usr|var|etc|opt|snap)(\/|$)/.test(m);
+    const mine = await keepDevices();
     return arr(data?.blockdevices)
-      .filter((d: any) => d.type === 'disk' && (on(d.rm) || on(d.hotplug) || d.tran === 'usb') && !mounts(d).some(sys) && /^\/dev\/[a-z0-9]+$/.test(String(d.path)))
+      .filter((d: any) => d.type === 'disk' && (on(d.rm) || on(d.hotplug) || d.tran === 'usb') && !mounts(d).some(sys) && !linuxDiskHolds(d, mine) && /^\/dev\/[a-z0-9]+$/.test(String(d.path)))
       .map((d: any) => ({ id: String(d.path), name: String(d.model || 'Removable drive').trim(), size: Number(d.size) || 0, detail: `${d.path}${d.tran ? `, ${d.tran}` : ''}`, mounts: parts(d).filter((p) => p.mountpoint).map((p) => String(p.path)) }));
   };
-  ipcMain.handle('wipe-drives', async () => (await wipeDrives()).map((d) => ({ id: d.id, name: d.name, size: gb(d.size), detail: d.detail })));
-  ipcMain.handle('wipe-drive-start', async (_e, id: string, confirm: string): Promise<RunSummary> => {
+  ipcMain.handle('wipe-drives', async () => (await wipeDrives()).map((d) => ({ id: d.id, name: d.name, size: gb(d.size), detail: d.detail, fingerprint: driveFingerprint(d) })));
+  ipcMain.handle('wipe-drive-start', async (_e, id: string, confirm: string, fingerprint?: string): Promise<RunSummary> => {
     if (String(confirm) !== 'ERASE') throw new Error('Type ERASE to confirm');
     // The list is read again here, so only a drive that is safe to erase right now can be named.
     const d = (await wipeDrives()).find((x) => x.id === String(id));
     if (!d) throw new Error('That drive is no longer connected, or it is not one MendKit will erase');
+    // Drive numbers move when drives are plugged in or out. If this is no longer the drive that was shown, stop.
+    if (driveFingerprint(d) !== String(fingerprint)) throw new Error('The drives have changed since the list was shown, so nothing was erased. Open Secure erase again and choose the drive from the new list.');
     const minutes = Math.max(10, Math.round(d.size / 1024 ** 3 / 2));
     const base = { description: '', admin: true, heavy: true, timeoutMinutes: 4320, typicalMinutes: minutes };
     const ok = `Every part of "${d.name}" (${gb(d.size)}) was overwritten with zeros. Nothing that was on it can be recovered with software.`;

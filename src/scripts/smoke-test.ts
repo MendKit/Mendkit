@@ -22,6 +22,7 @@ import { cpuLikelySupported, upgradePlan, UpgradeFacts } from '../engine/upgrade
 import * as phone from '../engine/phone';
 import { addSnapshot, HealthSnapshot, healthTrends, slopePerDay } from '../engine/history';
 import { compareSpeed, speedScore } from '../engine/speed';
+import { runSafetyChecks } from './safety-check';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -918,6 +919,7 @@ async function main(): Promise<void> {
     if (appUpdateCommands('win32', [{ id: 'x & calc', name: 'x', current: '', available: '' }]).length) throw new Error('unsafe app id accepted');
     console.log('app updates: lists from winget and Homebrew read, chosen apps update one at a time OK');
   }
+  await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }
 

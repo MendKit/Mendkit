@@ -260,6 +260,34 @@ export function safeTarget(root: string, rel: string): string {
   return target;
 }
 
+/**
+ * Where an arriving file may be written without ever replacing a file that is already there.
+ * The same size at the usual place means it is already here. A different file keeps its place, and the
+ * arriving one goes beside it as "name (tag).ext", then "name (tag 2).ext" and so on, so an earlier copy
+ * that was edited since is never written over either.
+ */
+export function freeTarget(target: string, size: number, tag: string): { target: string; exists: boolean } {
+  const sameSize = (p: string): boolean | null => {
+    try {
+      return fs.statSync(p).size === size;
+    } catch {
+      return null;
+    }
+  };
+  const first = sameSize(target);
+  if (first === null) return { target, exists: false };
+  if (first) return { target, exists: true };
+  const ext = path.extname(target);
+  const stem = target.slice(0, target.length - ext.length);
+  for (let n = 1; n <= 200; n++) {
+    const candidate = `${stem} (${tag}${n === 1 ? '' : ` ${n}`})${ext}`;
+    const there = sameSize(candidate);
+    if (there === null) return { target: candidate, exists: false };
+    if (there) return { target: candidate, exists: true };
+  }
+  throw new Error('Too many copies of this file are already here');
+}
+
 // ---------- discovery ----------
 
 function broadcastAddresses(): string[] {
@@ -396,18 +424,13 @@ export async function startDestination(opts: {
         continue;
       }
       // Never overwrite: same size means it is already here; a different file keeps both.
-      const sameSize = (p: string) => {
-        try {
-          return fs.statSync(p).size === size;
-        } catch {
-          return null;
-        }
-      };
-      let exists = sameSize(target);
-      if (exists === false) {
-        const ext = path.extname(target);
-        target = `${target.slice(0, target.length - ext.length)} (migrated)${ext}`;
-        exists = sameSize(target);
+      let exists: boolean;
+      try {
+        ({ target, exists } = freeTarget(target, size, 'migrated'));
+      } catch (err) {
+        summary.failed.push({ file: label, reason: (err as Error).message });
+        await ch.sendJson({ t: 'file-reply', action: 'skip' });
+        continue;
       }
       if (exists) {
         summary.skipped++;

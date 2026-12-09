@@ -1,0 +1,659 @@
+{
+ "note": "Read by the safety checks in the test (src/scripts/safety-check.ts). Every use of text that can delete, uninstall, erase or change ownership must be listed here with the reason it is safe, and every action the screens can start must be sorted into a group. See docs/SAFETY.md.",
+ "commands": [
+  {
+   "command": "temp-cleanup",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "Deletes only inside the user and Windows temp folders, and only items untouched for a day, so an installer waiting for a restart keeps its files."
+  },
+  {
+   "command": "printer-reset",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "Clears only the print spooler queue folder (waiting print jobs). Documents are not touched. Asks first when run on its own."
+  },
+  {
+   "command": "fix-smartscreen-on",
+   "allows": [
+    "registry-delete"
+   ],
+   "reason": "Removes only the one policy value that switches SmartScreen off. A restore point is saved first."
+  },
+  {
+   "command": "fix-updates-resume",
+   "allows": [
+    "registry-delete"
+   ],
+   "reason": "Removes only the named pause and no-auto-update values for Windows Update. A restore point is saved first."
+  },
+  {
+   "command": "thin-snapshots",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "Asks macOS to thin its own local snapshots; marked remove, so it asks first and the recipe preview says what goes."
+  },
+  {
+   "command": "reset-home-permissions",
+   "allows": [
+    "ownership"
+   ],
+   "reason": "Apple's own repair for the signed-in user's home folder only; marked change, so it asks first."
+  },
+  {
+   "command": "lid-wake-off",
+   "allows": [
+    "boot"
+   ],
+   "reason": "Sets one documented start-up value (start when the lid opens); lid-wake-on puts it back."
+  },
+  {
+   "command": "lid-wake-on",
+   "allows": [
+    "boot"
+   ],
+   "reason": "Puts the start-when-the-lid-opens value back to the Mac default."
+  },
+  {
+   "command": "apt-autoremove",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "The system's own clean-up of packages it marks unneeded; marked remove, asks first, and recipes take a Timeshift snapshot before it."
+  },
+  {
+   "command": "dnf-autoremove",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "The system's own clean-up of packages it marks unneeded; marked remove, asks first, and recipes take a Timeshift snapshot before it."
+  },
+  {
+   "command": "flatpak-unused",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "Removes only Flatpak runtimes no installed app uses; Flatpak downloads them again when needed."
+  },
+  {
+   "command": "dnf-old-kernels",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "Removes only kernels older than the running one and one spare; marked remove, asks first, snapshot first in recipes."
+  },
+  {
+   "command": "snap-clean",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "Removes only Snap revisions that Snap has already switched off; the copies in use stay."
+  },
+  {
+   "command": "journal-vacuum",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "Deletes only system log entries older than two weeks."
+  },
+  {
+   "command": "remove-*",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "Removing a catalog tool is the technician's own choice: the Tools screen asks first and says whether MendKit or the customer installed it, and the main process refuses without that confirmation."
+  },
+  {
+   "command": "install-autoruns",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "When winget cannot install this Sysinternals tool it is fetched from Microsoft; the only thing removed is MendKit's own temporary download folder."
+  },
+  {
+   "command": "install-procexp",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "When winget cannot install this Sysinternals tool it is fetched from Microsoft; the only thing removed is MendKit's own temporary download folder."
+  },
+  {
+   "command": "install-tcpview",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "When winget cannot install this Sysinternals tool it is fetched from Microsoft; the only thing removed is MendKit's own temporary download folder."
+  },
+  {
+   "command": "install-procmon",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "When winget cannot install this Sysinternals tool it is fetched from Microsoft; the only thing removed is MendKit's own temporary download folder."
+  },
+  {
+   "command": "app-update-*",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "Empties only its own folder in Downloads, MendKit installers, before saving the new installer there. It never uninstalls; a separate test enforces that."
+  },
+  {
+   "command": "space-*",
+   "allows": [
+    "delete-recursive",
+    "registry-delete"
+   ],
+   "reason": "Free up space: each item is ticked by the technician from a list that says what it is. Items that cannot be made again ask first. The registry text only clears Disk Cleanup's own run flags."
+  },
+  {
+   "command": "old-access",
+   "allows": [
+    "ownership"
+   ],
+   "reason": "Adds read-only permission on a user folder from an old drive, only when asked, never on a folder of someone who uses this computer; saved and recorded so the Undo Center can take it back."
+  },
+  {
+   "command": "old-access-undo",
+   "allows": [
+    "ownership"
+   ],
+   "reason": "Takes back exactly the permission MendKit added, built from the saved record."
+  },
+  {
+   "command": "force-*",
+   "allows": [
+    "registry-delete"
+   ],
+   "reason": "Browser cleanup: the policy key is exported to a .reg file first and only deleted if that export worked."
+  },
+  {
+   "command": "offline-download-*",
+   "allows": [
+    "delete-recursive"
+   ],
+   "reason": "Removes only the package manager's \"partial\" folder inside the offline cache folder MendKit just made."
+  }
+ ],
+ "sources": [
+  {
+   "file": "definitions/scripts/windows-phone.ps1",
+   "kind": "delete-recursive",
+   "lines": 1,
+   "reason": "Removes only the hidden side folder the script itself made in the photo destination for a same-named photo."
+  },
+  {
+   "file": "src/engine/appupdates.ts",
+   "kind": "delete-recursive",
+   "lines": 1,
+   "reason": "Empties only MendKit's own per-app folder in Downloads, MendKit installers."
+  },
+  {
+   "file": "src/engine/backup.ts",
+   "kind": "fs-delete",
+   "lines": 3,
+   "reason": "Removes only its own unfinished \".mendkit-part\" file, or a copy it just wrote that failed its checksum. Existing files are never touched (freeTarget)."
+  },
+  {
+   "file": "src/engine/browsers.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Removes extension folders the main process has already moved or copied into quarantine first."
+  },
+  {
+   "file": "src/engine/browsers.ts",
+   "kind": "registry-delete",
+   "lines": 1,
+   "reason": "Deletes a browser policy key only after exporting it to a .reg file."
+  },
+  {
+   "file": "src/engine/migrate.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Removes only its own unfinished \".mendkit-part\" file after a failed transfer."
+  },
+  {
+   "file": "src/engine/offline.ts",
+   "kind": "delete-recursive",
+   "lines": 1,
+   "reason": "Removes the \"partial\" folder apt leaves inside MendKit's own offline cache folder."
+  },
+  {
+   "file": "src/engine/olddrive.ts",
+   "kind": "ownership",
+   "lines": 8,
+   "reason": "The old-drive permission grant and its undo; explicit, recorded, and refused on this computer's own users."
+  },
+  {
+   "file": "src/engine/publisher.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Deletes downloads in MendKit's own temporary folder (a zip after unpacking, an installer that failed its signature check)."
+  },
+  {
+   "file": "src/engine/recover.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Tidies PhotoRec's own empty output folders and report inside the chosen recovery folder after sorting the recovered files."
+  },
+  {
+   "file": "src/engine/recover.ts",
+   "kind": "ownership",
+   "lines": 2,
+   "reason": "Hands the recovered files (written by root) to the person who ran the recovery; only the chosen recovery folder."
+  },
+  {
+   "file": "src/engine/remote.ts",
+   "kind": "uninstall",
+   "lines": 5,
+   "reason": "Builds the plan for removing a remote-access program the technician ticked; the screen shows the plan and asks before it runs."
+  },
+  {
+   "file": "src/engine/runner.ts",
+   "kind": "delete-recursive",
+   "lines": 1,
+   "reason": "Removes MendKit's own temporary download folder after installing a tool from the publisher."
+  },
+  {
+   "file": "src/engine/runner.ts",
+   "kind": "uninstall",
+   "lines": 6,
+   "reason": "The package-manager lines for removing a catalog tool; reached only through the confirmed tool-action and undo-tool handlers."
+  },
+  {
+   "file": "src/engine/wintools.ts",
+   "kind": "delete-recursive",
+   "lines": 6,
+   "reason": "Free up space items (temp files older than a day, update downloads, error reports, crash dumps, Recycle Bin, Delivery Optimization); ticked from a list, risky ones ask first."
+  },
+  {
+   "file": "src/engine/wintools.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Free up space: empties the ticked cache or temp folders, skipping anything changed in the last day for temp."
+  },
+  {
+   "file": "src/engine/wintools.ts",
+   "kind": "registry-delete",
+   "lines": 1,
+   "reason": "Clears Disk Cleanup's own StateFlags run markers before setting the ones wanted."
+  },
+  {
+   "file": "src/engine/wipe.ts",
+   "kind": "erase-tool",
+   "lines": 2,
+   "reason": "The secure erase functions themselves; called only from the ERASE-confirmed handlers."
+  },
+  {
+   "file": "src/engine/wipe.ts",
+   "kind": "fs-delete",
+   "lines": 4,
+   "reason": "Secure erase of files the technician picked and confirmed by typing ERASE; protected folders are refused. Also removes its own free-space filler file."
+  },
+  {
+   "file": "src/main/apps.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Removes MendKit's own temporary winget export file."
+  },
+  {
+   "file": "src/main/batch3.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Removes MendKit's own scheduled-maintenance files when the schedule is turned off."
+  },
+  {
+   "file": "src/main/batch4.ts",
+   "kind": "erase-tool",
+   "lines": 7,
+   "reason": "Secure erase of files, free space and a whole drive; see the format entry. Free-space erase touches only empty space."
+  },
+  {
+   "file": "src/main/batch4.ts",
+   "kind": "format",
+   "lines": 2,
+   "reason": "Whole-drive erase: only after typing ERASE, only a drive from the list (never the system drive or one holding MendKit), and only if it still matches what was shown."
+  },
+  {
+   "file": "src/main/batch5.ts",
+   "kind": "fs-delete",
+   "lines": 4,
+   "reason": "Removes MendKit's own scheduled-backup files, replaces a link inside the portable copy it is writing, and removes its own unfinished \".mendkit-part\" file."
+  },
+  {
+   "file": "src/main/browsers.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Second half of moving an item to quarantine across drives: the original goes only after the copy is made."
+  },
+  {
+   "file": "src/main/checkin.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Removes MendKit's own temporary print file."
+  },
+  {
+   "file": "src/main/linuxtools.ts",
+   "kind": "boot",
+   "lines": 1,
+   "reason": "Boot repair from a live USB reinstalls the boot loader of the system the technician chose; asks first."
+  },
+  {
+   "file": "src/main/linuxtools.ts",
+   "kind": "delete-recursive",
+   "lines": 3,
+   "reason": "Free up space items (logs, Docker leftovers, old Timeshift snapshots); ticked from a list, the last two ask first."
+  },
+  {
+   "file": "src/main/linuxtools.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "File system check and repair on the partition the technician chose in Boot repair; asks first."
+  },
+  {
+   "file": "src/main/linuxtools.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Free up space: empties the ticked cache or Trash folder (Trash asks first); and removes MendKit's own autostart override when a startup item is turned back on."
+  },
+  {
+   "file": "src/main/linuxtools.ts",
+   "kind": "uninstall",
+   "lines": 5,
+   "reason": "Free up space items for old Snap copies, old kernels and unused Flatpak parts; ticked from a list, kernels ask first."
+  },
+  {
+   "file": "src/main/mactools.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "Disk repair on the drive the technician chose, only when the Repair box is ticked."
+  },
+  {
+   "file": "src/main/mactools.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Free up space: empties the ticked cache, log or Trash folder (Trash asks first). Device backups go to the Trash instead."
+  },
+  {
+   "file": "src/main/main.ts",
+   "kind": "fs-delete",
+   "lines": 6,
+   "reason": "Removes MendKit's own temporary and state files (winget export, download folder, received app list) and a bookmarks clash copy after converting it to an HTML file on the Desktop."
+  },
+  {
+   "file": "src/main/offline.ts",
+   "kind": "fs-delete",
+   "lines": 11,
+   "reason": "Manages MendKit's own offline installer cache folder (unfinished downloads, replaced entries, entries the technician removes)."
+  },
+  {
+   "file": "src/main/offline.ts",
+   "kind": "ownership",
+   "lines": 1,
+   "reason": "Hands files downloaded as root into MendKit's own cache folder back to the user."
+  },
+  {
+   "file": "src/main/remote-audit.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Removes MendKit's own temporary job files."
+  },
+  {
+   "file": "src/main/remote-audit.ts",
+   "kind": "uninstall",
+   "lines": 11,
+   "reason": "Removal of remote-access programs the technician ticked and confirmed; loose files are quarantined, not deleted."
+  },
+  {
+   "file": "src/main/switchlinux.ts",
+   "kind": "uninstall",
+   "lines": 1,
+   "reason": "Not a command: reads the uninstall list in the registry to see which apps are installed."
+  },
+  {
+   "file": "src/main/upgrade.ts",
+   "kind": "boot",
+   "lines": 1,
+   "reason": "Microsoft's MBR2GPT, validated first, after an on-screen confirmation the main process requires."
+  },
+  {
+   "file": "src/main/upgrade.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "Pauses BitLocker for two restarts so MBR2GPT can run; nothing is erased or decrypted."
+  },
+  {
+   "file": "src/main/upgrade.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Deletes a downloaded installer that failed its Microsoft signature check."
+  }
+ ],
+ "handlers": {
+  "confirmed": {
+   "reason": "The main process refuses these unless the screen sends the confirmation it collected (for some, only when the choice is a risky one).",
+   "channels": [
+    "run-command",
+    "run-update",
+    "tool-action",
+    "undo-tool",
+    "win-space-clean",
+    "mac-space-clean",
+    "linux-space-clean",
+    "linux-boot-repair",
+    "linux-upgrade-reboot",
+    "upgrade-mbr2gpt",
+    "upgrade-firmware",
+    "old-grant",
+    "remote-remove",
+    "wipe-files-start",
+    "wipe-drive-start"
+   ]
+  },
+  "explicit": {
+   "reason": "The screen states exactly what will happen before the button that starts it: a recipe preview with every step and warning, a tick box named Repair, or a question under the button.",
+   "channels": [
+    "run-recipe",
+    "mac-login-item-remove",
+    "mac-app-fix",
+    "mac-volume-check",
+    "upgrade-allow-unsupported"
+   ]
+  },
+  "reversible": {
+   "reason": "Each change is written to a journal or moved to quarantine, and the Undo Center puts it back.",
+   "channels": [
+    "mac-startup-remove",
+    "win-startup-off",
+    "win-startup-on",
+    "linux-startup-off",
+    "linux-startup-on",
+    "browser-clean",
+    "tweaks-apply",
+    "tweaks-undo-all",
+    "undo-tweak",
+    "quarantine-restore",
+    "access-undo",
+    "restart-explorer",
+    "power"
+   ]
+  },
+  "adds": {
+   "reason": "Installs, downloads or copies. Nothing is uninstalled, and copies never replace a file that is already there.",
+   "channels": [
+    "profile-apply",
+    "driver-tool-install",
+    "usb-build",
+    "tools-install-many",
+    "help-install-rustdesk",
+    "mig-receive",
+    "mig-send",
+    "mig-backup",
+    "mig-restore",
+    "old-import",
+    "mig-install-apps",
+    "app-updates-selected",
+    "phone-copy",
+    "recover-start",
+    "image-start",
+    "upgrade-start",
+    "wipe-free-start",
+    "cache-download"
+   ]
+  },
+  "ownData": {
+   "reason": "Changes only MendKit's own settings, records, schedule or saved files.",
+   "channels": [
+    "profile-save",
+    "profile-delete",
+    "profile-export",
+    "profile-import",
+    "schedule-set",
+    "backup-plan-set",
+    "checkin-save",
+    "checkin-delete",
+    "checkin-print",
+    "cache-remove",
+    "perm-done",
+    "history-export",
+    "customer-report",
+    "help-set-contact",
+    "settings-set-mode",
+    "tweaks-export",
+    "self-update-install"
+   ]
+  },
+  "opens": {
+   "reason": "Opens a file picker, a folder, a web page or the system's own tool, which asks for itself before changing anything.",
+   "channels": [
+    "open-optional-updates",
+    "reinstall-open-recovery",
+    "reinstall-pick-iso",
+    "reinstall-start",
+    "backup-open-system",
+    "mac-reveal",
+    "mac-app-pick",
+    "cache-open-dir",
+    "cache-pick-dir",
+    "perm-open",
+    "perm-ask",
+    "perm-restart",
+    "recover-open-place",
+    "recover-pick-dest",
+    "win-reveal",
+    "wipe-pick",
+    "wipe-open-reset",
+    "crash-memtest",
+    "browser-open-reset",
+    "iso-open",
+    "open-system-restore",
+    "help-email",
+    "help-rustdesk",
+    "linux-reveal",
+    "password-open",
+    "mig-pick-backup",
+    "mig-pick-restore",
+    "backup-plan-pick",
+    "old-pick",
+    "open-logs",
+    "open-windows-update",
+    "relaunch-elevated",
+    "phone-pick-dest",
+    "phone-open",
+    "upgrade-open",
+    "usb-add-isos",
+    "usb-pick",
+    "tweaks-import",
+    "linux-upgrade-start",
+    "self-update-download"
+   ]
+  },
+  "reads": {
+   "reason": "Only reads, measures or cancels. Nothing on the computer is changed.",
+   "channels": [
+    "profiles",
+    "profile-detect",
+    "schedule-status",
+    "usb-devices",
+    "driver-tools",
+    "online",
+    "usb-info",
+    "reinstall-info",
+    "checkin-list",
+    "checkin-measure",
+    "health-history",
+    "health-history-now",
+    "mac-startup-scan",
+    "mac-space-scan",
+    "mac-volumes",
+    "cache-info",
+    "cache-sizes",
+    "perm-list",
+    "perm-needs-setup",
+    "recover-info",
+    "windows-eol",
+    "switch-check",
+    "self-update-state",
+    "self-update-check",
+    "win-startup-scan",
+    "win-space-scan",
+    "image-info",
+    "wipe-free-targets",
+    "wipe-drives",
+    "crash-scan",
+    "browser-scan",
+    "isos",
+    "history",
+    "changes",
+    "help-info",
+    "help-text",
+    "linux-startup-scan",
+    "linux-space-scan",
+    "linux-boot-info",
+    "linux-boot-lvm",
+    "linux-eol",
+    "linux-upgrade-check",
+    "system-info",
+    "system-drives",
+    "specs",
+    "temps",
+    "settings-get",
+    "catalog",
+    "tools",
+    "tools-status",
+    "app-version",
+    "guides",
+    "tweaks",
+    "mig-scan",
+    "mig-find",
+    "password-guides",
+    "backup-plan",
+    "old-scan",
+    "access-grants",
+    "reports",
+    "report-log",
+    "symptoms",
+    "advisor",
+    "update-categories",
+    "app-updates-choose",
+    "phone-scan",
+    "remote-scan",
+    "quarantine-list",
+    "upgrade-check",
+    "upgrade-recheck",
+    "stress-start",
+    "stress-stop",
+    "wipe-clear",
+    "wipe-cancel",
+    "cancel",
+    "usb-cancel",
+    "cache-cancel",
+    "mig-cancel",
+    "mig-stop"
+   ]
+  }
+ }
+}

@@ -74,11 +74,24 @@ export interface SpaceCategory {
   preset: boolean;
   /** Deleting it needs the step below; null means report only (Downloads). */
   step: CommandDef | ActionStep | null;
+  /** Set when deleting it loses something that cannot be made again: the screen asks first, with these words. */
+  confirm?: string;
 }
 
 /** What can be cleared on Windows, and how. Sizes come from definitions/scripts/windows-space.ps1. */
 export function winSpaceCategories(env: { local: string; temp: string }): SpaceCategory[] {
-  const emptyIn = (id: string, name: string, dirs: string[], match?: RegExp): ActionStep => ({
+  const DAY = 24 * 60 * 60 * 1000;
+  /** Newest change anywhere inside a file or folder, so a folder an installer is still using is left alone. */
+  const newest = (p: string): number => {
+    try {
+      const st = fs.lstatSync(p);
+      if (!st.isDirectory()) return st.mtimeMs;
+      return Math.max(st.mtimeMs, ...fs.readdirSync(p).map((n) => newest(path.join(p, n))));
+    } catch {
+      return Date.now(); // unreadable: treat as in use
+    }
+  };
+  const emptyIn = (id: string, name: string, dirs: string[], match?: RegExp, olderThanMs = 0): ActionStep => ({
     id, name: `Delete ${name.toLowerCase()}`, admin: false, ok: `${name}: deleted. Files in use were skipped.`, problem: `${name} could not be deleted.`,
     action: async (write) => {
       let skipped = 0;
@@ -91,6 +104,7 @@ export function winSpaceCategories(env: { local: string; temp: string }): SpaceC
         }
         for (const n of names) {
           if (match && !match.test(n)) continue;
+          if (olderThanMs && Date.now() - newest(path.join(d, n)) < olderThanMs) continue;
           try {
             fs.rmSync(path.join(d, n), { recursive: true, force: true });
           } catch {
@@ -120,19 +134,19 @@ export function winSpaceCategories(env: { local: string; temp: string }): SpaceC
     /* no Firefox */
   }
   return [
-    { id: 'user-temp', name: 'Temporary files (yours)', detail: 'Files programs left in your temporary folder.', preset: true, step: emptyIn('space-user-temp', 'Temporary files', [env.temp]) },
-    { id: 'win-temp', name: 'Temporary files (Windows)', detail: 'Files Windows and installers left in its temporary folder.', preset: true, step: ps('space-win-temp', 'Windows temporary files', "Get-ChildItem \"$env:WINDIR\\Temp\" -Force | Remove-Item -Recurse -Force; 'done'", 'Windows temporary files were deleted.') },
+    { id: 'user-temp', name: 'Temporary files (yours)', detail: 'Files programs left in your temporary folder. Files changed in the last day are kept, in case an installer still needs them.', preset: true, step: emptyIn('space-user-temp', 'Temporary files', [env.temp], undefined, DAY) },
+    { id: 'win-temp', name: 'Temporary files (Windows)', detail: 'Files Windows and installers left in its temporary folder. Files changed in the last day are kept.', preset: true, step: ps('space-win-temp', 'Windows temporary files', "$cut = (Get-Date).AddDays(-1); Get-ChildItem \"$env:WINDIR\\Temp\" -Force | Where-Object { $_.LastWriteTime -lt $cut -and -not ($_.PSIsContainer -and (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File | Where-Object { $_.LastWriteTime -ge $cut } | Select-Object -First 1)) } | Remove-Item -Recurse -Force; 'done'", 'Windows temporary files older than a day were deleted.') },
     { id: 'wu-cache', name: 'Downloaded Windows updates', detail: 'Update files already installed. Windows downloads again anything it still needs.', preset: true, step: ps('space-wu', 'Downloaded Windows updates', "Stop-Service wuauserv,bits -Force; Get-ChildItem \"$env:WINDIR\\SoftwareDistribution\\Download\" -Force | Remove-Item -Recurse -Force; Start-Service bits,wuauserv; 'done'", 'Downloaded update files were deleted.', 3) },
     { id: 'do-cache', name: 'Delivery Optimization files', detail: 'Copies of updates Windows keeps to share with other computers.', preset: true, step: ps('space-do', 'Delivery Optimization files', "Delete-DeliveryOptimizationCache -Force; 'done'", 'Delivery Optimization files were deleted.') },
     { id: 'upgrade', name: 'Windows upgrade leftovers', detail: 'Setup files and logs left from Windows feature updates.', preset: true, step: cleanmgr('space-upgrade', 'Windows upgrade leftovers', ['Temporary Setup Files', 'Windows Upgrade Log Files', 'Setup Log Files'], 'Windows upgrade leftovers were deleted.') },
     { id: 'wer', name: 'Error reports', detail: 'Crash reports Windows saved to send to Microsoft.', preset: true, step: ps('space-wer', 'Error reports', "Get-ChildItem \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\",\"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\",\"$env:LOCALAPPDATA\\Microsoft\\Windows\\WER\" -Force | Remove-Item -Recurse -Force; 'done'", 'Error reports were deleted.') },
     { id: 'thumbs', name: 'Picture thumbnails', detail: 'Small previews of pictures and videos. File Explorer makes them again when needed.', preset: true, step: emptyIn('space-thumbs', 'Picture thumbnails', [path.join(env.local, 'Microsoft', 'Windows', 'Explorer')], /^thumbcache_.*\.db$/i) },
     { id: 'browser', name: 'Browser caches', detail: 'Copies of web pages and images browsers keep. Close the browsers first; signed-in websites and passwords are not touched.', preset: true, step: emptyIn('space-browser', 'Browser caches', browsers) },
-    { id: 'recycle', name: 'Recycle Bin', detail: 'Files already in the Recycle Bin.', preset: false, step: ps('space-recycle', 'Recycle Bin', "Clear-RecycleBin -Force; 'done'", 'The Recycle Bin was emptied.', 1, false) },
-    { id: 'dumps', name: 'Crash dump files', detail: 'Memory copies saved after blue screens. Run the Crash Analyzer first: it reads these.', preset: false, step: ps('space-dumps', 'Crash dump files', "Remove-Item \"$env:WINDIR\\MEMORY.DMP\" -Force; Get-ChildItem \"$env:WINDIR\\Minidump\",\"$env:LOCALAPPDATA\\CrashDumps\" -Force | Remove-Item -Recurse -Force; 'done'", 'Crash dump files were deleted.') },
-    { id: 'win-old', name: 'Previous version of Windows (Windows.old)', detail: 'Kept after a Windows upgrade so it can be undone. Deleting it means you can no longer go back.', preset: false, step: cleanmgr('space-win-old', 'Previous version of Windows', ['Previous Installations'], 'The previous version of Windows was deleted.') },
-    { id: 'component', name: 'Superseded Windows components', detail: 'Old copies of Windows parts replaced by updates. Size is only known after cleaning; it can take 15 minutes.', preset: false, step: { ...ps('space-component', 'Superseded Windows components', "dism.exe /Online /Cleanup-Image /StartComponentCleanup; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }", 'Superseded Windows components were removed.', 15), heavy: true } },
-    { id: 'hiber', name: 'Hibernation file', detail: 'As large as the memory. Removing it turns off hibernation and Fast Startup; startup may take a few seconds longer.', preset: false, step: ps('space-hiber', 'Hibernation file', "powercfg.exe /hibernate off; 'done'", 'Hibernation is off and its file was removed. Turn it back on with: powercfg /hibernate on', 1) },
+    { id: 'recycle', name: 'Recycle Bin', detail: 'Files already in the Recycle Bin.', preset: false, confirm: 'Empties the Recycle Bin for good. Files in it can no longer be brought back.', step: ps('space-recycle', 'Recycle Bin', "Clear-RecycleBin -Force; 'done'", 'The Recycle Bin was emptied.', 1, false) },
+    { id: 'dumps', name: 'Crash dump files', detail: 'Memory copies saved after blue screens. Run the Crash Analyzer first: it reads these.', preset: false, confirm: 'Deletes the records Windows saved after blue screens. The Crash Analyzer can no longer read them.', step: ps('space-dumps', 'Crash dump files', "Remove-Item \"$env:WINDIR\\MEMORY.DMP\" -Force; Get-ChildItem \"$env:WINDIR\\Minidump\",\"$env:LOCALAPPDATA\\CrashDumps\" -Force | Remove-Item -Recurse -Force; 'done'", 'Crash dump files were deleted.') },
+    { id: 'win-old', name: 'Previous version of Windows (Windows.old)', detail: 'Kept after a Windows upgrade so it can be undone. Deleting it means you can no longer go back.', preset: false, confirm: 'Deletes the previous version of Windows. Going back to it is no longer possible.', step: cleanmgr('space-win-old', 'Previous version of Windows', ['Previous Installations'], 'The previous version of Windows was deleted.') },
+    { id: 'component', name: 'Superseded Windows components', detail: 'Old copies of Windows parts replaced by updates. Size is only known after cleaning; it can take 15 minutes.', preset: false, confirm: 'Removes old copies of Windows parts. Updates that are already installed can no longer be uninstalled afterwards.', step: { ...ps('space-component', 'Superseded Windows components', "dism.exe /Online /Cleanup-Image /StartComponentCleanup; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }", 'Superseded Windows components were removed.', 15), heavy: true } },
+    { id: 'hiber', name: 'Hibernation file', detail: 'As large as the memory. Removing it turns off hibernation and Fast Startup; startup may take a few seconds longer.', preset: false, confirm: 'Turns hibernation and Fast Startup off. To turn them back on, run: powercfg /hibernate on', step: ps('space-hiber', 'Hibernation file', "powercfg.exe /hibernate off; 'done'", 'Hibernation is off and its file was removed. Turn it back on with: powercfg /hibernate on', 1) },
     { id: 'downloads', name: 'Downloads folder', detail: 'Look through it yourself: MendKit will not delete your downloads.', preset: false, step: null },
   ];
 }

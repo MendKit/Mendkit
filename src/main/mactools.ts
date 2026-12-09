@@ -1,3 +1,4 @@
+import { requireConfirmed } from '../engine/safety';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { execFile } from 'child_process';
 import * as fs from 'fs';
@@ -51,6 +52,8 @@ interface SpaceItem {
   paths: string[];
   /** Report only: shown with an Open button instead of a tick box. */
   reportOnly?: boolean;
+  /** Set when deleting it loses something that cannot be made again: the screen asks first, with these words. */
+  confirm?: string;
 }
 
 export function registerMacTools(ctx: { engine: Engine; getWin: () => BrowserWindow | null }): void {
@@ -180,7 +183,7 @@ export function registerMacTools(ctx: { engine: Engine; getWin: () => BrowserWin
       const existing = paths.filter((p) => fs.existsSync(p));
       let bytes = 0;
       for (const p of existing) bytes += await du(p);
-      if (bytes > 1024 * 1024) items.push({ id, name, detail, bytes, paths: existing, reportOnly });
+      if (bytes > 1024 * 1024) items.push({ id, name, detail, bytes, paths: existing, reportOnly, confirm: id === 'trash' ? 'Empties the Trash for good. Files in it can no longer be put back.' : undefined });
     };
     await add('caches', 'App caches', 'Temporary files apps rebuild by themselves. Apps may start a little slower the first time.', [L('Caches')]);
     await add('logs', 'Old log files', 'Records apps keep of what they did. Safe to delete.', [L('Logs')]);
@@ -195,7 +198,7 @@ export function registerMacTools(ctx: { engine: Engine; getWin: () => BrowserWin
         const full = path.join(bdir, b);
         const info = await plist(path.join(full, 'Info.plist'));
         const when = info?.['Last Backup Date'] ? new Date(info['Last Backup Date']).toLocaleDateString() : 'unknown date';
-        await add(`backup-${b}`, `Backup of ${info?.['Device Name'] ?? 'an iPhone or iPad'}`, `Made ${when}${info?.['Product Type'] ? ` from ${info['Product Type']}` : ''}. Delete only if the device is backed up to iCloud or no longer used.`, [full]);
+        await add(`backup-${b}`, `Backup of ${info?.['Device Name'] ?? 'an iPhone or iPad'}`, `Made ${when}${info?.['Product Type'] ? ` from ${info['Product Type']}` : ''}. Goes to the Trash, not away for good. Delete only if the device is backed up to iCloud or no longer used.`, [full]);
       }
     } catch {
       /* no backups, or no Full Disk Access */
@@ -228,15 +231,16 @@ export function registerMacTools(ctx: { engine: Engine; getWin: () => BrowserWin
     };
   });
 
-  ipcMain.handle('mac-space-clean', async (_e, ids: string[]): Promise<RunSummary> => {
+  ipcMain.handle('mac-space-clean', async (_e, ids: string[], confirmed?: boolean): Promise<RunSummary> => {
     if (!mac) notMac();
     const pick = space.filter((s) => ids.includes(s.id) && !s.reportOnly);
     if (!pick.length) throw new Error('Nothing was selected.');
+    if (pick.some((s) => s.confirm)) requireConfirmed(confirmed, 'Emptying the Trash');
     const steps: ActionStep[] = pick.map((s) => ({
       id: `space-${s.id}`,
       name: `Delete ${s.name}`,
       admin: false,
-      ok: `${s.name}: deleted.`,
+      ok: s.id.startsWith('backup-') ? `${s.name}: moved to the Trash. Empty the Trash to get the space back.` : `${s.name}: deleted.`,
       problem: `${s.name} could not be deleted. If this is the Trash or a device backup, give MendKit Full Disk Access in System Settings, Privacy & Security.`,
       action: async (write) => {
         const before = (await Promise.all(s.paths.map(du))).reduce((a, b) => a + b, 0);
@@ -252,7 +256,9 @@ export function registerMacTools(ctx: { engine: Engine; getWin: () => BrowserWin
           })();
           for (const t of targets) {
             try {
-              fs.rmSync(t, { recursive: true, force: true });
+              // A device backup cannot be made again once the device is gone: it goes to the Trash, not away for good.
+              if (s.id.startsWith('backup-')) await shell.trashItem(t);
+              else fs.rmSync(t, { recursive: true, force: true });
             } catch {
               failed++;
             }

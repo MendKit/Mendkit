@@ -184,3 +184,32 @@ export async function wipeFreeSpace(dir: string, onProgress: (written: number, t
   }
   return { written };
 }
+
+// ---------- Which whole drive holds a folder: used so MendKit never offers to erase a drive it needs ----------
+
+/**
+ * macOS: the physical disk ("disk4") behind a device from df ("/dev/disk5s1"), given the text of
+ * `diskutil list`. APFS volumes live on a made-up disk; its "Physical Store" line names the real one.
+ */
+export function macPhysicalDisk(device: string, diskutilList: string): string | null {
+  const whole = /^\/dev\/(disk\d+)/.exec(device)?.[1];
+  if (!whole) return null;
+  for (const block of diskutilList.split(/\n(?=\/dev\/disk)/)) {
+    if (!new RegExp(`^/dev/${whole} `).test(block)) continue;
+    const store = /Physical Store (disk\d+)/.exec(block);
+    return store ? store[1] : whole;
+  }
+  return whole;
+}
+
+/** Linux: true when a disk from `lsblk -J` (with its partitions and anything opened on them) holds one of the devices. */
+export function linuxDiskHolds(disk: any, devices: string[]): boolean {
+  const all = (d: any): string[] => [String(d.path ?? ''), ...(Array.isArray(d.children) ? d.children.flatMap(all) : [])];
+  const paths = new Set(all(disk).filter(Boolean));
+  return devices.some((d) => paths.has(d));
+}
+
+/** What a drive looked like when the technician chose it. Erasing is refused if it no longer matches. */
+export function driveFingerprint(d: { id: string; name: string; size: number; detail: string }): string {
+  return [d.id, d.name, d.size, d.detail].join('|');
+}

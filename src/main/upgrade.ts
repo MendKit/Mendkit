@@ -1,3 +1,4 @@
+import { requireConfirmed } from '../engine/safety';
 import { app, ipcMain, net, shell } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -52,16 +53,18 @@ export function registerUpgrade(ctx: { engine: Engine }): void {
     ], opts());
   });
 
-  ipcMain.handle('upgrade-firmware', () => {
+  ipcMain.handle('upgrade-firmware', (_e, confirmed?: boolean) => {
     winOnly();
+    requireConfirmed(confirmed, 'Restarting the computer');
     return engine.runSteps('upgrade-firmware', 'Restart into firmware settings', 'command', [
       ps('firmware', 'Restart into firmware settings', 'shutdown.exe /r /fw /t 10 2>&1; if ($LASTEXITCODE -ne 0) { exit 1 }; \'restarting\'', 'The computer restarts into its firmware settings in 10 seconds. Save your work now.', 'This computer cannot restart straight into its firmware settings (it starts in old BIOS mode). Restart and press the setup key shown on screen, usually F2, F10, F12 or Delete.', 1),
     ], opts());
   });
 
   /** MBR to GPT with Microsoft's own tool. Validation must pass first; BitLocker is paused for two restarts. */
-  ipcMain.handle('upgrade-mbr2gpt', () => {
+  ipcMain.handle('upgrade-mbr2gpt', (_e, confirmed?: boolean) => {
     winOnly();
+    requireConfirmed(confirmed, 'Converting the drive');
     const bl = facts?.bitlocker && facts.bitlocker !== 'Off';
     const script = [
       "$ErrorActionPreference='Continue'",

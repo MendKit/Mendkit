@@ -111,6 +111,18 @@ export function wingetUpdateScript(u: AppUpdate): string {
     "  Start-Process 'ms-windows-store://downloadsandupdates'",
     '}',
     '$out',
+    // Safety net: some apps' updates remove the old version before installing the new one (winget follows the
+    // app's own instructions and has no switch to stop it). If the update failed and the app is now gone,
+    // install it again straight away, and say so plainly either way.
+    "if ($code -ne 0 -and $src -ne 'msstore') {",
+    "  $failed = $code; $failedHex = $hex",
+    "  winget.exe list --id $id --exact --accept-source-agreements --disable-interactivity | Out-Null",
+    "  if (('0x{0:X8}' -f $LASTEXITCODE) -eq '0x8A150014') {",
+    "    'MK_APP_MISSING'; Run 'install' @()",
+    "    if ($code -eq 0) { 'MK_APP_RESTORED'; exit 0 } else { 'MK_APP_LOST'; exit 1 }",
+    "  }",
+    "  $code = $failed; $hex = $failedHex",
+    "}",
     "switch -regex ($hex) {",
     "  '8A150101|8A150103|8A150111' { 'MK_IN_USE' }",
     "  '8A150109|8A15010A|8A15010B' { 'MK_RESTART'; exit 0 }",
@@ -128,6 +140,8 @@ export function wingetUpdateScript(u: AppUpdate): string {
 
 function wingetNotes(n: string) {
   return [
+    { pattern: 'MK_APP_LOST', level: 'problem' as const, message: `The update removed the old ${n} and then failed, and MendKit could not install ${n} again. Install it from its maker's website, or go back with a restore point (Undo Center, Open System Restore). The log has the details.` },
+    { pattern: 'MK_APP_RESTORED', level: 'attention' as const, message: `The update removed the old ${n} and then failed, so MendKit installed ${n} again. Open it once to check that it works and is still signed in.` },
     { pattern: 'MK_OPENED_INSTALLER', level: 'attention' as const, message: `winget could not update ${n} by itself, so MendKit downloaded the new installer and opened it. Follow its steps to finish (close ${n} first). Nothing was removed. The installer is kept in Downloads, MendKit installers.` },
     { pattern: 'MK_OPENED_FOLDER', level: 'attention' as const, message: `winget could not update ${n} by itself. MendKit downloaded the new version and opened its folder in Downloads, MendKit installers. Nothing was removed.` },
     { pattern: 'MK_NO_INSTALLER', level: 'problem' as const, message: `winget could not update ${n}, and its new installer could not be downloaded (the maker has probably moved it). ${n} was left as it is. Update it from inside ${n} or from the maker's website.` },

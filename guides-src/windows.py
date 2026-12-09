@@ -15,8 +15,8 @@ G('mk-win-tools', 'Using MendKit', 'Windows tools', 'The Windows tools on the Re
  sec('Free up space', [
   S('Click Open beside Free up space, then Measure.', see='After a minute or two: free space, then each kind of clearable file with its size. The safe ones are ticked.', tip='Close the browsers first if you want their caches cleared.'),
   S('Decide about the unticked ones.', warn='Windows.old lets you undo the last Windows upgrade: once it is deleted you cannot go back. Crash dump files are what the Crash Analyzer reads, so run it first. Removing the hibernation file also turns off Fast Startup.'),
-  S('Tick device backups only if the iPhone or iPad is backed up to iCloud or no longer used.'),
-  S('Click Delete selected.', see='Results for each item. Windows.old and upgrade leftovers open Windows\' own Disk Cleanup progress window; let it finish.'),
+  S('Tick device backups only if the iPhone or iPad is backed up to iCloud or no longer used.', tip='A device backup is moved to the Recycle Bin, not deleted for good. Empty the Recycle Bin afterwards to get the space back.'),
+  S('Click Delete selected.', see='A question first if anything ticked cannot be brought back (the Recycle Bin, crash dumps, Windows.old, old Windows parts, the hibernation file). Then results for each item. Temporary files changed in the last day are kept, so an installer waiting for a restart is not broken. Windows.old and upgrade leftovers open Windows\' own Disk Cleanup progress window; let it finish.'),
   S('Large files and the Downloads folder are only listed. Click Show in folder and decide about them yourself.')], 'steps')],
  systems=W, time='10 minutes', level='Takes care', screen='repair', related=['autoruns', 'mk-repair']),
 G('win-security', GR, 'Securing a Windows computer', 'Checking antivirus, firewall, encryption, updates and accounts, and fixing what is off.', [

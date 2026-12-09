@@ -11,6 +11,9 @@
    "--scripted"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "timeshift",
   "typicalMinutes": 3,
   "friendly": {
@@ -29,6 +32,9 @@
    "cat /etc/os-release 2>/dev/null | head -4; uname -r"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "System version",
@@ -49,6 +55,9 @@
    "devtmpfs"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Storage space",
@@ -73,6 +82,9 @@
    "for d in $(smartctl --scan | cut -d\" \" -f1); do echo \"== $d\"; smartctl -H \"$d\" | tail -n +5; done"
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "requires": "smartctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -98,6 +110,9 @@
    "--no-pager"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "systemctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -132,6 +147,9 @@
    "50"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "journalctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -150,6 +168,9 @@
    "-a"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "apt-get",
   "typicalMinutes": 2,
   "friendly": {
@@ -171,6 +192,11 @@
    "install"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Lets apt finish or repair half-installed packages. To do that it can remove a package that cannot be made to work.",
+   "undo": "Restore the Timeshift snapshot taken before the repair, or reinstall the package from the software manager."
+  },
   "requires": "apt-get",
   "typicalMinutes": 3,
   "friendly": {
@@ -190,6 +216,9 @@
    "update"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "apt-get",
   "typicalMinutes": 2,
   "friendly": {
@@ -208,6 +237,9 @@
    "--upgradable"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "apt-get",
   "typicalMinutes": 1,
   "friendly": {
@@ -235,6 +267,9 @@
    "full-upgrade"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "apt-get",
   "heavy": true,
   "typicalMinutes": 15,
@@ -256,6 +291,11 @@
    "autoremove"
   ],
   "admin": true,
+  "safety": {
+   "level": "remove",
+   "warn": "Uninstalls packages the system marks as no longer needed. Now and then that includes a program someone still uses.",
+   "undo": "Restore the Timeshift snapshot taken before the repair, or reinstall the package from the software manager."
+  },
   "requires": "apt-get",
   "typicalMinutes": 2,
   "friendly": {
@@ -275,6 +315,9 @@
    "clean"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "apt-get",
   "typicalMinutes": 1,
   "friendly": {
@@ -292,6 +335,9 @@
    "check"
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "requires": "dnf",
   "typicalMinutes": 2,
   "friendly": {
@@ -310,6 +356,9 @@
    "--quiet"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "dnf",
   "typicalMinutes": 2,
   "okExitCodes": [
@@ -332,6 +381,9 @@
    "upgrade"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "dnf",
   "heavy": true,
   "typicalMinutes": 15,
@@ -351,6 +403,11 @@
    "autoremove"
   ],
   "admin": true,
+  "safety": {
+   "level": "remove",
+   "warn": "Uninstalls packages the system marks as no longer needed. Now and then that includes a program someone still uses.",
+   "undo": "Restore the Timeshift snapshot taken before the repair, or reinstall the package from the software manager."
+  },
   "requires": "dnf",
   "typicalMinutes": 2,
   "friendly": {
@@ -369,6 +426,9 @@
    "all"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "dnf",
   "typicalMinutes": 1,
   "friendly": {
@@ -386,6 +446,9 @@
    "-Dk"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "pacman",
   "typicalMinutes": 1,
   "friendly": {
@@ -401,6 +464,9 @@
   "exec": "checkupdates",
   "args": [],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "checkupdates",
   "typicalMinutes": 2,
   "okExitCodes": [
@@ -423,6 +489,9 @@
    "--noconfirm"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "pacman",
   "heavy": true,
   "typicalMinutes": 15,
@@ -441,6 +510,9 @@
    "-r"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "paccache",
   "typicalMinutes": 1,
   "friendly": {
@@ -459,6 +531,11 @@
    "verify"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Lets zypper repair package dependencies. To do that it can install or remove packages.",
+   "undo": "Restore the Timeshift snapshot taken before the repair, or reinstall the package from the software manager."
+  },
   "requires": "zypper",
   "typicalMinutes": 2,
   "friendly": {
@@ -477,6 +554,9 @@
    "list-updates"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "zypper",
   "typicalMinutes": 2,
   "friendly": {
@@ -495,6 +575,9 @@
    "update"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "zypper",
   "heavy": true,
   "typicalMinutes": 15,
@@ -513,6 +596,9 @@
    "clean"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "zypper",
   "typicalMinutes": 1,
   "friendly": {
@@ -531,6 +617,9 @@
    "--user"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "flatpak",
   "typicalMinutes": 3,
   "friendly": {
@@ -550,6 +639,9 @@
    "--noninteractive"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "flatpak",
   "typicalMinutes": 5,
   "friendly": {
@@ -570,6 +662,12 @@
    "--noninteractive"
   ],
   "admin": false,
+  "safety": {
+   "level": "remove",
+   "warn": "Removes Flatpak runtimes that no installed app uses.",
+   "undo": "They download again by themselves when an app needs them.",
+   "noNet": "Only runtimes with no app using them are removed, and Flatpak fetches them again when needed."
+  },
   "requires": "flatpak",
   "typicalMinutes": 1,
   "friendly": {
@@ -587,6 +685,9 @@
    "-av"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "fstrim",
   "typicalMinutes": 2,
   "friendly": {
@@ -604,6 +705,12 @@
    "--vacuum-time=14d"
   ],
   "admin": true,
+  "safety": {
+   "level": "remove",
+   "warn": "Deletes system log entries older than two weeks.",
+   "undo": "Cannot be undone. Only old logs are deleted.",
+   "noNet": "Only system logs older than two weeks are deleted."
+  },
   "requires": "journalctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -621,6 +728,9 @@
    "flush-caches"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "resolvectl",
   "typicalMinutes": 1,
   "friendly": {
@@ -639,6 +749,9 @@
    "NetworkManager"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "nmcli",
   "typicalMinutes": 1,
   "friendly": {
@@ -657,6 +770,9 @@
    "b=$(upower -e | grep -i bat); [ -n \"$b\" ] || { echo NO_BATTERY; exit 0; }; for x in $b; do upower -i \"$x\" | grep -E \"state|percentage|capacity|energy-full\"; done; true"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "upower",
   "typicalMinutes": 1,
   "friendly": {
@@ -687,6 +803,9 @@
    "clamscan -r --infected --no-summary \"$HOME\"; echo \"scan finished\""
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "clamscan",
   "heavy": true,
   "typicalMinutes": 30,
@@ -713,6 +832,9 @@
    "cups"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "lpstat",
   "typicalMinutes": 1,
   "friendly": {
@@ -731,6 +853,9 @@
    "-d"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "lpstat",
   "typicalMinutes": 1,
   "friendly": {
@@ -756,6 +881,9 @@
    "systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || pulseaudio -k"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Sound system",
@@ -773,6 +901,9 @@
    "bluetooth"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "bluetoothctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -791,6 +922,9 @@
    "nmcli -t -f TYPE dev | grep -q '^wifi' || { echo NO_WIFI_ADAPTER; exit 0; }; nmcli radio wifi off; sleep 2; nmcli radio wifi on; sleep 6; nmcli -t -f DEVICE,STATE dev"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "nmcli",
   "typicalMinutes": 1,
   "friendly": {
@@ -816,6 +950,9 @@
    "ip -br link | grep -v \"^lo\"; ip -br link | grep -v \"^lo\" | grep -q \" UP \" || echo NO_LINK"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "ip",
   "typicalMinutes": 1,
   "friendly": {
@@ -836,6 +973,9 @@
   "name": "Active connection",
   "description": "Works out whether this computer is online by cable or Wi-Fi and checks that connection.",
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Active connection",
@@ -901,6 +1041,9 @@
    "nmcli -f IN-USE,SSID,SIGNAL,CHAN dev wifi | grep -E \"^\\*|IN-USE\""
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "nmcli",
   "typicalMinutes": 1,
   "friendly": {
@@ -919,6 +1062,9 @@
    "g=$(ip route | awk \"/^default/{print \\$3; exit}\"); [ -z \"$g\" ] && { echo NO_ROUTER; exit 1; }; ping -c 4 \"$g\""
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "ping",
   "typicalMinutes": 1,
   "friendly": {
@@ -960,6 +1106,9 @@
    "1.1.1.1"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "ping",
   "typicalMinutes": 1,
   "friendly": {
@@ -995,6 +1144,9 @@
    "example.com"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "getent",
   "typicalMinutes": 1,
   "friendly": {
@@ -1013,6 +1165,9 @@
    "b=$(curl -s -m 120 -o /dev/null -w \"%{speed_download}\" \"https://speed.cloudflare.com/__down?bytes=25000000\") || { echo SPEED_FAIL; exit 1; }; echo \"$b\" | awk '{printf \"Download speed: %.1f Mbps\\n\", $1*8/1000000}'"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "curl",
   "typicalMinutes": 1,
   "timeoutMinutes": 4,
@@ -1039,6 +1194,9 @@
    "f=\"\"; if command -v timeshift >/dev/null && [ -d /timeshift/snapshots ] && [ -n \"$(ls /timeshift/snapshots 2>/dev/null)\" ]; then f=\"Timeshift system snapshots\"; fi; d=$(gsettings get org.gnome.DejaDup last-backup 2>/dev/null | tr -d \"'\"); if [ -n \"$d\" ]; then f=\"${f:+$f and }Backups (Deja Dup), last run $d\"; fi; if [ -n \"$f\" ]; then echo \"BACKUP_FOUND: $f\"; else echo NO_BACKUP; fi"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Backup",
@@ -1068,6 +1226,9 @@
    "n=$(coredumpctl list --since \"-7days\" --no-pager 2>/dev/null | grep -c \" present\\| missing\"); echo \"APP_CRASHES: ${n:-0}\"; coredumpctl list --since \"-7days\" --no-pager 2>/dev/null | tail -8; k=$(journalctl -k -p 3 --since \"-7days\" --no-pager 2>/dev/null | grep -ci \"panic\\|oops\\|mce:\"); echo \"KERNEL_ERRORS: ${k:-0}\"; journalctl -p 3 --since \"-7days\" --no-pager -n 20 2>/dev/null"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "journalctl",
   "typicalMinutes": 2,
   "friendly": {
@@ -1098,6 +1259,9 @@
    "--force"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "requires": "fwupdmgr",
   "typicalMinutes": 1,
   "okExitCodes": [
@@ -1119,6 +1283,9 @@
    "get-updates"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "requires": "fwupdmgr",
   "typicalMinutes": 1,
   "okExitCodes": [
@@ -1154,6 +1321,12 @@
    "--no-reboot-check"
   ],
   "admin": false,
+  "safety": {
+   "level": "change",
+   "warn": "Installs firmware updates for the computer and its parts (BIOS, SSD, docks). Keep it plugged in and do not switch it off. Firmware cannot be rolled back by MendKit.",
+   "undo": "Usually cannot be undone. Some makers allow a downgrade with: fwupdmgr downgrade",
+   "noNet": "Firmware lives outside the system drive, so a snapshot cannot hold it."
+  },
   "requires": "fwupdmgr",
   "typicalMinutes": 10,
   "okExitCodes": [
@@ -1176,6 +1349,9 @@
    "for f in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do\n  p=$(fuser \"$f\" 2>/dev/null | tr -s ' '); if [ -n \"$p\" ]; then echo \"LOCK_HELD: $f by $(ps -o comm= -p $p | tr '\\n' ' ')\"; held=1; fi\ndone\nif [ -n \"$held\" ]; then echo \"Waiting up to 10 minutes for the running update to finish...\"; for i in $(seq 1 60); do fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || break; sleep 10; done; fi\nif fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; then echo STILL_BUSY; exit 1; fi\nDEBIAN_FRONTEND=noninteractive dpkg --configure -a && echo PACKAGES_FINISHED"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Package locks",
@@ -1206,6 +1382,9 @@
    "out=$(LC_ALL=C apt-get update 2>&1); echo \"$out\" | grep -E \"^(Err|W:|E:)\" | head -30\nn=$(echo \"$out\" | grep -cE \"does not have a Release file|NO_PUBKEY|EXPKEYSIG|404 +Not Found|is not signed|Could not resolve\"); echo \"BAD_SOURCES: $n\""
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Software sources",
@@ -1236,6 +1415,12 @@
    "out=$(LC_ALL=C apt-get update 2>&1); bk=/etc/apt/sources.list.d/disabled-by-mendkit; n=0\nfor host in $(echo \"$out\" | grep -E \"does not have a Release file|NO_PUBKEY|EXPKEYSIG|404 +Not Found|is not signed\" -B2 | grep -oE \"https?://[^ ]+\" | sed -E 's#https?://([^/]+)(/[^ ]*)?#\\1\\2#' | cut -d/ -f1-3 | sort -u); do\n  for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do [ -e \"$f\" ] || continue\n    if grep -q \"$host\" \"$f\"; then mkdir -p \"$bk\"; mv \"$f\" \"$bk/\" && echo \"SET_ASIDE: $(basename \"$f\")\" && n=$((n+1)); fi; done; done\necho \"TOTAL: $n\"; apt-get update -qq 2>&1 | tail -3"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Moves the extra software sources that fail into a backup folder, so they are no longer used. Apps from those sources stop getting updates.",
+   "undo": "Move the files back from /etc/apt/sources.list.d/disabled-by-mendkit.",
+   "backup": "The source files are moved to a backup folder, not deleted."
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Software sources",
@@ -1265,6 +1450,9 @@
    "showhold"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Held packages",
@@ -1292,6 +1480,11 @@
    "last"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Reverses the most recent dnf change: packages it installed are removed, and packages it removed come back.",
+   "undo": "Run: sudo dnf history redo last"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Last update",
@@ -1310,6 +1503,11 @@
    "old=$(dnf repoquery --installonly --latest-limit=-2 -q 2>/dev/null); if [ -z \"$old\" ]; then echo NOTHING_TO_REMOVE; exit 0; fi; echo \"$old\"; dnf remove -y $old"
   ],
   "admin": true,
+  "safety": {
+   "level": "remove",
+   "warn": "Uninstalls older kernels. The running kernel and one spare are kept.",
+   "undo": "Cannot be undone, but the two kernels that are kept still start the computer."
+  },
   "typicalMinutes": 3,
   "friendly": {
    "title": "Old kernels",
@@ -1335,6 +1533,9 @@
    "if [ -e /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null; then rm -f /var/lib/pacman/db.lck && echo STALE_LOCK_REMOVED; fi\npacman -Sy --noconfirm archlinux-keyring && pacman-key --populate archlinux"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 3,
   "friendly": {
    "title": "Signing keys",
@@ -1360,6 +1561,9 @@
    "--list"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Snap updates",
@@ -1393,6 +1597,9 @@
    "refresh"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Snap apps",
@@ -1411,6 +1618,12 @@
    "before=$(du -sm /var/lib/snapd/snaps 2>/dev/null | cut -f1); snap set system refresh.retain=2\nLANG=C snap list --all | awk '/disabled/{print $1, $3}' | while read n r; do snap remove \"$n\" --revision=\"$r\"; done\nafter=$(du -sm /var/lib/snapd/snaps 2>/dev/null | cut -f1); echo \"FREED_MB: $(( ${before:-0} - ${after:-0} ))\""
   ],
   "admin": true,
+  "safety": {
+   "level": "remove",
+   "warn": "Removes the old, switched-off copies of Snap apps and keeps only two in future. Going back to an older copy with \"snap revert\" is no longer possible for the ones removed.",
+   "undo": "Cannot be undone. The apps in use are not touched.",
+   "noNet": "Only copies Snap has already switched off are removed; the apps in use stay."
+  },
   "typicalMinutes": 3,
   "friendly": {
    "title": "Old Snap versions",
@@ -1441,6 +1654,9 @@
    "lspci -k 2>/dev/null | awk '/^[0-9a-f]/{if(dev && !drv) {print \"NO_DRIVER: \" dev; n++} dev=$0; drv=0} /Kernel driver in use/{drv=1} END{if(dev && !drv){print \"NO_DRIVER: \" dev; n++} print \"MISSING_COUNT: \" n+0}'\nfw=$(journalctl -k -b --no-pager 2>/dev/null | grep -iE \"firmware: failed|Direct firmware load.*failed|firmware.*not found\" | sed -E 's/.*(firmware[^ ]* [^ ]+).*/\\1/' | sort -u); [ -n \"$fw\" ] && echo \"$fw\" && echo \"FIRMWARE_MISSING\"\nlspci -nn 2>/dev/null | grep -iE \"vga|3d|network|wireless\" "
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Drivers",
@@ -1485,6 +1701,9 @@
    "devices"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Recommended drivers",
@@ -1515,6 +1734,11 @@
    "ubuntu-drivers install 2>/dev/null || ubuntu-drivers autoinstall"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Installs the drivers Ubuntu recommends, often a graphics driver. A graphics driver that does not suit the card can stop the desktop from starting.",
+   "undo": "Remove it in Additional Drivers, or restore the Timeshift snapshot."
+  },
   "typicalMinutes": 10,
   "friendly": {
    "title": "Drivers",
@@ -1542,6 +1766,11 @@
    "lspci | grep -qi nvidia || { echo NO_NVIDIA; exit 0; }\nv=$(rpm -E %fedora); rpm -q rpmfusion-nonfree-release >/dev/null || dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$v.noarch.rpm https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$v.noarch.rpm\ndnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda && echo \"Building the driver; this can take 5 minutes\" && akmods --force && echo INSTALLED\nmokutil --sb-state 2>/dev/null"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Adds the RPM Fusion software sources and installs the NVIDIA driver. A driver that does not suit the card can stop the desktop from starting.",
+   "undo": "Run: sudo dnf remove akmod-nvidia xorg-x11-drv-nvidia\\* then restart."
+  },
   "typicalMinutes": 15,
   "friendly": {
    "title": "NVIDIA driver",
@@ -1574,6 +1803,11 @@
    "lspci -nn | grep -iE \"network|wireless\" | grep -qi broadcom || { echo NO_BROADCOM; exit 0; }\nif command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y bcmwl-kernel-source || DEBIAN_FRONTEND=noninteractive apt-get install -y broadcom-sta-dkms\nelif command -v dnf >/dev/null; then dnf install -y broadcom-wl\nelif command -v pacman >/dev/null; then pacman -S --noconfirm --needed broadcom-wl-dkms; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Installs the Broadcom Wi-Fi driver, which replaces the open driver for that card.",
+   "undo": "Remove the driver package in the software manager and restart."
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Broadcom Wi-Fi",
@@ -1599,6 +1833,9 @@
    "pm_install(){ if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y \"$@\"; elif command -v dnf >/dev/null; then dnf install -y \"$@\"; elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed \"$@\"; elif command -v zypper >/dev/null; then zypper --non-interactive install \"$@\"; else echo NO_PACKAGE_MANAGER; return 1; fi; }\nif command -v apt-get >/dev/null && grep -qi debian /etc/os-release && ! grep -qi ubuntu /etc/os-release; then pm_install firmware-linux firmware-misc-nonfree firmware-iwlwifi firmware-realtek || echo \"NEEDS_NONFREE\"; else pm_install linux-firmware; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Firmware",
@@ -1624,6 +1861,9 @@
    "echo \"RUNNING: $(uname -r)\"; if command -v dpkg >/dev/null; then dpkg -l 'linux-image-[0-9]*' | awk '/^ii/{print $2}'; elif command -v rpm >/dev/null; then rpm -q kernel-core kernel-default kernel 2>/dev/null | grep -v \"not installed\"; elif command -v pacman >/dev/null; then pacman -Q | grep -E '^linux(-lts|-zen|-hardened)? '; fi; df -h /boot | tail -1 | awk '{print \"BOOT_FREE: \" $4 \" (\" $5 \" used)\"}' "
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Kernels",
@@ -1648,6 +1888,9 @@
    "if command -v update-grub >/dev/null; then update-grub; elif [ -d /boot/grub2 ]; then grub2-mkconfig -o /boot/grub2/grub.cfg; else grub-mkconfig -o /boot/grub/grub.cfg; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Startup menu",
@@ -1672,6 +1915,12 @@
    "f=/etc/default/grub; [ -e \"$f\" ] || { echo NO_GRUB; exit 0; }; cp -n \"$f\" \"$f.mendkit-backup\"\nsed -i -E 's/^#?GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/; s/^#?GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' \"$f\"; grep -q '^GRUB_TIMEOUT_STYLE' \"$f\" || echo 'GRUB_TIMEOUT_STYLE=menu' >> \"$f\"\ngrep -q '^GRUB_DISABLE_OS_PROBER' \"$f\" || echo 'GRUB_DISABLE_OS_PROBER=false' >> \"$f\"\nif command -v update-grub >/dev/null; then update-grub; elif [ -d /boot/grub2 ]; then grub2-mkconfig -o /boot/grub2/grub.cfg; else grub-mkconfig -o /boot/grub/grub.cfg; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Changes the start-up menu settings so the menu shows for five seconds and other systems are listed.",
+   "undo": "Copy /etc/default/grub.mendkit-backup back over /etc/default/grub and update GRUB.",
+   "backup": "The settings file is copied to grub.mendkit-backup first."
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Startup menu",
@@ -1696,6 +1945,9 @@
    "if command -v update-initramfs >/dev/null; then update-initramfs -u -k all; elif command -v dracut >/dev/null; then dracut -f --regenerate-all; elif command -v mkinitcpio >/dev/null; then mkinitcpio -P; else echo NO_TOOL; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Startup files",
@@ -1714,6 +1966,9 @@
    "d=$(echo \"${XDG_CURRENT_DESKTOP:-}\" | tr '[:upper:]' '[:lower:]'); echo \"DESKTOP: $d ($XDG_SESSION_TYPE)\"\ncase \"$d\" in\n *cinnamon*) cinnamon-dbus-command RestartCinnamon 1 2>/dev/null || (setsid -f cinnamon --replace >/dev/null 2>&1) ;;\n *kde*) systemctl --user restart plasma-plasmashell 2>/dev/null || (kquitapp6 plasmashell 2>/dev/null || kquitapp5 plasmashell; setsid -f plasmashell >/dev/null 2>&1) ;;\n *xfce*) xfce4-panel -r; (setsid -f xfdesktop --replace >/dev/null 2>&1) ;;\n *mate*) setsid -f mate-panel --replace >/dev/null 2>&1 ;;\n *gnome*|*unity*) if [ \"$XDG_SESSION_TYPE\" = x11 ]; then busctl --user call org.gnome.Shell /org/gnome/Shell org.gnome.Shell Eval s 'Meta.restart(\"Restarting\u2026\")' >/dev/null 2>&1 || echo GNOME_WAYLAND; else echo GNOME_WAYLAND; fi ;;\n *) echo UNKNOWN_DESKTOP ;;\nesac"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Desktop",
@@ -1743,6 +1998,9 @@
    "echo \"DESKTOP: ${XDG_CURRENT_DESKTOP:-unknown}\"; echo \"SESSION: ${XDG_SESSION_TYPE:-unknown}\"; lspci -k 2>/dev/null | grep -A3 -iE \"vga|3d\" | grep -iE \"vga|3d|in use\"; true"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Screen system",
@@ -1772,6 +2030,12 @@
    "f=/etc/gdm3/custom.conf; [ -e $f ] || f=/etc/gdm/custom.conf; [ -e $f ] || { echo NOT_GDM; exit 0; }; cp -n $f $f.mendkit-backup\nif grep -q '^#\\?WaylandEnable' $f; then sed -i -E 's/^#?WaylandEnable=.*/WaylandEnable=false/' $f; else sed -i '/^\\[daemon\\]/a WaylandEnable=false' $f; fi; grep WaylandEnable $f"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Makes the sign-in screen use X11 instead of Wayland, from the next restart.",
+   "undo": "Run \"Turn Wayland back on\".",
+   "backup": "The settings file is copied to custom.conf.mendkit-backup first."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Screen system",
@@ -1797,6 +2061,12 @@
    "f=/etc/gdm3/custom.conf; [ -e $f ] || f=/etc/gdm/custom.conf; [ -e $f ] || { echo NOT_GDM; exit 0; }; sed -i -E 's/^WaylandEnable=false/#WaylandEnable=false/' $f; grep -i wayland $f"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Lets the sign-in screen use Wayland again, from the next restart.",
+   "undo": "Run \"Turn Wayland off\".",
+   "noNet": "One line in one settings file, with its own command to put it back."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Screen system",
@@ -1815,6 +2085,12 @@
    "systemctl --user stop wireplumber pipewire-pulse pipewire pipewire.socket pipewire-pulse.socket 2>/dev/null\nfor d in \"$HOME/.local/state/wireplumber\" \"$HOME/.config/pulse\"; do [ -e \"$d\" ] && mv \"$d\" \"$d.mendkit-backup-$(date +%s)\" && echo \"RESET: $d\"; done\nsystemctl --user start pipewire.socket pipewire-pulse.socket pipewire pipewire-pulse wireplumber 2>/dev/null || pulseaudio --start; sleep 2; pactl info 2>/dev/null | grep -E \"Server Name|Default Sink\""
   ],
   "admin": false,
+  "safety": {
+   "level": "change",
+   "warn": "Sets your sound settings aside so they are rebuilt. Chosen output devices, volumes and profiles go back to the defaults.",
+   "undo": "Move the folder ending in .mendkit-backup back into place.",
+   "backup": "The settings folders are renamed, not deleted."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Sound system",
@@ -1832,6 +2108,9 @@
    "pm_install(){ if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y \"$@\"; elif command -v dnf >/dev/null; then dnf install -y \"$@\"; elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed \"$@\"; elif command -v zypper >/dev/null; then zypper --non-interactive install \"$@\"; else echo NO_PACKAGE_MANAGER; return 1; fi; }\npm_install hplip || true; command -v apt-get >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y hplip-gui >/dev/null 2>&1; command -v hp-setup >/dev/null && echo HPLIP_READY"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "HP printer drivers",
@@ -1849,6 +2128,9 @@
    "lpinfo --include-schemes dnssd -v 2>/dev/null; lpstat -t 2>/dev/null | head -20"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Network printers",
@@ -1879,6 +2161,9 @@
    "pm_install(){ if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y \"$@\"; elif command -v dnf >/dev/null; then dnf install -y \"$@\"; elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed \"$@\"; elif command -v zypper >/dev/null; then zypper --non-interactive install \"$@\"; else echo NO_PACKAGE_MANAGER; return 1; fi; }\nif command -v apt-get >/dev/null; then pm_install sane-utils sane-airscan; elif command -v dnf >/dev/null; then pm_install sane-backends sane-airscan; else pm_install sane sane-airscan; fi; scanimage -L"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 4,
   "friendly": {
    "title": "Scanners",
@@ -1908,6 +2193,12 @@
    "k=\"$HOME/.local/share/keyrings\"; [ -d \"$k\" ] || { echo NO_KEYRING; exit 0; }; mv \"$k\" \"$k.mendkit-backup-$(date +%s)\" && mkdir -p \"$k\" && echo RESET"
   ],
   "admin": false,
+  "safety": {
+   "level": "change",
+   "warn": "Sets the login keyring aside and starts a new, empty one. Passwords saved in it (Wi-Fi, mail, browser sign-ins on some systems) have to be typed again.",
+   "undo": "Move ~/.local/share/keyrings.mendkit-backup back into place and sign in again.",
+   "backup": "The keyring folder is renamed, not deleted."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Keyring",
@@ -1933,6 +2224,9 @@
    "LANG=C systemd-analyze 2>&1 | head -2; echo; echo \"Slowest services:\"; systemd-analyze blame --no-pager 2>/dev/null | head -12"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Startup time",
@@ -1968,6 +2262,9 @@
    "j=$(journalctl -k -b --no-pager 2>/dev/null)\nc(){ n=$(echo \"$j\" | grep -ciE \"$2\"); echo \"$1: $n\"; }\nc DRIVE_ERRORS \"I/O error|ata[0-9.]+: (exception|failed command)|blk_update_request|critical medium error|nvme.*(timeout|reset)\"\nc USB_RESETS \"usb .*reset|usb .*disconnect.*device number|over-current\"\nc THERMAL \"temperature above threshold|cpu clock throttled|thermal.*critical\"\nc MEMORY_CPU \"mce:|machine check|EDAC.*error|corrected error\"\nc GPU \"gpu hang|ring.*timeout|amdgpu.*error|nouveau.*error|i915.*error|NVRM: Xid\"\necho; echo \"$j\" | grep -iE \"I/O error|over-current|throttled|mce:|gpu hang|Xid\" | tail -15"
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Hardware errors",
@@ -2017,6 +2314,9 @@
    "if command -v ufw >/dev/null; then echo \"FIREWALL: $(ufw status | head -1)\"; elif command -v firewall-cmd >/dev/null; then echo \"FIREWALL: firewalld $(firewall-cmd --state 2>&1)\"; else echo \"FIREWALL: none installed\"; fi\nif [ -e /etc/apt/apt.conf.d/20auto-upgrades ] && grep -q 'Unattended-Upgrade \"1\"' /etc/apt/apt.conf.d/20auto-upgrades; then echo \"AUTO_UPDATES: on\"; elif systemctl is-enabled dnf-automatic.timer dnf5-automatic.timer 2>/dev/null | grep -q enabled; then echo \"AUTO_UPDATES: on\"; elif command -v apt-get >/dev/null || command -v dnf >/dev/null; then echo \"AUTO_UPDATES: off\"; else echo \"AUTO_UPDATES: not available\"; fi\nif systemctl is-active -q ssh sshd 2>/dev/null; then echo \"SSH: running, password login $(sshd -T 2>/dev/null | awk '/^passwordauthentication/{print $2}')\"; else echo \"SSH: off\"; fi\necho \"ADMINS: $(getent group sudo wheel | cut -d: -f4 | tr '\\n' ',' | sed 's/,$//')\"\nlsblk -o TYPE | grep -q crypt && echo \"ENCRYPTION: on\" || echo \"ENCRYPTION: off\"\necho \"LISTENING:\"; ss -tulpnH 2>/dev/null | grep -vE \"127\\.0\\.0|\\[::1\\]|%lo\" | awk '{print \"  \" $1, $5, $7}' | head -20"
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Security",
@@ -2061,6 +2361,12 @@
    "if command -v ufw >/dev/null; then systemctl is-active -q ssh sshd && ufw allow OpenSSH; ufw default deny incoming; ufw default allow outgoing; ufw --force enable; ufw status\nelif command -v firewall-cmd >/dev/null || command -v dnf >/dev/null; then command -v firewall-cmd >/dev/null || dnf install -y firewalld; systemctl enable --now firewalld; firewall-cmd --state\nelif command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y ufw && ufw default deny incoming && ufw --force enable && ufw status\nelif command -v pacman >/dev/null; then pacman -S --noconfirm --needed ufw && systemctl enable --now ufw && ufw --force enable; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns the firewall on and blocks incoming connections (SSH is allowed if it is running). File sharing, shared printers and game or media servers on this computer stop being reachable until allowed.",
+   "undo": "Run: sudo ufw disable (or: sudo systemctl disable --now firewalld)",
+   "noNet": "One setting with a one-line undo; a full system snapshot would be out of proportion."
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Firewall",
@@ -2078,6 +2384,12 @@
    "if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y unattended-upgrades && printf 'APT::Periodic::Update-Package-Lists \"1\";\\nAPT::Periodic::Unattended-Upgrade \"1\";\\n' > /etc/apt/apt.conf.d/20auto-upgrades && systemctl enable --now unattended-upgrades && echo ON\nelif command -v dnf >/dev/null; then (dnf install -y dnf-automatic || dnf install -y dnf5-plugin-automatic); f=/etc/dnf/automatic.conf; [ -e $f ] || { [ -e /usr/share/dnf5/dnf5-plugins/automatic.conf ] && cp /usr/share/dnf5/dnf5-plugins/automatic.conf $f; }\n [ -e $f ] && sed -i -E 's/^upgrade_type *=.*/upgrade_type = security/; s/^apply_updates *=.*/apply_updates = yes/' $f; systemctl enable --now dnf-automatic.timer 2>/dev/null || systemctl enable --now dnf5-automatic.timer; echo ON\nelse echo NOT_AVAILABLE; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns on automatic installation of security updates in the background.",
+   "undo": "Ubuntu, Mint, Debian: sudo dpkg-reconfigure unattended-upgrades. Fedora: sudo systemctl disable --now dnf-automatic.timer",
+   "noNet": "One setting with a one-line undo; a full system snapshot would be out of proportion."
+  },
   "typicalMinutes": 3,
   "friendly": {
    "title": "Automatic updates",
@@ -2102,6 +2414,9 @@
    ". /etc/os-release; echo \"INSTALLED: $PRETTY_NAME\"\nif command -v do-release-upgrade >/dev/null && [ \"$ID\" = ubuntu ]; then do-release-upgrade -c 2>&1 | tail -3\nelif [ \"$ID\" = linuxmint ]; then echo \"Mint: open Update Manager, Edit menu, for an \\\"Upgrade to Linux Mint\\\" entry. Major upgrades use mintupgrade.\"\nelif [ \"$ID\" = fedora ]; then echo \"CURRENT_FEDORA: $VERSION_ID\"\nelse echo \"Check the distribution's website for upgrades.\"; fi"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "New version",
@@ -2131,6 +2446,9 @@
    ". /etc/os-release\nif [ \"$ID\" = linuxmint ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y mint-meta-codecs\nelif command -v apt-get >/dev/null; then echo \"ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true\" | debconf-set-selections; DEBIAN_FRONTEND=noninteractive apt-get install -y ubuntu-restricted-extras || DEBIAN_FRONTEND=noninteractive apt-get install -y ffmpeg gstreamer1.0-plugins-ugly gstreamer1.0-libav\nelif command -v dnf >/dev/null; then v=$(rpm -E %fedora); rpm -q rpmfusion-free-release >/dev/null || dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$v.noarch.rpm https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$v.noarch.rpm; dnf swap -y ffmpeg-free ffmpeg --allowerasing; dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-libav\nelif command -v pacman >/dev/null; then pacman -S --noconfirm --needed ffmpeg gst-libav gst-plugins-ugly gst-plugins-bad\nelif command -v zypper >/dev/null; then zypper --non-interactive install ffmpeg gstreamer-plugins-libav; fi"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 10,
   "friendly": {
    "title": "Install media codecs",
@@ -2148,6 +2466,9 @@
    "command -v flatpak >/dev/null || { if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak gnome-software-plugin-flatpak 2>/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak; elif command -v dnf >/dev/null; then dnf install -y flatpak; elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed flatpak; fi; }\nflatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak remote-modify --enable flathub && echo FLATHUB_ON"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 3,
   "friendly": {
    "title": "Turn on Flathub",
@@ -2165,6 +2486,9 @@
    "if command -v apt-get >/dev/null; then echo \"ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true\" | debconf-set-selections; DEBIAN_FRONTEND=noninteractive apt-get install -y ttf-mscorefonts-installer fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation\nelif command -v dnf >/dev/null; then dnf install -y google-carlito-fonts google-crosextra-caladea-fonts liberation-fonts\nelif command -v pacman >/dev/null; then pacman -S --noconfirm --needed ttf-carlito ttf-caladea ttf-liberation\nelif command -v zypper >/dev/null; then zypper --non-interactive install google-carlito-fonts liberation-fonts; fi; fc-cache -f >/dev/null 2>&1; echo FONTS_DONE"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Install fonts for Office documents",
@@ -2182,6 +2506,9 @@
    "if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y cups cups-filters printer-driver-gutenprint hplip system-config-printer ipp-usb\nelif command -v dnf >/dev/null; then dnf install -y cups cups-filters gutenprint-cups hplip system-config-printer ipp-usb\nelif command -v pacman >/dev/null; then pacman -S --noconfirm --needed cups cups-filters gutenprint hplip system-config-printer ipp-usb\nelif command -v zypper >/dev/null; then zypper --non-interactive install cups cups-filters gutenprint hplip system-config-printer; fi\nsystemctl enable --now cups 2>/dev/null; echo PRINTING_READY"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Install printer drivers",

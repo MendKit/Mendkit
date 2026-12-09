@@ -169,8 +169,12 @@ export function registerBrowsers(ctx: { engine: Engine }): void {
               if (b) remember(tool, path.join(p.dir, f), b);
             }
             for (const id of what.ext) {
-              const d = path.join(p.dir, 'Extensions', id);
-              if (fs.existsSync(d)) write(`set aside ${setAside(d, saved, `${tool}: ${p.extensions.find((e) => e.id === id)?.name ?? id}`)}\n`);
+              // The extension's own saved data goes aside with it (a password manager's or wallet's vault lives there),
+              // so putting the extension back from the Undo Center brings its data back too.
+              for (const sub of ['Extensions', 'Local Extension Settings', 'Sync Extension Settings', 'Extension State']) {
+                const d = path.join(p.dir, sub, id);
+                if (fs.existsSync(d)) write(`set aside ${setAside(d, saved, `${tool}: ${p.extensions.find((e) => e.id === id)?.name ?? id}${sub === 'Extensions' ? '' : ` (${sub.toLowerCase()})`}`)}\n`);
+              }
             }
             if (what.ext.length) write(`removed ${removeChromiumExtensions(p.dir, what.ext).join(', ')}\n`);
             if (what.notif) write(`removed ${removeChromiumNotifications(p.dir)} notification permissions\n`);

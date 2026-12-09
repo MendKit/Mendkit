@@ -1,3 +1,4 @@
+import { requireConfirmed } from '../engine/safety';
 import { app, ipcMain } from 'electron';
 import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -157,7 +158,8 @@ export function registerRemoteAudit(engine: Engine): void {
     return { findings: last, canRemove: process.platform === 'win32' || process.platform === 'linux', elevated: isElevated(), known: defs.length };
   });
 
-  ipcMain.handle('remote-remove', (_e, ids: string[]) => {
+  ipcMain.handle('remote-remove', (_e, ids: string[], confirmed?: boolean) => {
+    requireConfirmed(confirmed, 'Removing programs');
     if (process.platform === 'linux') return removeLinux(ids);
     if (process.platform !== 'win32') throw new Error('Removal is built for Windows and Linux so far');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);

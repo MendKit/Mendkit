@@ -840,6 +840,10 @@
    ],
    "linux": [
     {
+     "command": "snapshot",
+     "onFail": "continue"
+    },
+    {
      "command": "disk-usage",
      "onFail": "continue"
     },
@@ -998,6 +1002,10 @@
     }
    ],
    "linux": [
+    {
+     "command": "snapshot",
+     "onFail": "continue"
+    },
     {
      "command": "apt-locks",
      "onFail": "continue"
@@ -1445,6 +1453,10 @@
   "steps": {
    "linux": [
     {
+     "command": "snapshot",
+     "onFail": "continue"
+    },
+    {
      "command": "drivers-missing",
      "onFail": "continue"
     },
@@ -1578,6 +1590,10 @@
   "simpleMode": true,
   "steps": {
    "linux": [
+    {
+     "command": "snapshot",
+     "onFail": "continue"
+    },
     {
      "command": "apt-update",
      "onFail": "continue"

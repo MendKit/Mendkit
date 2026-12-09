@@ -12,6 +12,24 @@ export interface FriendlyDef {
   notes?: { pattern: string; level: Level; message: string }[];
 }
 
+/**
+ * What a command does to the computer, so risky ones are never run without a clear choice and a way back.
+ *   read     only looks; changes nothing
+ *   routine  does what its name says and nothing is lost (restart a service, clear a cache that rebuilds, install updates)
+ *   change   alters settings the customer may notice
+ *   remove   deletes files or uninstalls something
+ * change and remove must say what happens (warn) and how to undo it (undo). They are confirmed before a single
+ * run, and in a recipe they come after a restore point or snapshot unless the command keeps its own copy
+ * (backup) or no safety net applies (noNet, with the reason).
+ */
+export interface SafetyDef {
+  level: 'read' | 'routine' | 'change' | 'remove';
+  warn?: string;
+  undo?: string;
+  backup?: string;
+  noNet?: string;
+}
+
 export interface CommandDef {
   id: string;
   name: string;
@@ -19,6 +37,8 @@ export interface CommandDef {
   exec: string;
   args: string[];
   admin: boolean;
+  /** Required for every command in the catalog files; see SafetyDef. */
+  safety?: SafetyDef;
   /** A program that must be installed for this command to exist on this computer (apt-get, brew, ...). */
   requires?: string;
   heavy?: boolean;

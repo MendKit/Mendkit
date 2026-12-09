@@ -150,7 +150,7 @@ G('mk-linux-tools','Using MendKit','Linux tools: startup items and free up space
   S('Restart and check everything still works.')],'steps'),
  sec('Free up space',[
   S('Click Open beside Free up space, then Measure.', see='Free space, then each kind of clearable file with its size. Safe ones are ticked.'),
-  S('Tick what to delete and click Delete selected. Items for the whole computer ask for your password.', warn='Deleted files do not go to the Trash.'),
+  S('Tick what to delete and click Delete selected. Items for the whole computer ask for your password.', see='A question first if the Trash, old kernels, Docker data or Timeshift snapshots are ticked, because those cannot be brought back.', warn='Deleted files do not go to the Trash.'),
   S('Large files are listed with Show in folder. Decide about them yourself.')],'steps'),
  sec('Also here',['Repair a system that will not start, and Upgrade to the next version, have their own guides.'])],
  systems=L, time='10 minutes', level='Takes care', screen='repair', related=['linux-boot-repair','linux-upgrade','linux-everyday']),

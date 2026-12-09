@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { countApps } from './apps';
-import { ItemSpec, MigrateEvent, MigrateSummary, safeTarget, ScannedItem, scanItems, walk } from './migrate';
+import { freeTarget, ItemSpec, MigrateEvent, MigrateSummary, safeTarget, ScannedItem, scanItems, walk } from './migrate';
 
 /**
  * Backup to, and restore from, a folder on an external drive.
@@ -212,20 +212,8 @@ export function runRestore(opts: { dir: string; roots: Record<string, string>; i
         const root = opts.roots[e.item];
         if (!root) throw new Error('This computer has no matching folder');
         const src = safeTarget(path.join(opts.dir, 'files', e.item), e.rel);
-        let target = safeTarget(root, e.rel);
-        const sameSize = (p: string) => {
-          try {
-            return fs.statSync(p).size === e.size;
-          } catch {
-            return null;
-          }
-        };
-        let exists = sameSize(target);
-        if (exists === false) {
-          const ext = path.extname(target);
-          target = `${target.slice(0, target.length - ext.length)} (restored)${ext}`;
-          exists = sameSize(target);
-        }
+        // Never overwrite: a different file already here keeps its place, and this one goes beside it.
+        const { target, exists } = freeTarget(safeTarget(root, e.rel), e.size, 'restored');
         if (exists) {
           summary.skipped++;
           state.bytesDone += e.size;
@@ -284,20 +272,8 @@ export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record
           const root = opts.roots[spec.id];
           if (!root) throw new Error('This computer has no matching folder');
           const st = await fs.promises.stat(f.abs);
-          let target = safeTarget(root, f.rel);
-          const sameSize = (p: string) => {
-            try {
-              return fs.statSync(p).size === st.size;
-            } catch {
-              return null;
-            }
-          };
-          let exists = sameSize(target);
-          if (exists === false) {
-            const ext = path.extname(target);
-            target = `${target.slice(0, target.length - ext.length)} (restored)${ext}`;
-            exists = sameSize(target);
-          }
+          // Never overwrite: a different file already here keeps its place, and this one goes beside it.
+          const { target, exists } = freeTarget(safeTarget(root, f.rel), st.size, 'restored');
           if (exists) {
             summary.skipped++;
             state.bytesDone += st.size;

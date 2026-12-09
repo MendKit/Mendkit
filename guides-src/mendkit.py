@@ -124,7 +124,7 @@ G('mk-repair',GR,'Repair: recipes and single commands','Running a whole repair r
   S('Click Start.'),
   S('Read the results and restart if asked.', tip='"Continue even if a restore point cannot be created" lets a technician go ahead when System Restore is turned off. Leave it unticked unless you have another backup.')],'steps'),
  sec('Run a single command',[
-  S('Click Run beside the command. It starts straight away, without a preview.', warn='Commands tagged restart change things that only finish after a restart. Network reset commands drop the connection briefly.'),
+  S('Click Run beside the command.', see='A command that only looks or does routine work starts straight away. One tagged "changes settings" or "deletes" first opens a question under it saying what will happen and how to undo it; click Yes, run it to go ahead.', tip='On Windows, MendKit saves a restore point before a command that changes settings. If the restore point cannot be saved the command does not run, unless "Continue even if a restore point cannot be created" is ticked.', warn='Commands tagged restart change things that only finish after a restart. Network reset commands drop the connection briefly.'),
   S('Watch the output in the bottom panel, then read the results.')],'steps'),
  sec('Also on this screen',[
   'Remote access audit: finds remote-control programs. See its guide.',
@@ -143,7 +143,7 @@ G('mk-tools',GR,'Tools: installing and removing free tools','Installing the trus
   S('Wait until each Status says Installed.', tip='A Mac needs Homebrew for tool installs. If it is missing, MendKit says so and offers to install it.')],'steps'),
  sec('Use and remove them',[
   S('Click How to use it beside any tool to open its guide.'),
-  S('To remove a tool, click Remove on its row, or open the Undo Center, which lists every tool MendKit installed.')],'steps'),
+  S('To remove a tool, click Remove on its row, or open the Undo Center, which lists every tool MendKit installed.', see='A question saying whether MendKit installed the tool or it was already on the computer. Removing uninstalls it; click Yes, uninstall it to go ahead.', warn='A tool that was already on the computer may be the customer\'s own copy. Leave it unless they asked for it to go.')],'steps'),
  sec('If an install fails',[
   'Check the internet connection (the No internet badge shows when it is down).',
   'On Windows, if winget itself is missing or broken, run Updates first; winget comes with the App Installer from the Microsoft Store.',
@@ -209,12 +209,14 @@ G('mk-old-drive',GR,'Copying files from an old drive','Getting a person\'s files
  sec('Copy the files',[
   S('Open Migrate and click Copy from an old drive, then Choose the old drive.'),
   S('Pick the drive itself, its Users (or home) folder, or one person\'s folder.', see='2. Whose files: the people found on the drive. 3. What to copy: their folders with sizes.'),
+  S('If MendKit says the old computer\'s permissions keep some folders closed, click Give this account permission to read them, or Carry on without them.', see='The folders open for reading. The files are not changed, and Undo Center lists the permission with Take back.'),
   S('Choose the person, tick the folders and click Start copying.', tip='If the drive is failing (clicking noises, very slow, errors), copy the most important folder on its own first, such as Pictures.'),
   S('Read the results. Files that could not be read are listed.')],'steps'),
  sec('If it does not work',[
   '"No files could be read": run MendKit as administrator on Windows, and unlock BitLocker (Windows) or FileVault (Mac) drives first. BitLocker needs the recovery key from the owner\'s Microsoft account.',
   'The drive does not appear at all: try another adapter or port. Check Disk Management (Windows) or Disk Utility (Mac). A drive that is not detected anywhere needs professional data recovery; do not keep trying, as that can make it worse.',
-  'Nothing on the old drive is changed, and saved passwords are not copied.'])],
+  'No file on the old drive is changed, and saved passwords are not copied. Files already on this computer are never replaced: a different file with the same name is copied beside it with "(restored)" in its name.',
+  'MendKit will not change permissions on the folder of someone who uses this computer, only on folders from an old drive.'])],
  systems=ALL, time='30 minutes to several hours', level='Takes care', screen='migrate', need=['A USB adapter or enclosure for the drive','A screwdriver for the old computer'], related=['ddrescue','testdisk','mk-drive-backup']),
 
 G('mk-passwords',GR,'Moving saved passwords','The safe way to move saved website passwords between browsers and computers.',[
@@ -368,6 +370,7 @@ G('mk-undo',GR,'Undo Center','Putting back settings MendKit changed, removing to
  sec('What is listed',[
   'Settings MendKit changed: every tweak, with when it was changed and Put back.',
   'Tools MendKit installed: each with Remove.',
+  'Permissions MendKit gave so an old drive\'s folders could be read: each with Take back.',
   'Files set aside by MendKit (remote access audit, Browser cleanup, and startup items removed on a Mac): each with Put back.']),
  sec('Put something back',[S('Click Undo Center and click Put back (or Remove) beside the item.', see='A results screen confirming it.')],'steps'),
  sec('Undoing a repair',[

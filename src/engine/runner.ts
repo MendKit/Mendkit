@@ -92,6 +92,18 @@ export class Engine extends EventEmitter {
     return this.run(def.id, def.name, 'command', [{ def, step: { command: def.id } }], opts);
   }
 
+  /**
+   * Runs one catalog command with a safety net first: the restore point or snapshot must succeed, or the
+   * command does not run (unless the technician chose to carry on without one).
+   */
+  runGuarded(netId: string, commandId: string, opts: RunOptions): Promise<RunSummary> {
+    const net = this.catalog.commands.get(netId);
+    const def = this.catalog.commands.get(commandId);
+    if (!def) throw new Error(`Unknown command "${commandId}"`);
+    if (!net) return this.runCommand(commandId, opts);
+    return this.run(def.id, def.name, 'command', [{ def: net, step: { command: net.id, gate: true, overridable: true } }, { def, step: { command: def.id } }], opts);
+  }
+
   /** Installs or removes a catalog tool through the system package manager. */
   runTool(toolId: string, action: 'install' | 'remove', opts: RunOptions): Promise<RunSummary> {
     const tool = this.catalog.tools.find((t) => t.id === toolId);

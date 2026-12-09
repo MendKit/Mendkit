@@ -244,3 +244,9 @@ table.trend td { vertical-align: middle; }
 .form .check, .form .result-foot { grid-column: 1 / -1; }
 textarea.text { resize: vertical; }
 #globalSearch { margin: 4px 0 12px; width: 100%; box-sizing: border-box; }
+
+/* The question asked before anything that changes settings or deletes something. */
+.confirm-box { align-items: flex-start; }
+.confirm-box p { margin: 6px 0 0; color: var(--text, inherit); }
+.confirm-box p.dim { color: var(--dim); }
+tr.confirm-row td { padding-top: 0; border-top: 0; }

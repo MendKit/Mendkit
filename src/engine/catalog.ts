@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Catalog, CommandDef, PackageManager, Platform, RecipeDef, ToolDef } from './types';
+import { safetyProblems } from './safety';
 
 export const PLATFORMS: Platform[] = ['win32', 'darwin', 'linux'];
 
@@ -49,6 +50,8 @@ export function loadCatalog(definitionsDir: string, platform: Platform, has: (pr
     if (!c.id || !c.exec || !Array.isArray(c.args)) throw new Error(`Bad command definition: ${JSON.stringify(c)}`);
     if (known.has(c.id)) throw new Error(`Duplicate command id "${c.id}" for ${platform}`);
     for (const n of c.friendly?.notes ?? []) new RegExp(n.pattern); // throws on a bad pattern
+    const unsafe = safetyProblems(c);
+    if (unsafe.length) throw new Error(`Unsafe command definition for ${platform}: ${unsafe[0]}`);
     known.add(c.id);
     if (!c.requires || has(c.requires)) commands.set(c.id, c);
   }
