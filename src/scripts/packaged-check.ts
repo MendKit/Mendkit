@@ -11,10 +11,11 @@
  *   - the monthly schedule is created pointing at a program that exists, and removed again,
  *   - the scheduled start (--run=... --unattended) runs its recipe and saves the result.
  * Usage: node dist/scripts/packaged-check.js <MendKit program>
- *   Mac:   release/mac-arm64/MendKit.app/Contents/MacOS/MendKit
- *   Linux: /opt/MendKit/mendkit   (needs a display: run under xvfb-run)
+ *   Mac:      release/mac-arm64/MendKit.app/Contents/MacOS/MendKit
+ *   Linux:    /opt/MendKit/mendkit   (needs a display: run under xvfb-run)
+ *   AppImage: release/MendKit-<version>-x86_64.AppImage, started as a double-click does
  */
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -144,7 +145,15 @@ async function main() {
 
   // 1. Files other programs read must be real files beside the archive, not inside it.
   section('Files outside the app archive');
-  const resources = mac ? path.join(path.dirname(path.dirname(exe)), 'Resources') : path.join(path.dirname(fs.realpathSync(exe)), 'resources');
+  // An AppImage is one file: its contents are looked at unpacked (which needs no FUSE).
+  const appImage = !mac && /\.AppImage$/i.test(exe);
+  let resources = mac ? path.join(path.dirname(path.dirname(exe)), 'Resources') : path.join(path.dirname(fs.realpathSync(exe)), 'resources');
+  if (appImage) {
+    const x = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-appimage-'));
+    const r = spawnSync(exe, ['--appimage-extract'], { cwd: x, encoding: 'utf8', maxBuffer: 64 << 20 });
+    if (r.status !== 0) fail(`the AppImage could not be unpacked: ${r.stderr || r.error}`);
+    resources = path.join(x, 'squashfs-root', 'resources');
+  }
   if (!fs.existsSync(path.join(resources, 'app.asar'))) fail(`no app.asar in ${resources}`);
   const unpacked = path.join(resources, 'app.asar.unpacked', 'definitions', 'scripts');
   const scripts = fs.readdirSync(path.join(root, 'definitions', 'scripts'));
@@ -277,6 +286,8 @@ async function main() {
         const prog = mac ? /<array><string>([^<]+)<\/string>/.exec(text)?.[1] : /^ExecStart="((?:[^"\\]|\\.)+)"/m.exec(text)?.[1];
         if (!prog) fail(`the schedule file names no program: ${file}\n${text}`);
         else if (!fs.existsSync(prog) || !(fs.statSync(prog).mode & 0o111)) fail(`the schedule would start "${prog}", which is not a program that exists`);
+        // While an AppImage runs, its program sits in a temporary mount that is gone once it closes.
+        else if (appImage && prog !== fs.realpathSync(exe)) fail(`the schedule would start "${prog}" inside the AppImage's temporary mount, not the AppImage file ${exe}`);
         else if (/app\.asar/.test(text)) fail('the schedule points inside the app archive');
         else if (!/--run=light-maintenance/.test(text) || !/--unattended/.test(text)) fail(`the schedule does not ask for the monthly check: ${text}`);
         else console.log(`  schedule created, starting ${prog} --run=light-maintenance --unattended`);

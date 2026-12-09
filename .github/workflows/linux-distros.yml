@@ -103,6 +103,32 @@ jobs:
           [ -S "$XDG_RUNTIME_DIR/bus" ] && export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
           xvfb-run -a node dist/scripts/packaged-check.js /opt/MendKit/mendkit
 
+  # The AppImage a customer downloads and double-clicks: started from its file (not unpacked), used through
+  # its own screens, and its monthly schedule must start the AppImage file, not its temporary mount.
+  appimage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npx tsc -p tsconfig.json
+      - name: Build the AppImage
+        run: npx electron-builder --linux AppImage --x64 --publish never
+      - name: Start it as a double-click does, and use it
+        run: |
+          sudo apt-get install -y -qq xvfb >/dev/null
+          echo "FUSE 2 library: $(ldconfig -p | grep -c 'libfuse\.so\.2') found; AppArmor restricts user namespaces: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
+          sudo loginctl enable-linger "$USER" || true
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          [ -S "$XDG_RUNTIME_DIR/bus" ] && export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          xvfb-run -a node dist/scripts/packaged-check.js release/MendKit-*-x86_64.AppImage
+
   # The apt and dnf/zypper repositories: build them from test packages with a throwaway key, then install
   # through each distribution's own package manager with signature checks on.
   repo-build:
