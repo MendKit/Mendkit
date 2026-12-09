@@ -11,13 +11,14 @@ import { AppUpdate, parseWingetUpgrade, parseBrewOutdated, appUpdateCommands } f
 import { AppList, bookmarksToHtml, installPlan, loadApps, normalizeAppList, registerMozillaProfiles } from '../engine/apps';
 import { detectApps } from './apps';
 import { advise } from '../engine/advisor';
+import { isRisky, requireConfirmed, SAFETY_NET, wantsNet } from '../engine/safety';
 import { registerExtras } from './extras';
 import { registerRemoteAudit } from './remote-audit';
 import { notify, registerBatch3, unattendedRecipe } from './batch3';
 import { gatherFacts } from './advisor';
 import { JobHandle, readBackup, runBackup, runImport, runRestore } from '../engine/backup';
 import { currentDesktops, gsettings, linuxDesktop, linuxTweaksAvailable, loadTweaks, macDefaults, memoryRegistry, TweakManager, windowsRegistry } from '../engine/tweaks';
-import { findProfiles, grantAccessCommand, lockedFolders, oldApps, oldItems, OldProfile } from '../engine/olddrive';
+import { AccessGrant, findProfiles, grantAccessCommand, grantRecord, isLiveProfile, lockedFolders, oldApps, oldItems, OldProfile, revokeAccessCommand } from '../engine/olddrive';
 import { registerBatch4 } from './batch4';
 import { registerMacTools } from './mactools';
 import { registerPermissions } from './permissions';
@@ -122,11 +123,14 @@ function registerIpc(): void {
   });
   ipcMain.handle('catalog', () => ({
     platform: catalog.platform,
-    commands: [...catalog.commands.values()].map(({ id, name, description, admin, heavy, needsRestart, typicalMinutes }) => ({
+    commands: [...catalog.commands.values()].map(({ id, name, description, admin, heavy, needsRestart, typicalMinutes, safety }) => ({
       id,
       name,
       description,
       admin,
+      safety: safety ?? { level: 'read' },
+      // Windows saves a restore point before a single risky command; recipes carry their own.
+      restorePointFirst: catalog.platform === 'win32' && wantsNet({ safety }) && catalog.commands.has(SAFETY_NET.win32),
       heavy: !!heavy,
       needsRestart: !!needsRestart,
       typicalMinutes: typicalMinutes ?? 1,
@@ -141,7 +145,7 @@ function registerIpc(): void {
         steps: steps.map((s) => catalog.commands.get(s.command)!.name),
         detail: steps.map((s) => {
           const c = catalog.commands.get(s.command)!;
-          return { name: c.friendly?.title ?? c.name, description: c.description, admin: c.admin, needsRestart: !!c.needsRestart, minutes: c.typicalMinutes ?? 1, gate: !!s.gate };
+          return { name: c.friendly?.title ?? c.name, description: c.description, admin: c.admin, needsRestart: !!c.needsRestart, minutes: c.typicalMinutes ?? 1, gate: !!s.gate, safety: c.safety ?? { level: 'read' } };
         }),
         typicalMinutes: steps.reduce((sum, s) => sum + (catalog.commands.get(s.command)!.typicalMinutes ?? 1), 0),
         needsAdmin: steps.some((s) => catalog.commands.get(s.command)!.admin),
@@ -155,9 +159,15 @@ function registerIpc(): void {
     if (settings.mode === 'simple' && !recipe.simpleMode) throw new Error('This recipe needs Technician mode');
     return engine.runRecipe(id, { elevated: isElevated(), overrideGates: settings.mode === 'technician' && overrideGates === true });
   });
-  ipcMain.handle('run-command', (_e, id: string) => {
+  ipcMain.handle('run-command', (_e, id: string, confirmed?: boolean, overrideGates?: boolean) => {
     if (settings.mode !== 'technician') throw new Error('Single commands need Technician mode');
-    return engine.runCommand(id, { elevated: isElevated() });
+    const def = catalog.commands.get(String(id));
+    if (!def) throw new Error('Unknown command');
+    // A command that changes or deletes something only runs after the screen's confirmation, and on Windows
+    // after a restore point, so there is a way back.
+    if (isRisky(def)) requireConfirmed(confirmed, def.name);
+    if (catalog.platform === 'win32' && wantsNet(def)) return engine.runGuarded(SAFETY_NET.win32, def.id, { elevated: isElevated(), overrideGates: overrideGates === true });
+    return engine.runCommand(def.id, { elevated: isElevated() });
   });
   ipcMain.handle('cancel', () => engine.cancel());
 
@@ -165,6 +175,8 @@ function registerIpc(): void {
     supported: catalog.manager !== null,
     manager: catalog.manager,
     tools: catalog.tools.map(({ id, name, job, description, license, homeUseOnly }) => ({ id, name, job, description, license, homeUseOnly: !!homeUseOnly })),
+    // Tools MendKit installed itself. Any other installed tool is the customer's own copy.
+    byMendKit: extras.mendkitInstalled(),
   }));
   ipcMain.handle('tools-status', async (): Promise<string[]> => {
     // Tools installed from the publisher's zip (when winget could not) are found by their program file.
@@ -253,9 +265,11 @@ function registerIpc(): void {
   };
   ipcMain.handle('app-version', () => app.getVersion());
   ipcMain.handle('guides', () => JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'definitions', 'guides.json'), 'utf8')));
-  ipcMain.handle('tool-action', (_e, id: string, action: string) => {
+  ipcMain.handle('tool-action', (_e, id: string, action: string, confirmed?: boolean) => {
     if (settings.mode !== 'technician') throw new Error('Installing tools needs Technician mode');
     if (action !== 'install' && action !== 'remove') throw new Error('Bad action');
+    // Removing uninstalls a program, which may be the customer's own copy: only after the screen's confirmation.
+    if (action === 'remove') requireConfirmed(confirmed, 'Removing a tool');
     return (action === 'install' ? installTools([String(id)]) : engine.runTool(id, action, { elevated: isElevated() })).then((s) => (extras.noteToolRun(s), s));
   });
 
@@ -712,17 +726,54 @@ function registerIpc(): void {
     const apps = oldApps(p, appTable);
     return { items: items.map((i) => ({ ...i, available: here.has(i.id) })), apps: apps ? apps.apps.map((id) => appTable.find((a) => a.id === id)?.name ?? id) : [], locked: lockedFolders(p).map((d) => path.relative(p.home, d) || p.name), elevated: isElevated() };
   });
-  /** Lets this account read an old profile the old computer's permissions keep closed. */
-  ipcMain.handle('old-grant', async (_e, index: number) => {
+  /**
+   * Lets this account read an old profile the old computer's permissions keep closed. It only runs when the
+   * technician asks for it, never on a folder that belongs to someone who uses this computer, and what it
+   * changed is written down so the Undo Center can take it back.
+   */
+  const grantsFile = path.join(app.getPath('userData'), 'access-grants.json');
+  const readGrants = (): AccessGrant[] => {
+    try {
+      const list = JSON.parse(fs.readFileSync(grantsFile, 'utf8'));
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  };
+  ipcMain.handle('old-grant', async (_e, index: number, confirmed?: boolean) => {
     const p = oldProfiles[Number(index)];
     if (!p) throw new Error('Choose the old drive first');
+    requireConfirmed(confirmed, 'Changing who may read these folders');
+    if (isLiveProfile(p.home, os.homedir())) throw new Error(`${p.name}'s folder belongs to someone who uses this computer, so MendKit will not change its permissions. Sign in as ${p.name} to copy their files, or copy them with an administrator account in the file manager.`);
     const me = os.userInfo();
     let sid: string | undefined;
     if (process.platform === 'win32') {
       const out = await new Promise<string>((resolve) => execFile('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { windowsHide: true }, (_err, o) => resolve(String(o ?? ''))));
       sid = /"(S-1-[\d-]+)"/.exec(out)?.[1];
     }
-    return engine.runSteps('old-access', 'Get permission to read the old files', 'command', [grantAccessCommand(process.platform, p.home, { user: me.username, uid: me.uid, sid })], { elevated: isElevated() });
+    const who = { user: me.username, uid: me.uid, sid };
+    const dir = path.join(app.getPath('userData'), 'permission-backups');
+    fs.mkdirSync(dir, { recursive: true });
+    const backup = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.txt`);
+    const summary = await engine.runSteps('old-access', 'Get permission to read the old files', 'command', [grantAccessCommand(process.platform, p.home, who, backup)], { elevated: isElevated() });
+    if (summary.steps[0]?.status === 'ok') {
+      let log = '';
+      try {
+        log = fs.readFileSync(summary.logFile, 'utf8');
+      } catch {
+        /* the record still says what was asked for */
+      }
+      fs.writeFileSync(grantsFile, JSON.stringify([...readGrants(), grantRecord(process.platform, p.home, who, log, fs.existsSync(backup) ? backup : undefined)], null, 2));
+    }
+    return summary;
+  });
+  ipcMain.handle('access-grants', () => readGrants().map((g) => ({ id: g.id, when: g.when, home: g.home, kind: g.kind })));
+  ipcMain.handle('access-undo', async (_e, id: string) => {
+    const g = readGrants().find((x) => x.id === String(id));
+    if (!g) throw new Error('MendKit has no record of that permission');
+    const summary = await engine.runSteps('old-access-undo', 'Take back permission to read the old files', 'command', [revokeAccessCommand(g)], { elevated: isElevated() });
+    if (summary.steps[0]?.status === 'ok') fs.writeFileSync(grantsFile, JSON.stringify(readGrants().filter((x) => x.id !== g.id), null, 2));
+    return summary;
   });
   ipcMain.handle('old-import', async (_e, index: number, ids: string[], includeApps: boolean) => {
     const p = oldProfiles[Number(index)];
@@ -846,7 +897,7 @@ function registerIpc(): void {
   const updateCommandIds = new Set(updateCategories.flatMap((c) => [c.refresh, c.check, c.install].filter((x): x is string => !!x && catalog.commands.has(x))));
 
   ipcMain.handle('update-categories', () =>
-    updateCategories.map((c) => ({ id: c.id, name: c.name, description: c.description, hasCheck: !!c.check, hasInstall: !!c.install, installLabel: c.installLabel ?? 'Install updates', openWindowsUpdate: !!c.openWindowsUpdate, choose: !!c.choose })),
+    updateCategories.map((c) => ({ id: c.id, name: c.name, description: c.description, hasCheck: !!c.check, hasInstall: !!c.install, installSafety: catalog.commands.get(c.install ?? '')?.safety ?? null, installLabel: c.installLabel ?? 'Install updates', openWindowsUpdate: !!c.openWindowsUpdate, choose: !!c.choose })),
   );
   // App updates to choose from: the list is kept here, so only apps it named can be installed.
   let appUpdateList: AppUpdate[] = [];
@@ -860,15 +911,22 @@ function registerIpc(): void {
     } else appUpdateList = [];
     return appUpdateList;
   });
-  ipcMain.handle('app-updates-selected', (_e, ids: string[]) => {
+  ipcMain.handle('app-updates-selected', (_e, ids: string[], overrideGates?: boolean) => {
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const chosen = appUpdateList.filter((u) => want.has(u.id));
     if (!chosen.length) throw new Error('Choose at least one app to update');
-    return engine.runSteps('app-updates-selected', `Update ${chosen.length} app${chosen.length === 1 ? '' : 's'}`, 'command', appUpdateCommands(catalog.platform, chosen), { elevated: isElevated() });
+    const title = `Update ${chosen.length} app${chosen.length === 1 ? '' : 's'}`;
+    // Windows: a restore point first whenever MendKit can save one (it needs administrator rights). If it cannot
+    // be saved, no app is updated, unless the technician ticked "Go ahead even if a restore point cannot be saved".
+    if (catalog.platform === 'win32' && isElevated() && catalog.commands.has(SAFETY_NET.win32))
+      return engine.runStepsGuarded(SAFETY_NET.win32, 'app-updates-selected', title, appUpdateCommands(catalog.platform, chosen), { elevated: true, overrideGates: settings.mode === 'technician' && overrideGates === true }, 'A restore point could not be saved, so no app was updated. This often happens while a Windows update is waiting for a restart: restart the computer and try again.');
+    return engine.runSteps('app-updates-selected', title, 'command', appUpdateCommands(catalog.platform, chosen), { elevated: isElevated() });
   });
-  ipcMain.handle('run-update', (_e, catId: string, action: string) => {
+  ipcMain.handle('run-update', (_e, catId: string, action: string, confirmed?: boolean) => {
     const cat = updateCategories.find((c) => c.id === String(catId));
     if (!cat) throw new Error('Unknown update category');
+    const risky = action === 'check' ? undefined : catalog.commands.get(cat.install ?? '');
+    if (risky && isRisky(risky)) requireConfirmed(confirmed, risky.name);
     const ids =
       action === 'check'
         ? [cat.refresh, cat.check].filter((x): x is string => !!x && updateCommandIds.has(x) && has(x))

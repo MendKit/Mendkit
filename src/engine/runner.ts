@@ -99,6 +99,29 @@ export class Engine extends EventEmitter {
     return this.run(def.id, def.name, 'command', [{ def, step: { command: def.id } }], opts);
   }
 
+  /**
+   * Runs one catalog command with a safety net first: the restore point or snapshot must succeed, or the
+   * command does not run (unless the technician chose to carry on without one).
+   */
+  runGuarded(netId: string, commandId: string, opts: RunOptions): Promise<RunSummary> {
+    const net = this.catalog.commands.get(netId);
+    const def = this.catalog.commands.get(commandId);
+    if (!def) throw new Error(`Unknown command "${commandId}"`);
+    if (!net) return this.runCommand(commandId, opts);
+    return this.run(def.id, def.name, 'command', [{ def: net, step: { command: net.id, gate: true, overridable: true } }, { def, step: { command: def.id } }], opts);
+  }
+
+  /**
+   * Like runSteps, with the restore point or snapshot first: if it cannot be saved, none of the steps run
+   * (unless the technician chose to carry on without one). `netProblem` says what that means here.
+   */
+  runStepsGuarded(netId: string, id: string, title: string, steps: CommandDef[], opts: RunOptions, netProblem?: string): Promise<RunSummary> {
+    const net = this.catalog.commands.get(netId);
+    const items: Item[] = steps.map((def) => ({ def, step: { command: def.id, onFail: 'continue' as const } }));
+    if (net) items.unshift({ def: netProblem ? { ...net, friendly: { title: net.name, ok: 'Completed.', ...net.friendly, problem: netProblem } } : net, step: { command: net.id, gate: true, overridable: true } });
+    return this.run(id, title, 'command', items, opts);
+  }
+
   /** Installs or removes a catalog tool through the system package manager. */
   runTool(toolId: string, action: 'install' | 'remove', opts: RunOptions): Promise<RunSummary> {
     const tool = this.catalog.tools.find((t) => t.id === toolId);
@@ -496,6 +519,15 @@ export function toolCommand(tool: ToolDef, action: 'install' | 'remove', manager
     exec = 'powershell.exe';
     args = ['-NoProfile', '-NonInteractive', '-Command', script];
   }
+  if (!install && (manager === 'apt' || manager === 'dnf' || manager === 'zypper')) {
+    // apt, dnf and zypper also remove every package that depends on the one removed, without asking. Removing a
+    // tool must never take anything else with it (a desktop meta-package, which a later autoremove would follow):
+    // if it would, nothing is removed and the log names what depends on it.
+    const sq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+    const others = manager === 'apt' ? `LC_ALL=C apt-get -s remove ${sq(name)} | awk '/^Remv /{print $2}' | grep -vx ${sq(name)}` : `rpm -q --whatrequires ${sq(name)} 2>/dev/null | grep -v '^no package'`;
+    args = ['-c', `others=$(${others}); [ -z "$others" ] || { echo "MK_NEEDED_BY: Not removed, because removing it would also remove: $(echo $others). Remove it by hand if that is intended."; exit 1; }; exec ${[exec, ...args].map(sq).join(' ')}`];
+    exec = 'sh';
+  }
   return {
     id: `${action}-${tool.id}`,
     name: `${install ? 'Install' : 'Remove'} ${tool.name}`,
@@ -508,7 +540,7 @@ export function toolCommand(tool: ToolDef, action: 'install' | 'remove', manager
     friendly: {
       title: tool.name,
       ok: install ? `${tool.name} was installed.` : `${tool.name} was removed.`,
-      problem: install ? `${tool.name} could not be installed.` : `${tool.name} could not be removed.`,
+      problem: install ? `${tool.name} could not be installed.` : `${tool.name} could not be removed. The log says why. If other programs need it, MendKit left everything as it was.`,
       notes: install
         ? [
             { pattern: 'already installed|is already the newest|No newer package versions', level: 'good', message: `${tool.name} is already installed.` },

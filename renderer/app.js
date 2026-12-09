@@ -508,8 +508,11 @@ function renderRepair(view) {
   ct.append(el('tr', {}, el('th', { textContent: 'Command' }), el('th', { textContent: 'Time' }), el('th')));
   for (const c of state.catalog.commands) {
     const b = el('button', { className: 'ghost run', textContent: 'Run' });
-    b.onclick = () => run(() => api.runCommand(c.id));
+    // Commands that change settings or delete something ask first; the rest run straight away.
+    b.onclick = () => (isRisky(c) ? confirmFirst(b, safetyQuestion(c), () => run(() => api.runCommand(c.id, true, override.checked))) : run(() => api.runCommand(c.id)));
     const name = el('td', {}, el('strong', { textContent: c.name }));
+    if (c.safety.level === 'change') name.append(el('span', { className: 'tag hot', textContent: 'changes settings' }));
+    if (c.safety.level === 'remove') name.append(el('span', { className: 'tag hot', textContent: 'deletes' }));
     if (c.admin) name.append(el('span', { className: 'tag', textContent: 'admin' }));
     if (c.needsRestart) name.append(el('span', { className: 'tag', textContent: 'restart' }));
     name.append(el('br'), el('small', { textContent: c.description }));
@@ -630,7 +633,10 @@ function showPreview(recipeId, label, overrideGates) {
     if (d.gate) li.append(el('span', { className: 'tag', textContent: 'must succeed to continue' }));
     if (d.needsRestart) li.append(el('span', { className: 'tag', textContent: 'restart' }));
     if (d.admin && state.mode === 'technician') li.append(el('span', { className: 'tag', textContent: 'admin' }));
+    if (isRisky(d)) li.append(el('span', { className: 'tag hot', textContent: d.safety.level === 'remove' ? 'deletes' : 'changes settings' }));
     li.append(el('br'), el('span', { className: 'dim', textContent: d.description }));
+    // Steps that change settings or delete something say so here, before anything runs, with the way back.
+    if (isRisky(d)) li.append(el('br'), el('span', { textContent: d.safety.warn }), el('br'), el('span', { className: 'dim', textContent: `To undo: ${d.safety.undo}` }));
     list.append(li);
   }
   const after = el('select', { className: 'text' }, el('option', { value: '', textContent: 'When it finishes: do nothing' }), el('option', { value: 'restart', textContent: 'When it finishes: restart the computer' }), el('option', { value: 'shutdown', textContent: 'When it finishes: shut down' }));
@@ -1083,7 +1089,7 @@ async function showRemoteAudit() {
       );
       const go = el('button', { className: 'big run', textContent: 'Yes, remove them' });
       go.onclick = () => run(async () => {
-        const summary = await api.remoteRemove(ids);
+        const summary = await api.remoteRemove(ids, true);
         showResults(summary);
         $('#view').append(el('div', { className: 'notice' }, el('span', { textContent: 'If a stranger had access: restart the computer and scan again, then change your email and banking passwords from a different device, and call your bank if you entered or showed any account details.' })));
       });
@@ -1481,21 +1487,50 @@ const WIN_TOOLS = [
 ];
 
 /** A button that needs a second click, with the warning shown in between. */
-function twoStep(label, warning, action) {
-  const b = el('button', { className: 'ghost', textContent: label });
-  let armed = false;
-  b.onclick = () => {
-    if (!armed) {
-      armed = true;
-      b.textContent = 'Click again to go ahead';
-      migSafeStatus(warning);
-      setTimeout(() => { armed = false; b.textContent = label; }, 15000);
-      return;
-    }
-    armed = false;
-    b.textContent = label;
+/**
+ * Asks before anything that changes settings or deletes something. The question opens right under the
+ * button that was clicked and says what will happen and how to undo it. Harmless actions never come here.
+ * opts: { title, lines: [text], undo, yes, danger }
+ */
+function confirmFirst(anchor, opts, action) {
+  document.querySelectorAll('.confirm-box').forEach((n) => (n.closest('tr.confirm-row') || n).remove());
+  const yes = el('button', { className: opts.danger === false ? 'run' : 'run danger', textContent: opts.yes || 'Yes, go ahead' });
+  const no = el('button', { className: 'ghost', textContent: 'Cancel' });
+  const box = el('div', { className: 'notice confirm-box' },
+    el('span', {},
+      el('strong', { textContent: opts.title }),
+      ...(opts.lines || []).filter(Boolean).map((t) => el('p', { textContent: t })),
+      ...(opts.undo ? [el('p', { className: 'dim', textContent: `To undo: ${opts.undo}` })] : [])),
+    yes, no);
+  const row = anchor.closest('tr');
+  const holder = row ? el('tr', { className: 'confirm-row' }, el('td', { colSpan: 12 }, box)) : box;
+  const close = () => holder.remove();
+  no.onclick = close;
+  yes.onclick = () => {
+    close();
     action();
   };
+  if (row) row.after(holder);
+  else (anchor.closest('.toolbar, .result-foot') || anchor).after(holder);
+  no.focus();
+}
+
+/** The words shown before a catalog command that changes or deletes something. */
+function safetyQuestion(c) {
+  const s = c.safety || {};
+  return {
+    title: s.level === 'remove' ? `${c.name}: this deletes or uninstalls something` : `${c.name}: this changes settings on this computer`,
+    lines: [s.warn, c.restorePointFirst ? 'MendKit saves a Windows restore point first. If that cannot be saved, the command does not run.' : s.backup || ''],
+    undo: s.undo,
+    yes: 'Yes, run it',
+  };
+}
+const isRisky = (c) => !!c.safety && (c.safety.level === 'change' || c.safety.level === 'remove');
+
+/** A button that asks before it acts: the warning opens under it with a clear yes and a cancel. */
+function twoStep(label, warning, action) {
+  const b = el('button', { className: 'ghost', textContent: label });
+  b.onclick = () => confirmFirst(b, { title: `${label}?`, lines: [warning] }, action);
   return b;
 }
 
@@ -1536,9 +1571,9 @@ async function showWinUpgrade() {
     switch (c.fix) {
       case 'firmware-tpm':
       case 'firmware-uefi':
-        return twoStep('Restart into firmware settings', 'The computer will restart in 10 seconds into its firmware settings. Save your work first. There, look under Security or Advanced for TPM, Intel PTT or AMD fTPM, and under Boot for Secure Boot and UEFI. Save and exit with the key shown (often F10).', () => go(api.upgradeFirmware));
+        return twoStep('Restart into firmware settings', 'The computer will restart in 10 seconds into its firmware settings. Save your work first. There, look under Security or Advanced for TPM, Intel PTT or AMD fTPM, and under Boot for Secure Boot and UEFI. Save and exit with the key shown (often F10).', () => go(() => api.upgradeFirmware(true)));
       case 'mbr2gpt':
-        return twoStep('Convert the drive to GPT', 'Microsoft\'s MBR2GPT tool checks the drive first and only converts if it is safe. Afterwards the computer will NOT start until you switch the firmware from Legacy/CSM to UEFI. Back up first, and save the BitLocker recovery key if the drive is encrypted.', () => go(api.upgradeMbr2gpt));
+        return twoStep('Convert the drive to GPT', 'Microsoft\'s MBR2GPT tool checks the drive first and only converts if it is safe. Afterwards the computer will NOT start until you switch the firmware from Legacy/CSM to UEFI. Back up first, and save the BitLocker recovery key if the drive is encrypted.', () => go(() => api.upgradeMbr2gpt(true)));
       case 'space': {
         const b = el('button', { className: 'ghost', textContent: 'Free up space' });
         b.onclick = () => showWinSpace();
@@ -1645,9 +1680,13 @@ async function showWinSpace() {
       go.onclick = () => {
         const ids = picks.filter((p) => p.box.checked).map((p) => p.id);
         if (!ids.length) return migSafeStatus('Tick at least one item to delete.');
-        run(async () => showResults(await api.winSpaceClean(ids)));
+        // Items that cannot be made again are asked about first; caches and temporary files are not.
+        const risky = r.items.filter((it) => ids.includes(it.id) && it.confirm);
+        const start = () => run(async () => showResults(await api.winSpaceClean(ids, true)));
+        if (risky.length) confirmFirst(go, { title: 'Some of the ticked items cannot be brought back', lines: risky.map((it) => `${it.name}: ${it.confirm}`), yes: 'Yes, delete them' }, start);
+        else start();
       };
-      f.holder.append(t, el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: 'Deleted files do not go to the Recycle Bin. Close browsers before clearing their caches. Windows.old and upgrade leftovers are cleared by Windows\' own Disk Cleanup, which shows its own progress window.' }));
+      f.holder.append(t, el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: 'Deleted files do not go to the Recycle Bin, except device backups, which do. Temporary files changed in the last day are kept. Close browsers before clearing their caches. Windows.old and upgrade leftovers are cleared by Windows\' own Disk Cleanup, which shows its own progress window.' }));
     }
     if (r.large.length) {
       f.holder.append(el('h2', { textContent: 'Large files' }), el('p', { className: 'dim', textContent: 'Files over 1 GB in your folders. Look at each yourself; MendKit will not delete them.' }));
@@ -1891,7 +1930,11 @@ async function showLinuxSpace() {
       go.onclick = () => {
         const ids = picks.filter((p) => p.box.checked).map((p) => p.id);
         if (!ids.length) return migSafeStatus('Tick at least one item to delete.');
-        run(async () => showResults(await api.linuxSpaceClean(ids)));
+        // Items that cannot be made again are asked about first; caches and temporary files are not.
+        const risky = r.items.filter((it) => ids.includes(it.id) && it.confirm);
+        const start = () => run(async () => showResults(await api.linuxSpaceClean(ids, true)));
+        if (risky.length) confirmFirst(go, { title: 'Some of the ticked items cannot be brought back', lines: risky.map((it) => `${it.name}: ${it.confirm}`), yes: 'Yes, delete them' }, start);
+        else start();
       };
       f.holder.append(t, el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: 'Deleted files do not go to the Trash. Items for the whole computer ask for your password.' }));
     }
@@ -1938,7 +1981,16 @@ async function showLinuxBoot() {
   const grub = el('input', { type: 'checkbox', checked: true });
   const initr = el('input', { type: 'checkbox', checked: false });
   const go = el('button', { className: 'big run', textContent: 'Repair it' });
-  go.onclick = () => run(async () => showResults(await api.linuxBootRepair(sel.value, { fsck: fsck.checked, grub: grub.checked, initramfs: initr.checked })));
+  go.onclick = () => confirmFirst(go, {
+    title: `Repair the system on ${sel.value}?`,
+    lines: [
+      fsck.checked ? 'The file system check fixes what it finds without asking. On a drive that is failing, that can lose files: copy anything important off first if the drive has been making errors.' : '',
+      grub.checked ? 'The boot loader is installed again on that drive, replacing the one there. Another system that starts from the same drive may need its menu entry rebuilt.' : '',
+      initr.checked ? 'The start-up images of the installed system are rebuilt.' : '',
+    ],
+    undo: 'These repairs cannot be undone. Back up the drive first if in doubt (Disk image, or Migrate).',
+    yes: 'Yes, repair it',
+  }, () => run(async () => showResults(await api.linuxBootRepair(sel.value, { fsck: fsck.checked, grub: grub.checked, initramfs: initr.checked }, true))));
   f.holder.append(
     el('h2', { textContent: '1. The installed system\'s partition' }),
     el('p', { className: 'dim', textContent: 'Choose the partition holding the installed Linux (usually the largest ext4 or btrfs one). MendKit checks it really holds a system before changing anything.' }),
@@ -1980,7 +2032,7 @@ async function showLinuxUpgrade() {
     }
     showResults(res);
     const reboot = el('button', { className: 'big run', textContent: 'Restart and upgrade' });
-    reboot.onclick = () => run(async () => showResults(await api.linuxUpgradeReboot()));
+    reboot.onclick = () => confirmFirst(reboot, { title: 'Restart and upgrade now?', lines: ['The computer restarts straight away and installs the new Fedora release. That takes up to an hour, and it cannot be used or switched off until it finishes. Save and close everything first.'], undo: 'An upgrade cannot be undone by MendKit. Restore a Timeshift snapshot or your backup to go back.', yes: 'Yes, restart and upgrade' }, () => run(async () => showResults(await api.linuxUpgradeReboot(true))));
     $('#view').append(el('div', { className: 'notice' }, el('span', { textContent: 'When the download has finished without errors, save your work and click Restart and upgrade. The computer restarts, upgrades (30 to 60 minutes) and restarts again.' }), reboot));
   });
   f.holder.append(el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: blocked ? 'Fix the items marked in red first.' : r.method === 'fedora' ? 'MendKit downloads the new release, then you restart to install it.' : 'The distribution\'s own upgrade tool opens and guides you through it.' }));
@@ -2053,14 +2105,14 @@ async function showMacStartup() {
       const t = el('table');
       for (const n of r.loginItems) {
         const b = el('button', { className: 'ghost', textContent: 'Remove' });
-        b.onclick = async () => {
+        b.onclick = () => confirmFirst(b, { title: `Stop ${n} opening when you sign in?`, lines: ['It is taken off the login items list. The app itself is not removed.'], undo: 'Add it again in System Settings, General, Login Items.', yes: 'Yes, take it off the list', danger: false }, async () => {
           try {
             await api.macLoginItemRemove(n);
             b.closest('tr').remove();
           } catch (err) {
             migSafeStatus(errText(err));
           }
-        };
+        });
         t.append(el('tr', {}, el('td', { textContent: n }), el('td', { className: 'act' }, b)));
       }
       f.holder.append(t);
@@ -2112,7 +2164,11 @@ async function showMacSpace() {
       go.onclick = () => {
         const ids = picks.filter((p) => p.box.checked).map((p) => p.id);
         if (!ids.length) return migSafeStatus('Tick at least one item to delete.');
-        run(async () => showResults(await api.macSpaceClean(ids)));
+        // Items that cannot be made again are asked about first; caches and temporary files are not.
+        const risky = r.items.filter((it) => ids.includes(it.id) && it.confirm);
+        const start = () => run(async () => showResults(await api.macSpaceClean(ids, true)));
+        if (risky.length) confirmFirst(go, { title: 'Some of the ticked items cannot be brought back', lines: risky.map((it) => `${it.name}: ${it.confirm}`), yes: 'Yes, delete them' }, start);
+        else start();
       };
       f.holder.append(el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: 'Deleted files do not go to the Trash. If the Trash or a device backup cannot be deleted, give MendKit Full Disk Access in System Settings, Privacy & Security.' }));
     }
@@ -2354,16 +2410,30 @@ async function renderUndo(view) {
     }
     view.append(t);
   }
+  const grants = await api.accessGrants();
+  if (grants.length) {
+    view.append(el('h2', { textContent: 'Permissions MendKit gave' }), el('p', { className: 'dim', textContent: 'Given so this account could read a user folder on an old drive. Connect the drive before taking one back.' }));
+    const t = el('table');
+    for (const g of grants) {
+      const b = el('button', { className: 'ghost run', textContent: 'Take back' });
+      b.onclick = async () => {
+        await run(async () => showResults(await api.accessUndo(g.id)));
+      };
+      const what = g.kind === 'ownership-ignored' ? 'Ownership ignored on the drive' : g.kind === 'modes' ? 'Files opened for reading' : 'Read permission added';
+      t.append(el('tr', {}, el('td', {}, el('strong', { textContent: g.home }), el('br'), el('small', { textContent: `${what}, ${new Date(g.when).toLocaleString()}` })), el('td', { className: 'act' }, b)));
+    }
+    view.append(t);
+  }
   view.append(el('h2', { textContent: 'Tools MendKit installed' }));
   if (!c.tools.length) view.append(el('p', { className: 'lead', textContent: 'MendKit has not installed any tools that are still recorded.' }));
   else {
     const t = el('table');
     for (const tool of c.tools) {
       const b = el('button', { className: 'ghost run', textContent: 'Remove' });
-      b.onclick = async () => {
-        await run(() => api.undoTool(tool.id));
+      b.onclick = () => confirmFirst(b, { title: `Uninstall ${tool.name}?`, lines: ['MendKit installed this tool. Removing it uninstalls it from this computer.'], undo: 'Install it again from the Tools screen.', yes: 'Yes, uninstall it' }, async () => {
+        await run(() => api.undoTool(tool.id, true));
         again();
-      };
+      });
       t.append(el('tr', {}, el('td', {}, el('strong', { textContent: tool.name }), el('br'), el('small', { textContent: `Installed ${new Date(tool.when).toLocaleString()}` })), el('td', { className: 'act' }, b)));
     }
     view.append(t);
@@ -2453,7 +2523,7 @@ api.onSelfUpdate((u) => {
 });
 
 /** Lists apps with updates waiting and lets the user tick which ones to update. */
-async function paintAppUpdates(chk, list) {
+async function paintAppUpdates(chk, list, net) {
   if (state.running) return;
   chk.disabled = true;
   chk.textContent = 'Checking...';
@@ -2505,10 +2575,28 @@ async function paintAppUpdates(chk, list) {
   }
   go.onclick = () => {
     const ids = rows.filter((r) => r.box.checked).map((r) => r.u.id);
-    if (ids.length) run(async () => showResults(await api.appUpdatesSelected(ids)));
+    if (ids.length) run(async () => showResults(await api.appUpdatesSelected(ids, net.override())));
   };
   paint();
   list.replaceChildren(el('div', { className: 'toolbar' }, count, selAll, selNone), t, el('div', { className: 'toolbar' }, go));
+}
+
+/**
+ * What protects app updates, said before they run. On Windows with administrator rights a restore point is
+ * saved first; in Technician mode there is a choice to go ahead if it cannot be saved.
+ */
+function appUpdateNet() {
+  const win = state.info.platform === 'win32';
+  const canSave = win && state.info.elevated;
+  const text = !win
+    ? 'Each app is updated on its own, so one that fails does not stop the rest. MendKit never uninstalls an app.'
+    : canSave
+      ? 'MendKit saves a restore point first, then checks each app after its update: one that its own update removed is installed again. MendKit never uninstalls an app.'
+      : 'MendKit is not running as administrator, so it cannot save a restore point first. Each app is still checked after its update: one that its own update removed is installed again.';
+  const box = el('input', { type: 'checkbox' });
+  const els = [el('p', { className: 'lead note', textContent: text })];
+  if (canSave && state.mode === 'technician') els.push(el('label', { className: 'switch' }, box, 'Go ahead even if a restore point cannot be saved'));
+  return { text, els, undo: win ? 'Use the restore point (Undo Center, Open System Restore), or install the older version from the maker\'s website.' : 'Install the older version from the maker\'s website.', override: () => box.checked };
 }
 
 async function renderUpdates(view) {
@@ -2535,17 +2623,29 @@ async function renderUpdates(view) {
     if (c.choose) {
       const chk = el('button', { className: 'run', textContent: 'Check for app updates' });
       const all = el('button', { className: 'ghost run', textContent: 'Update everything' });
+      const net = appUpdateNet();
       // Everything goes through the same one-app-at-a-time updates, so one failure does not stop the rest and each gets its own fix.
-      all.onclick = () =>
-        run(async () => {
-          const ups = await api.appUpdatesChoose();
-          if (!ups.length) return list.replaceChildren(el('p', { className: 'lead good-text', textContent: 'All your apps are up to date.' }));
-          showResults(await api.appUpdatesSelected(ups.map((u) => u.id)));
+      // It changes every app on the computer, so it says which ones and asks first.
+      all.onclick = async () => {
+        let ups = null;
+        await run(async () => {
+          ups = await api.appUpdatesChoose();
         });
+        if (!ups) return;
+        if (!ups.length) return list.replaceChildren(el('p', { className: 'lead good-text', textContent: 'All your apps are up to date.' }));
+        const names = ups.map((u) => u.name);
+        confirmFirst(all, {
+          title: `Update all ${ups.length} app${ups.length === 1 ? '' : 's'}?`,
+          lines: [`${names.slice(0, 12).join(', ')}${names.length > 12 ? `, and ${names.length - 12} more` : ''}.`, net.text],
+          undo: net.undo,
+          yes: 'Yes, update them',
+          danger: false,
+        }, () => run(async () => showResults(await api.appUpdatesSelected(ups.map((u) => u.id), net.override()))));
+      };
       const list = el('div', { className: 'pick-list' });
-      chk.onclick = () => paintAppUpdates(chk, list);
+      chk.onclick = () => paintAppUpdates(chk, list, net);
       bar.append(chk, all);
-      box.append(bar, list);
+      box.append(bar, ...net.els, list);
       view.append(box);
       continue;
     }
@@ -2556,7 +2656,8 @@ async function renderUpdates(view) {
     }
     if (c.hasInstall) {
       const ins = el('button', { className: 'run', textContent: c.installLabel || 'Install updates' });
-      ins.onclick = () => run(async () => showResults(await api.runUpdate(c.id, 'install')));
+      const go = () => run(async () => showResults(await api.runUpdate(c.id, 'install', true)));
+      ins.onclick = () => (c.installSafety && isRisky({ safety: c.installSafety }) ? confirmFirst(ins, { title: `${c.name}: check before installing`, lines: [c.installSafety.warn], undo: c.installSafety.undo, yes: 'Yes, install them' }, go) : go());
       bar.append(ins);
     }
     box.append(bar);
@@ -2604,6 +2705,7 @@ async function renderUpdates(view) {
     toggle.onclick = () => set(!sch.enabled);
     upd.onchange = () => sch.enabled && set(true);
     box.append(el('div', { className: 'toolbar' }, toggle, state2, el('label', { className: 'switch' }, upd, 'Also install app updates')));
+    if (state.info.platform === 'win32') box.append(el('p', { className: 'lead note', textContent: 'With app updates, a restore point is saved first. If it cannot be saved, the app updates wait for next month. MendKit never uninstalls an app; one that its own update removed is installed again.' }));
     if (state.info.platform === 'win32' && !sch.elevated && !sch.enabled) box.append(el('p', { className: 'lead note', textContent: 'Turn it on while MendKit is running as administrator, or the monthly run will skip the cleanup and scan steps.' }));
     const now = el('button', { className: 'ghost run', textContent: 'Run it now' });
     now.onclick = () => showPreview(upd.checked ? 'light-maintenance-updates' : 'light-maintenance');
@@ -2695,10 +2797,10 @@ async function renderSetup(view, editing) {
     const bar = el('div', { className: 'toolbar' }, apply, edit, exp);
     if (!p.builtin) {
       const del = el('button', { className: 'ghost', textContent: 'Delete' });
-      del.onclick = async () => {
+      del.onclick = () => confirmFirst(del, { title: `Delete the profile "${p.name}"?`, lines: ['The saved list of apps, tools and tweaks is deleted from MendKit. Nothing is uninstalled from this computer.'], undo: 'Export the profile first if you may want it back.', yes: 'Yes, delete it' }, async () => {
         await api.profileDelete(p.id);
         renderSetup(view);
-      };
+      });
       bar.append(del);
     }
     view.append(el('div', { className: 'card up' }, el('strong', { textContent: p.name }), ...(p.builtin ? [el('span', { className: 'tag', textContent: 'built in' })] : []), el('p', { className: 'lead', textContent: [p.description, ...parts].filter(Boolean).join(' ') }), bar));
@@ -3077,11 +3179,21 @@ async function renderTools(view) {
       status.className = has ? 'good' : '';
       btn.textContent = has ? 'Remove' : state.online === false && cache.entries[tool.id] ? 'Install from cache' : 'Install';
       btn.disabled = state.running;
-      btn.onclick = async () => {
-        await run(() => api.toolAction(tool.id, has ? 'remove' : 'install'));
+      const act = async () => {
+        await run(() => api.toolAction(tool.id, has ? 'remove' : 'install', true));
         state.toolStatus = null;
         if (state.screen === 'tools') show('tools');
       };
+      // Removing uninstalls the program, so it asks first, and says whose copy it is.
+      const mine = (data.byMendKit || []).includes(tool.id);
+      btn.onclick = () => (has
+        ? confirmFirst(btn, {
+          title: `Uninstall ${tool.name} from this computer?`,
+          lines: [mine ? 'MendKit installed this tool. Removing it uninstalls it.' : 'MendKit did not install this. It was already on the computer, so it may be the customer\'s own copy, with their settings. Removing it uninstalls it for everyone who uses this computer.', state.info.platform === 'linux' ? 'If another program needs it, nothing is removed and the result says which program.' : ''],
+          undo: 'Install it again from this screen. Settings the program kept may not come back.',
+          yes: 'Yes, uninstall it',
+        }, act)
+        : act());
     }
   };
   if (!state.toolStatus) state.toolStatus = await api.toolsStatus();
@@ -3491,15 +3603,32 @@ function renderOldDrive(view) {
           detail.replaceChildren(el('div', { className: 'notice' }, el('span', { textContent: `The old computer's permissions keep ${scan.locked.join(', ')} closed. Restart MendKit as administrator; it then opens them for you and carries on.` })), adminNotice());
           return;
         }
-        detail.replaceChildren(el('p', { className: 'lead', textContent: `The old computer's permissions keep ${scan.locked.join(', ')} closed. Getting permission to read them${platform === 'win32' ? '' : ' (enter this computer\'s password if asked)'}...` }));
-        try {
-          const r = await api.oldGrant(Number(who.value));
-          const st = r.steps[0];
-          if (st && st.status !== 'ok') migStatus(st.friendly?.message || 'Permission could not be given.');
-        } catch (err) {
-          migStatus(errText(err));
-        }
-        return load(true);
+        // Changing who may read someone's folders is the technician's choice, so it waits for a click.
+        const ask = el('button', { className: 'run', textContent: 'Give this account permission to read them' });
+        const skip = el('button', { className: 'ghost', textContent: 'Carry on without them' });
+        const how = platform === 'win32'
+          ? 'MendKit adds read-only permission for this account to that user folder on the old drive. Where Windows refuses even that, it first makes the Administrators group the owner of those folders.'
+          : platform === 'darwin'
+            ? 'For a drive that is plugged in, MendKit tells this Mac to ignore the old computer\'s ownership on it. Otherwise it adds read-only permission for this account.'
+            : 'MendKit adds read-only permission for this account to that user folder on the old drive.';
+        detail.replaceChildren(
+          el('div', { className: 'notice' }, el('span', {},
+            el('strong', { textContent: `The old computer's permissions keep these folders closed: ${scan.locked.join(', ')}.` }),
+            el('p', { textContent: `${how} The files themselves are not changed, and the permission can be taken away again from the Undo Center.${platform === 'win32' ? '' : ' Enter this computer\'s password if asked.'}` }))),
+          el('div', { className: 'toolbar' }, ask, skip));
+        skip.onclick = () => load(true);
+        ask.onclick = async () => {
+          ask.disabled = true;
+          try {
+            const r = await api.oldGrant(Number(who.value), true);
+            const st = r.steps[0];
+            if (st && st.status !== 'ok') migStatus(st.friendly?.message || 'Permission could not be given.');
+          } catch (err) {
+            migStatus(errText(err));
+          }
+          load(true);
+        };
+        return;
       }
       detail.replaceChildren(el('h2', { textContent: '3. What to copy' }));
       if (scan.locked.length) detail.append(el('div', { className: 'notice' }, el('span', { textContent: `Still closed: ${scan.locked.join(', ')}. Files in ${scan.locked.length === 1 ? 'it' : 'them'} are skipped. ${state.info.platform === 'darwin' ? 'Check MendKit has Full Disk Access (Permissions in the menu).' : 'A drive protected by BitLocker or FileVault has to be unlocked first.'}` })));
@@ -3639,7 +3768,7 @@ async function renderDrive(view) {
   fgo.onclick = () => {
     if (!ready) return migSafeStatus('Add files or a folder to erase first.');
     if (fconfirm.value.trim() !== 'ERASE') return migSafeStatus('Type ERASE in the box to confirm. Erased files cannot be brought back.');
-    run(async () => showResults(await api.wipeFilesStart('ERASE')), api.wipeCancel);
+    run(async () => showResults(await api.wipeFilesStart(fconfirm.value.trim())), api.wipeCancel);
   };
   fb.append(el('div', { className: 'toolbar' }, mkPick('Add files', 'files'), mkPick('Add a folder', 'folder'), clear), flist, el('div', { className: 'toolbar' }, fconfirm, fgo));
   view.append(fb);
@@ -3654,16 +3783,27 @@ async function renderDrive(view) {
   view.append(sb);
 
   // Whole drive
-  const db = el('div', { className: 'card up' }, el('strong', { textContent: 'Erase a whole drive' }), el('p', { className: 'lead', textContent: 'Overwrites every part of an external or second drive with zeros. Everything on it is destroyed. The drive this computer runs from is never listed.' }));
+  const db = el('div', { className: 'card up' }, el('strong', { textContent: 'Erase a whole drive' }), el('p', { className: 'lead', textContent: 'Overwrites every part of an external or second drive with zeros. Everything on it is destroyed. The drive this computer runs from, and any drive that holds MendKit, its saved installers or the weekly backup, is never listed.' }));
   if (drives.length) {
     const dsel = el('select', { className: 'text' }, ...drives.map((d) => el('option', { value: d.id, textContent: `${d.name}, ${d.size} (${d.detail})` })));
     const dconfirm = confirmBox();
     const dgo = el('button', { className: 'run danger', textContent: 'Erase the drive' });
     dgo.onclick = () => {
       if (dconfirm.value.trim() !== 'ERASE') return migSafeStatus('Type ERASE in the box to confirm. Everything on the chosen drive will be destroyed.');
-      run(async () => showResults(await api.wipeDriveStart(dsel.value, 'ERASE')), api.wipeCancel);
+      const chosen = drives.find((d) => d.id === dsel.value);
+      run(async () => showResults(await api.wipeDriveStart(dsel.value, dconfirm.value.trim(), chosen && chosen.fingerprint)), api.wipeCancel);
     };
-    db.append(el('div', { className: 'toolbar' }, dsel), el('div', { className: 'toolbar' }, dconfirm, dgo));
+    // A drive that holds Windows, user folders or a backup is said so plainly before ERASE is typed.
+    const holds = el('p', { className: 'lead note' });
+    const sayHolds = () => {
+      const d = drives.find((x) => x.id === dsel.value);
+      const m = d && /Holds (.+)$/.exec(d.detail);
+      holds.textContent = m ? `This drive holds ${m[1]}. Make sure it is the one to erase: everything on it is destroyed, with no way back.` : '';
+      holds.hidden = !m;
+    };
+    dsel.onchange = sayHolds;
+    sayHolds();
+    db.append(el('div', { className: 'toolbar' }, dsel), holds, el('div', { className: 'toolbar' }, dconfirm, dgo));
     if (state.info.platform === 'win32' && !state.info.elevated) db.append(el('p', { className: 'lead note', textContent: 'Erasing a drive needs administrator rights. Use "Restart as administrator" on the Dashboard first.' }));
   } else db.append(el('p', { className: 'lead note', textContent: 'No drive that can be erased is connected. Connect the external drive, then open this screen again.' }));
   view.append(db);

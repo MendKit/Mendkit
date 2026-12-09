@@ -12,6 +12,9 @@
    "Enable-ComputerRestore -Drive 'C:\\' -ErrorAction Stop; Checkpoint-Computer -Description 'MendKit before repair' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; Write-Output 'Restore point saved (Windows keeps at most one per 24 hours).'"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Safety restore point",
@@ -33,6 +36,9 @@
    "$d = Get-PhysicalDisk; $d | Format-Table FriendlyName, MediaType, HealthStatus, OperationalStatus -AutoSize | Out-String -Width 200; if ($d | Where-Object { $_.HealthStatus -ne 'Healthy' }) { Write-Output 'One or more drives report a problem. Back up or image the drive before running repairs.'; exit 2 } else { exit 0 }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "exitNotes": {
    "2": "A drive reports a health problem"
@@ -55,6 +61,9 @@
    "/CheckHealth"
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Windows system files: quick check",
@@ -86,6 +95,9 @@
    "/ScanHealth"
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "heavy": true,
   "typicalMinutes": 10,
   "friendly": {
@@ -118,6 +130,9 @@
    "/RestoreHealth"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "heavy": true,
   "typicalMinutes": 15,
   "friendly": {
@@ -157,6 +172,9 @@
    "/scannow"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "heavy": true,
   "typicalMinutes": 15,
   "friendly": {
@@ -213,6 +231,9 @@
    "/StartComponentCleanup"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "heavy": true,
   "typicalMinutes": 10,
   "friendly": {
@@ -231,6 +252,9 @@
    "/scan"
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "heavy": true,
   "typicalMinutes": 5,
   "friendly": {
@@ -280,6 +304,9 @@
    "-SignatureUpdate"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Virus definitions",
@@ -305,6 +332,9 @@
    "1"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "heavy": true,
   "typicalMinutes": 5,
   "exitNotes": {
@@ -336,16 +366,22 @@
  {
   "id": "temp-cleanup",
   "name": "Clean temp folders",
-  "description": "Deletes temporary files from the user and Windows temp folders.",
+  "description": "Deletes temporary files that have not been changed for a day or more from the user and Windows temp folders. Newer files are left, so an installer that is waiting for a restart is not broken.",
   "exec": "powershell.exe",
   "args": [
    "-NoProfile",
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "Get-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Where-Object { -not $env:MENDKIT_KEEP -or $_.Name -ne (Split-Path $env:MENDKIT_KEEP -Leaf) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Write-Output 'Temp folders cleaned.'; exit 0"
+   "$cut = (Get-Date).AddDays(-1); $n = 0\nGet-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut -and (-not $env:MENDKIT_KEEP -or $_.Name -ne (Split-Path $env:MENDKIT_KEEP -Leaf)) } | ForEach-Object {\n  if ($_.PSIsContainer -and (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $cut } | Select-Object -First 1)) { return }\n  Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue; $n++\n}\nWrite-Output \"Temp folders cleaned: $n items older than a day were deleted. Newer files were left.\"; exit 0"
   ],
   "admin": true,
+  "safety": {
+   "level": "remove",
+   "warn": "Deletes temporary files that have not been changed for a day or more, from your temp folder and the Windows temp folder.",
+   "undo": "Cannot be undone. Only temporary files are deleted; newer ones and files in use are left.",
+   "noNet": "Only temporary files older than a day are deleted, and a restore point does not hold them anyway."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Temporary files",
@@ -362,6 +398,9 @@
    "/flushdns"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Website address cache",
@@ -379,6 +418,11 @@
    "reset"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Resets the Windows network catalog. VPN, antivirus and filtering software that plugs into networking may need to be repaired or reinstalled afterwards.",
+   "undo": "Use the restore point MendKit saves first (Undo Center, Open System Restore)."
+  },
   "needsRestart": true,
   "typicalMinutes": 1,
   "friendly": {
@@ -398,6 +442,11 @@
    "reset"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Resets the TCP/IP settings. A manually set IP address, gateway or DNS server is lost, so write them down first.",
+   "undo": "Use the restore point MendKit saves first (Undo Center, Open System Restore)."
+  },
   "needsRestart": true,
   "typicalMinutes": 1,
   "friendly": {
@@ -424,6 +473,9 @@
    "--disable-interactivity"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "App updates",
@@ -446,22 +498,37 @@
  {
   "id": "app-updates-install",
   "name": "Install all app updates",
-  "description": "Updates every app winget can update.",
-  "exec": "winget.exe",
+  "description": "Updates every app winget can update. Afterwards it checks that no app went missing; one that did is installed again.",
+  "exec": "powershell.exe",
   "args": [
-   "upgrade",
-   "--all",
-   "--accept-source-agreements",
-   "--accept-package-agreements",
-   "--disable-interactivity"
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ErrorActionPreference = 'SilentlyContinue'\nfunction Ids { $f = Join-Path $env:TEMP ('mendkit-apps-' + [guid]::NewGuid() + '.json'); winget.exe export -o $f --accept-source-agreements --disable-interactivity | Out-Null; $ids = @(); try { $ids = @((Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).Sources | ForEach-Object { $_.Packages } | ForEach-Object { $_.PackageIdentifier }) } catch {}; Remove-Item -LiteralPath $f -Force; $ids }\n$before = @(Ids)\nwinget.exe upgrade --all --accept-source-agreements --accept-package-agreements --disable-interactivity; $code = $LASTEXITCODE\n$after = @(Ids)\nif ($before.Count -and $after.Count) {\n  foreach ($id in @($before | Where-Object { $after -notcontains $_ })) {\n    winget.exe list --id $id --exact --accept-source-agreements --disable-interactivity | Out-Null\n    if (('0x{0:X8}' -f $LASTEXITCODE) -ne '0x8A150014') { continue }\n    \"MK_APP_MISSING: $id was removed by its own update and the new version did not install. Installing it again...\"\n    winget.exe install --id $id --exact --accept-source-agreements --accept-package-agreements --disable-interactivity\n    if ($LASTEXITCODE -eq 0) { \"MK_APP_RESTORED: $id\" } else { \"MK_APP_LOST: $id\"; $code = 1 }\n  }\n}\nexit $code"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Updates every app winget can update, one after another. A few apps' own installers remove the old version before putting in the new one. If the new one then fails, MendKit installs the app again and says so.",
+   "undo": "Use the restore point MendKit saves first (Undo Center, Open System Restore), or install the older version from the maker's website."
+  },
   "typicalMinutes": 15,
   "friendly": {
    "title": "App updates",
    "ok": "App updates were installed.",
    "problem": "Some app updates could not be installed.",
    "notes": [
+    {
+     "pattern": "MK_APP_LOST: (\\S+)",
+     "level": "problem",
+     "message": "The update for $1 removed the old version and then failed, and MendKit could not install it again. Install it from its maker's website, or go back with the restore point (Undo Center, Open System Restore). The log has the details."
+    },
+    {
+     "pattern": "MK_APP_RESTORED: (\\S+)",
+     "level": "attention",
+     "message": "The update for $1 removed the old version and then failed, so MendKit installed it again. Open it once to check that it works and is signed in."
+    },
     {
      "pattern": "Installer failed with exit code|hash does not match|install technology is different|package\\(s\\) (have|has) .*(failed|pins?)",
      "level": "attention",
@@ -483,6 +550,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $s=@(Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -and $_.State -ne 'Running' -and $_.ExitCode -notin 0,1077 }); $s | Format-Table Name, DisplayName, State, ExitCode -AutoSize | Out-String -Width 200; \"FAILED_SERVICES: $($s.Count)\""
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Background services",
@@ -513,6 +583,9 @@
    "%TEMP%\\mendkit-battery-report.html"
   ],
   "admin": false,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Battery",
@@ -540,6 +613,12 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Stop-Service Spooler -Force; Remove-Item \"$env:SystemRoot\\System32\\spool\\PRINTERS\\*\" -Recurse -Force; Start-Service Spooler; Get-Printer | Format-Table Name, PrinterStatus, DriverName -AutoSize | Out-String -Width 200; if ((Get-Service Spooler).Status -ne 'Running') { exit 1 }"
   ],
   "admin": true,
+  "safety": {
+   "level": "remove",
+   "warn": "Deletes every print job that is waiting, for all printers, and restarts the print service.",
+   "undo": "Cannot be undone. Print the documents again.",
+   "noNet": "Waiting print jobs are not part of a restore point; the documents themselves are not touched."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Print queue",
@@ -560,6 +639,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Get-Printer | Format-Table Name, PrinterStatus, PortName, DriverName -AutoSize | Out-String -Width 200; $d=(Get-CimInstance Win32_Printer | Where-Object Default).Name; \"Default printer: $d\""
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Installed printers",
@@ -587,6 +669,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Restart-Service AudioEndpointBuilder -Force; Start-Service Audiosrv; Start-Sleep 2; Get-Service Audiosrv, AudioEndpointBuilder | Format-Table Name, Status -AutoSize | Out-String; if ((Get-Service Audiosrv).Status -ne 'Running') { exit 1 }"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Sound services",
@@ -607,6 +692,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $d=Get-PnpDevice -Class AudioEndpoint, MEDIA -PresentOnly; $d | Format-Table Status, Class, FriendlyName -AutoSize | Out-String -Width 200; $off=$d | Where-Object { $_.Status -ne 'OK' }; foreach ($x in $off) { Enable-PnpDevice -InstanceId $x.InstanceId -Confirm:$false; \"Re-enabled: $($x.FriendlyName)\" }; if (-not $d) { 'NO_SOUND_DEVICE' }"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Speakers and microphones",
@@ -639,6 +727,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Restart-Service bthserv -Force; $d=Get-PnpDevice -Class Bluetooth -PresentOnly; $d | Where-Object { $_.Status -ne 'OK' } | ForEach-Object { Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false; \"Re-enabled: $($_.FriendlyName)\" }; $d | Format-Table Status, FriendlyName -AutoSize | Out-String -Width 200; if (-not $d) { 'NO_BLUETOOTH' }"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Bluetooth",
@@ -666,6 +757,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $v=(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam').Value; \"Camera privacy setting: $v\"; $d=Get-PnpDevice -Class Camera, Image -PresentOnly; $d | Format-Table Status, FriendlyName -AutoSize | Out-String -Width 200; $d | Where-Object { $_.Status -ne 'OK' } | ForEach-Object { Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false; \"Re-enabled: $($_.FriendlyName)\" }; if (-not $d) { 'NO_CAMERA' }"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Camera",
@@ -703,6 +797,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; if (-not (Get-NetAdapter | Where-Object { $_.PhysicalMediaType -match '802\\.11|Wireless' })) { 'NO_WIFI_ADAPTER'; exit 0 }; Restart-Service WlanSvc -Force; Start-Sleep 5; ipconfig /renew | Out-Null; netsh wlan show interfaces"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Wi-Fi",
@@ -735,6 +832,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Get-NetAdapter -Physical | Format-Table Name, InterfaceDescription, Status, LinkSpeed -AutoSize | Out-String -Width 200; if (-not (Get-NetAdapter -Physical | Where-Object Status -eq 'Up')) { 'NO_LINK' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Network connection",
@@ -754,6 +854,9 @@
   "name": "Active connection",
   "description": "Works out whether this computer is online by cable or Wi-Fi and checks that connection.",
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Active connection",
@@ -822,6 +925,9 @@
    "interfaces"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Wi-Fi signal",
@@ -854,6 +960,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $g=(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).NextHop; if (-not $g) { 'NO_ROUTER'; exit 1 }; ping -n 4 $g"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Router",
@@ -894,6 +1003,9 @@
    "1.1.1.1"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Internet connection",
@@ -931,6 +1043,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $r=Resolve-DnsName example.com -Type A -DnsOnly; if ($r) { 'DNS_OK ' + ($r | Select-Object -First 1).IPAddress } else { 'DNS_FAIL'; exit 1 }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Website name lookup",
@@ -951,6 +1066,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $sw=[Diagnostics.Stopwatch]::StartNew(); try { $r=Invoke-WebRequest -UseBasicParsing -Uri 'https://speed.cloudflare.com/__down?bytes=25000000' -TimeoutSec 120 } catch { 'SPEED_FAIL'; exit 1 }; $s=$sw.Elapsed.TotalSeconds; 'Download speed: {0:N1} Mbps' -f (25000000*8/1000000/$s)"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "timeoutMinutes": 4,
   "friendly": {
@@ -984,6 +1102,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $f=@(); $fh=Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\FileHistory'; if ($fh -and $fh.ProtectedUpToTime) { $f+=('File History, last saved ' + [DateTime]::FromFileTime($fh.ProtectedUpToTime).ToString('yyyy-MM-dd')) }; Get-ChildItem 'HKCU:\\Software\\Microsoft\\OneDrive\\Accounts' | ForEach-Object { $p=Get-ItemProperty $_.PSPath; if ($p.KfmFoldersProtectedNow -gt 0) { $f+='OneDrive folder backup' } }; if ($f.Count) { 'BACKUP_FOUND: ' + (($f | Select-Object -Unique) -join ' and ') } else { 'NO_BACKUP' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Backup",
@@ -1016,6 +1137,12 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Stop-Service wuauserv, bits, cryptsvc -Force; $s=\"$env:SystemRoot\\SoftwareDistribution\"; if (Test-Path $s) { Rename-Item $s (\"SoftwareDistribution.old-\" + (Get-Date -Format yyyyMMddHHmmss)) }; Start-Service cryptsvc, bits, wuauserv; Get-Service wuauserv, bits | Format-Table Name, Status -AutoSize | Out-String; if (Test-Path $s) { 'CACHE_STILL_THERE' }"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Sets the Windows Update download cache aside and restarts the update services. The update history list in Settings starts again from empty.",
+   "undo": "The old cache is kept beside the new one as SoftwareDistribution.old with the date; Windows rebuilds what it needs.",
+   "backup": "The cache folder is renamed, not deleted."
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Windows Update reset",
@@ -1043,6 +1170,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $since=(Get-Date).AddDays(-7); $b=@(Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001; ProviderName='Microsoft-Windows-WER-SystemErrorReporting'; StartTime=$since}); $k=@(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$since}); $a=@(Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'; Id=1000; StartTime=$since}); \"BLUESCREENS: $($b.Count)\"; \"UNEXPECTED_SHUTDOWNS: $($k.Count)\"; \"APP_CRASHES: $($a.Count)\"; $b | Select-Object -First 5 | ForEach-Object { $_.TimeCreated.ToString('yyyy-MM-dd HH:mm') + '  ' + ($_.Message -split \"`n\")[0] }; $a | Group-Object { $_.Properties[0].Value } | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { 'Crashing app: ' + $_.Name + ' (' + $_.Count + ' times)' }; Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=$since} -MaxEvents 15 | Format-Table TimeCreated, ProviderName, Id -AutoSize | Out-String -Width 200"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Crashes in the last week",
@@ -1080,6 +1210,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $s=Get-CimInstance Win32_StartupCommand | Select-Object Name, Location; $s | Format-Table -AutoSize | Out-String -Width 200; \"STARTUP_COUNT: $(@($s).Count)\""
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Programs that start with Windows",
@@ -1112,6 +1245,9 @@
    "$d=Join-Path $env:PUBLIC 'Documents\\MendKit Driver Backup'; New-Item -ItemType Directory -Force -Path $d | Out-Null; pnputil.exe /export-driver * $d | Select-Object -Last 4; $n=@(Get-ChildItem $d -Directory).Count; \"DRIVERS_SAVED: $n in $d\"; if ($n -eq 0) { exit 1 }"
   ],
   "admin": true,
+  "safety": {
+   "level": "routine"
+  },
   "typicalMinutes": 5,
   "friendly": {
    "title": "Driver backup",
@@ -1144,6 +1280,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $m = Get-MpComputerStatus\n$av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct)\n$on = @(); $old = @()\nforeach ($a in $av) { $h = '{0:x6}' -f [int]$a.productState; $en = $h.Substring(2,2) -in @('10','11'); $cur = $h.Substring(4,2) -eq '00'; \"AV: $($a.displayName), $(if($en){'on'}else{'off'}), $(if($cur){'up to date'}else{'out of date'})\"; if ($en) { $on += $a.displayName; if (-not $cur) { $old += $a.displayName } } }\nif ($m) { \"DEFENDER: real-time $($m.RealTimeProtectionEnabled), definitions $($m.AntivirusSignatureAge) days old, tamper protection $($m.IsTamperProtected), mode $($m.AMRunningMode)\" }\nif (-not $av.Count -and $m) { if ($m.RealTimeProtectionEnabled) { $on += 'Microsoft Defender' }; if ($m.AntivirusSignatureAge -gt 7) { $old += 'Microsoft Defender' } }\nif (-not $on.Count) { 'ANTIVIRUS_OFF' } elseif ($old.Count) { \"ANTIVIRUS_OUTDATED: $($old -join ', ')\" } else { \"ANTIVIRUS_OK: $($on -join ', ')\" }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Antivirus",
@@ -1181,6 +1320,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $p = Get-NetFirewallProfile; $p | ForEach-Object { \"$($_.Name): $(if($_.Enabled){'on'}else{'off'})\" }\n$third = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct | Where-Object { ('{0:x6}' -f [int]$_.productState).Substring(2,2) -in @('10','11') })\n$off = @($p | Where-Object { -not $_.Enabled } | ForEach-Object { $_.Name })\nif ($off.Count -and $third.Count) { \"THIRD_PARTY_FIREWALL: $($third[0].displayName)\" } elseif ($off.Count) { \"FIREWALL_OFF: $($off -join ', ')\" } else { 'FIREWALL_ON' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Firewall",
@@ -1218,6 +1360,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $b = (New-Object -ComObject Shell.Application).NameSpace($env:SystemDrive).Self.ExtendedProperty('System.Volume.BitLockerProtection')\n\"EDITION: $((Get-CimInstance Win32_OperatingSystem).Caption)\"\nif ($b -in 1,3,5) { 'ENCRYPTION_ON' } elseif ($b -in 2,4,6) { 'ENCRYPTION_OFF' } else { 'ENCRYPTION_UNAVAILABLE' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Drive encryption",
@@ -1255,6 +1400,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $s = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'\nif ($s.EnableLUA -eq 0) { 'UAC_OFF' } elseif ($s.ConsentPromptBehaviorAdmin -eq 0) { 'UAC_NEVER_NOTIFY' } else { 'UAC_ON' }\n$e = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer').SmartScreenEnabled\n$pol = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System').EnableSmartScreen\nif ($e -eq 'Off' -or $pol -eq 0) { 'SMARTSCREEN_OFF' } else { 'SMARTSCREEN_ON' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Account protection and SmartScreen",
@@ -1297,6 +1445,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $se = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $n = $se.GetTotalHistoryCount()\n$last = $null; if ($n -gt 0) { $last = $se.QueryHistory(0, [Math]::Min($n, 100)) | Where-Object { $_.ResultCode -eq 2 } | Sort-Object Date -Descending | Select-Object -First 1 }\nif ((Get-Service wuauserv).StartType -eq 'Disabled') { 'SERVICE_DISABLED' }\nif ((Get-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU').NoAutoUpdate -eq 1) { 'POLICY_DISABLED' }\n$p = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings').PauseUpdatesExpiryTime\nif ($p -and ([datetime]$p) -gt (Get-Date)) { \"PAUSED_UNTIL: $(([datetime]$p).ToString('d'))\" }\nif ($last) { \"LAST_UPDATE_DAYS: $([int]((Get-Date) - $last.Date).TotalDays) ($($last.Title))\" } else { 'LAST_UPDATE_DAYS: unknown' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Windows Update status",
@@ -1349,6 +1500,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; try { $sb = Confirm-SecureBootUEFI -ErrorAction Stop; if ($sb) { 'SECUREBOOT_ON' } else { 'SECUREBOOT_OFF' } } catch { if (\"$_\" -match 'not supported') { 'LEGACY_BIOS' } else { 'SECUREBOOT_UNKNOWN' } }\n$h = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity').Enabled\n\"MEMORY_INTEGRITY: $(if($h -eq 1){'on'}else{'off'})\" "
   ],
   "admin": true,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Secure Boot and memory integrity",
@@ -1386,6 +1540,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $a = @(Get-LocalGroupMember -SID 'S-1-5-32-544' | ForEach-Object { $_.Name })\nif (-not $a.Count) { $a = @((net localgroup administrators | Select-Object -Skip 6 | Where-Object { $_ -and $_ -notmatch 'command completed' })) }\n\"ADMINS: $($a -join ', ')\"\nif ((Get-LocalUser | Where-Object { $_.SID -like '*-501' }).Enabled) { 'GUEST_ENABLED' }\nif ((Get-LocalUser | Where-Object { $_.SID -like '*-500' }).Enabled) { 'BUILTIN_ADMIN_ENABLED' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Administrator accounts",
@@ -1423,6 +1580,9 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $ts = Get-ItemProperty 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server'\nif ($ts.fDenyTSConnections -eq 0) { 'RDP_ON' } else { 'RDP_OFF' }\nif ($ts.fAllowToGetHelp -eq 1) { 'REMOTE_ASSISTANCE_ON' }\nif ((Get-SmbServerConfiguration).EnableSMB1Protocol) { 'SMB1_ON' }"
   ],
   "admin": false,
+  "safety": {
+   "level": "read"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Remote access settings",
@@ -1460,6 +1620,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True -ErrorAction Stop; 'FIREWALL_ON'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns Windows Firewall on for every kind of network. Programs that were let through only because the firewall was off may be blocked.",
+   "undo": "Windows Security, Firewall and network protection, or the restore point."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Turn on Windows Firewall",
@@ -1480,6 +1645,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $third = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Where-Object { $_.displayName -notmatch 'Defender' -and ('{0:x6}' -f [int]$_.productState).Substring(2,2) -in @('10','11') })\nif ($third.Count) { \"OTHER_ANTIVIRUS: $($third[0].displayName)\"; exit 0 }\nSet-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop; 'DEFENDER_ON'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns Microsoft Defender protection back on and removes the settings that switched it off.",
+   "undo": "Use the restore point MendKit saves first (Undo Center, Open System Restore)."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Turn on Microsoft Defender",
@@ -1507,6 +1677,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $k='HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'; Set-ItemProperty $k EnableLUA 1 -Type DWord -ErrorAction Stop; Set-ItemProperty $k ConsentPromptBehaviorAdmin 5 -Type DWord; Set-ItemProperty $k PromptOnSecureDesktop 1 -Type DWord; 'UAC_DEFAULT'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns the Windows permission prompts (UAC) back on at the standard level. Takes effect after a restart.",
+   "undo": "Control Panel, Change User Account Control settings, or the restore point."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Turn User Account Control back on",
@@ -1528,6 +1703,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Set-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer' SmartScreenEnabled 'Warn' -ErrorAction Stop\n$p='HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System'; if ((Get-ItemProperty $p).EnableSmartScreen -eq 0) { Remove-ItemProperty $p EnableSmartScreen }; 'SMARTSCREEN_ON'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns SmartScreen download and app checking back on, and removes the policy that switched it off.",
+   "undo": "Use the restore point MendKit saves first (Undo Center, Open System Restore)."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Turn on SmartScreen",
@@ -1548,6 +1728,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $k='HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings'; foreach ($n in 'PauseUpdatesExpiryTime','PauseUpdatesStartTime','PauseFeatureUpdatesStartTime','PauseFeatureUpdatesEndTime','PauseQualityUpdatesStartTime','PauseQualityUpdatesEndTime') { Remove-ItemProperty $k $n }\n$a='HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU'; if ((Get-ItemProperty $a).NoAutoUpdate -eq 1) { Remove-ItemProperty $a NoAutoUpdate; 'POLICY_REMOVED' }\nif ((Get-Service wuauserv).StartType -eq 'Disabled') { Set-Service wuauserv -StartupType Manual; 'SERVICE_ENABLED' }\nStart-Service wuauserv; UsoClient.exe StartScan; 'UPDATES_RESUMED'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Unpauses Windows Update, removes the policy that blocks automatic updates and turns the update service back on. Updates may start downloading.",
+   "undo": "Pause updates again in Settings, Windows Update, or use the restore point."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Resume Windows Update",
@@ -1568,6 +1753,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Get-LocalUser | Where-Object { $_.SID -like '*-501' -and $_.Enabled } | Disable-LocalUser -ErrorAction Stop; 'GUEST_OFF'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns off the built-in Guest account. Anyone who signs in as Guest can no longer do so.",
+   "undo": "Computer Management, Local Users and Groups, or: net user guest /active:yes"
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Turn off the Guest account",
@@ -1588,6 +1778,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Set-ItemProperty 'HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server' fDenyTSConnections 1 -Type DWord -ErrorAction Stop; Disable-NetFirewallRule -DisplayGroup 'Remote Desktop'; 'RDP_OFF'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns Remote Desktop off. Anyone who connects to this computer with Remote Desktop, including a remote support person, loses that access.",
+   "undo": "Settings, System, Remote Desktop."
+  },
   "typicalMinutes": 1,
   "friendly": {
    "title": "Turn off Remote Desktop",
@@ -1608,6 +1803,11 @@
    "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force -ErrorAction Stop; Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart | Out-Null; 'SMB1_OFF'"
   ],
   "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Turns off the old SMB1 file sharing protocol. Very old network drives, and printers that scan to a shared folder, may stop working.",
+   "undo": "Turn Windows features on or off, SMB 1.0/CIFS File Sharing Support."
+  },
   "typicalMinutes": 2,
   "friendly": {
    "title": "Turn off SMBv1",

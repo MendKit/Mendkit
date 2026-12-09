@@ -1,3 +1,4 @@
+import { requireConfirmed } from '../engine/safety';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -64,7 +65,7 @@ async function readMachine(): Promise<Machine> {
   return { maker: dmi('sys_vendor'), model: dmi('product_name'), serial: dmi('product_serial') };
 }
 
-export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: string; tweakMgr: TweakManager; getWin: () => BrowserWindow | null; settings: { mode: string; helpContact?: { name: string; email: string; phone: string } }; saveSettings: () => void }): { noteToolRun: (s: RunSummary) => void } {
+export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: string; tweakMgr: TweakManager; getWin: () => BrowserWindow | null; settings: { mode: string; helpContact?: { name: string; email: string; phone: string } }; saveSettings: () => void }): { noteToolRun: (s: RunSummary) => void; mendkitInstalled: () => string[] } {
   const { engine, catalog, logDir, tweakMgr } = ctx;
   const userData = app.getPath('userData');
   const defs = path.join(app.getAppPath(), 'definitions');
@@ -150,6 +151,8 @@ export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: 
     for (const step of s.steps) {
       const m = /^(install|remove)-(.+)$/.exec(step.command);
       if (!m || step.status !== 'ok' || !catalog.tools.some((t) => t.id === m[2])) continue;
+      // A tool that was already on the computer is the customer's own copy: never list it as MendKit's to remove.
+      if (m[1] === 'install' && /already installed/i.test(step.friendly?.message ?? '')) continue;
       if (m[1] === 'install') rec[m[2]] = new Date().toISOString();
       else delete rec[m[2]];
     }
@@ -170,8 +173,9 @@ export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: 
     if (!tweakMgr.journalIds().includes(String(id))) throw new Error('MendKit did not change that setting');
     return engine.runActions('tweaks-undo', 'Undo a tweak', 'tweak', [tweakMgr.step(String(id), false)], { elevated: isElevated() });
   });
-  ipcMain.handle('undo-tool', async (_e, id: string) => {
+  ipcMain.handle('undo-tool', async (_e, id: string, confirmed?: boolean) => {
     if (!(String(id) in installedTools())) throw new Error('MendKit did not install that tool');
+    requireConfirmed(confirmed, 'Removing a tool');
     const s = await engine.runTool(String(id), 'remove', { elevated: isElevated() });
     noteToolRun(s);
     return s;
@@ -284,5 +288,5 @@ export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: 
     return s;
   });
 
-  return { noteToolRun };
+  return { noteToolRun, mendkitInstalled: (): string[] => Object.keys(installedTools()) };
 }

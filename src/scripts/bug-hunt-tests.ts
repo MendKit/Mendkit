@@ -247,6 +247,16 @@ function testParsers(defs: string): void {
   console.log('parsers: winget names starting with a number, Linux browser names, crash trend wording, undo list, script output OK');
 }
 
+/** Sets a folder and everything inside it to `days` days old. */
+export function backdate(p: string, days: number): void {
+  const when = new Date(Date.now() - days * 86400000);
+  const walk = (x: string): void => {
+    if (fs.lstatSync(x).isDirectory()) for (const n of fs.readdirSync(x)) walk(path.join(x, n));
+    fs.utimesSync(x, when, when);
+  };
+  walk(p);
+}
+
 /** Cleaning temporary files must leave the folder a portable MendKit unpacked itself into. */
 async function testTempKeepsSelf(defs: string, tmp: string): Promise<void> {
   const { selfTempFolder, winSpaceCategories } = require('../engine/wintools');
@@ -267,6 +277,8 @@ async function testTempKeepsSelf(defs: string, tmp: string): Promise<void> {
   fs.mkdirSync(path.join(temp, 'junk'));
   fs.writeFileSync(path.join(temp, 'junk', 'a.tmp'), 'x');
   fs.writeFileSync(path.join(temp, 'b.tmp'), 'x');
+  // Temporary files from the last day are always kept, so these are made two days old: only the portable folder rule can save it.
+  backdate(temp, 2);
   const step = winSpaceCategories({ local: path.join(tmp, 'no-such'), temp, keep: self }).find((c: { id: string }) => c.id === 'user-temp').step;
   await step.action(() => undefined);
   assert(fs.existsSync(path.join(self, 'resources', 'windows-startup.ps1')), 'clearing temporary files deleted the running portable MendKit');

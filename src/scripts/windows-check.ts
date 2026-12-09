@@ -16,9 +16,11 @@ import { forcesFromRegistry, policyConcerns, regRemoveArgs } from '../engine/bro
 import { upgradePlan } from '../engine/upgrade';
 import { publisherDownload, newestLink } from '../engine/publisher';
 import { offlineInstallCommand } from '../engine/offline';
-import { grantAccessCommand, lockedFolders } from '../engine/olddrive';
+import { grantAccessCommand, grantRecord, lockedFolders, revokeAccessCommand } from '../engine/olddrive';
 import { selfTempFolder, startupToggle } from '../engine/wintools';
 import { windowsElevated } from '../main/system';
+import { runSafetyChecks } from './safety-check';
+import { backdate } from './bug-hunt-tests';
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -195,11 +197,14 @@ async function main() {
     fs.writeFileSync(path.join(self, 'MendKit.exe'), '');
     const exe = path.join(fs.realpathSync.native(self), 'MendKit.exe');
     const found = selfTempFolder(exe, short);
+    // Temporary files from the last day are always kept, so everything here is made two days old: only the portable folder rule can save it.
+    backdate(scratch, 2);
     if (path.basename(found) !== path.basename(self)) throw new Error(`portable folder not found from ${exe} with temp ${short}: "${found}"`);
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: short, MENDKIT_KEEP: found } });
     if (!fs.existsSync(path.join(self, 'resources', 'windows-startup.ps1')) || fs.existsSync(path.join(scratch, 'junk'))) throw new Error(`kept ${fs.existsSync(self)}, junk left ${fs.existsSync(path.join(scratch, 'junk'))}, temp given as ${short}, keep ${found}: ${r.stdout} ${r.stderr}`);
     // The same from the Free up space screen's own step.
     fs.mkdirSync(path.join(scratch, 'junk2'));
+    backdate(path.join(scratch, 'junk2'), 2);
     await (winSpaceCategories({ local: '', temp: short, keep: found }).find((c) => c.id === 'user-temp')!.step as any).action(() => undefined);
     if (!fs.existsSync(exe) || fs.existsSync(path.join(scratch, 'junk2'))) throw new Error(`Free up space: kept ${fs.existsSync(exe)}, junk left ${fs.existsSync(path.join(scratch, 'junk2'))}`);
     const all = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: scratch, MENDKIT_KEEP: '' } });
@@ -259,14 +264,63 @@ async function main() {
     const prof = { name: 'Ann', home, platform: 'win32' as const, systemRoot: path.dirname(path.dirname(home)) };
     const before = lockedFolders(prof);
     const sid = /"(S-1-[\d-]+)"/.exec(spawnSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout)?.[1];
-    const cmd = grantAccessCommand('win32', home, { user: os.userInfo().username, uid: 0, sid });
+    const who = { user: os.userInfo().username, uid: 0, sid };
+    const saved = path.join(os.tmpdir(), `mk-acl-${Date.now()}.txt`);
+    const cmd = grantAccessCommand('win32', home, who, saved);
     const r = spawnSync(cmd.exec, cmd.args, { encoding: 'utf8', timeout: 300000 });
     const after = lockedFolders(prof);
     const text = fs.readFileSync(path.join(home, 'Documents', 'letter.txt'), 'utf8');
     if (!before.length || after.length || text !== 'hello' || !/ACCESS_GRANTED/.test(r.stdout)) throw new Error(`before ${before.length}, after ${after.length}: ${r.stdout.slice(-400)} ${r.stderr.slice(-300)}`);
     console.log(`old drive access: ${before.length} closed folder(s) opened`);
+    // The permissions as they were are saved first, and the grant can be taken back.
+    if (!/ACL_SAVED/.test(r.stdout) || !fs.existsSync(saved) || fs.statSync(saved).size === 0) throw new Error(`the old permissions were not saved first: ${r.stdout.slice(-300)}`);
+    const acl = () => spawnSync('icacls.exe', [path.join(home, 'Documents')], { encoding: 'utf8' }).stdout;
+    const granted = acl();
+    const undo = revokeAccessCommand(grantRecord('win32', home, who, r.stdout, saved));
+    const u = spawnSync(undo.exec, undo.args, { encoding: 'utf8', timeout: 300000 });
+    const me = os.userInfo().username.toLowerCase();
+    if (!/ACCESS_REMOVED/.test(u.stdout) || !granted.toLowerCase().includes(`\\${me}:`) || acl().toLowerCase().includes(`\\${me}:`)) throw new Error(`the permission was not taken back: before ${granted} after ${acl()} ${u.stdout.slice(-300)}`);
+    // With the permission gone the folder is closed to this account again, as it was before MendKit touched it.
+    if (!lockedFolders(prof).length) throw new Error('the folder is still open after the permission was taken back');
+    console.log('old drive access: permissions saved first, and the grant taken back again (the folder is closed again)');
   } catch (e) {
     fail(`old drive access: ${(e as Error).message}`);
+  }
+
+  // The safety rules hold on Windows too (paths, the restore point gate, never overwriting).
+  try {
+    await runSafetyChecks(root);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+
+  // Temp cleanup for real: files changed in the last day stay, older ones go.
+  try {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-temp-'));
+    fs.mkdirSync(path.join(temp, 'installer in use'));
+    fs.mkdirSync(path.join(temp, 'old folder'));
+    fs.writeFileSync(path.join(temp, 'installer in use', 'setup.msi'), 'x');
+    fs.writeFileSync(path.join(temp, 'old folder', 'x.tmp'), 'x');
+    fs.writeFileSync(path.join(temp, 'old.tmp'), 'x');
+    fs.writeFileSync(path.join(temp, 'new.tmp'), 'x');
+    const past = new Date(Date.now() - 3 * 86400000);
+    for (const f of ['old.tmp', path.join('old folder', 'x.tmp'), 'old folder', 'installer in use']) fs.utimesSync(path.join(temp, f), past, past);
+    const tc = cmds.find((c) => c.id === 'temp-cleanup')!;
+    // TEMP points at a scratch folder. The machine's own Windows temp folder is cleaned by the same rule, which is fine on a test machine.
+    const r = spawnSync(tc.exec, tc.args, { encoding: 'utf8', env: { ...process.env, TEMP: temp, PSModulePath: undefined } as NodeJS.ProcessEnv });
+    const left = fs.readdirSync(temp).sort().join(',');
+    if (left !== 'installer in use,new.tmp' || !fs.existsSync(path.join(temp, 'installer in use', 'setup.msi'))) throw new Error(`left behind: ${left}; ${r.stdout} ${r.stderr}`);
+    console.log(`temp cleanup: old files deleted, files from the last day kept (${r.stdout.trim()})`);
+  } catch (e) {
+    fail(`temp cleanup: ${(e as Error).message}`);
+  }
+
+  // The app update safety net relies on winget's "not installed" code. Check it is what MendKit expects.
+  {
+    const r = spawnSync('winget.exe', ['list', '--id', 'MendKit.NotARealPackage', '--exact', '--accept-source-agreements', '--disable-interactivity'], { encoding: 'utf8' });
+    const hex = `0x${((r.status ?? 0) >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+    if (hex !== '0x8A150014') fail(`winget list for a missing app gave ${hex}, not 0x8A150014: the reinstall safety net would not notice a removed app`);
+    else console.log('app update safety net: winget reports a missing app with the code MendKit checks for');
   }
 
   const cat = loadCatalog(defs, 'win32');

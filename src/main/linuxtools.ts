@@ -1,3 +1,4 @@
+import { requireConfirmed } from '../engine/safety';
 import { app, ipcMain, shell } from 'electron';
 import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -159,6 +160,8 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
     bytes: number | null;
     preset: boolean;
     step: CommandDef | ActionStep;
+    /** Set when deleting it loses something that cannot be made again: the screen asks first, with these words. */
+    confirm?: string;
   }
   let space: SpaceItem[] = [];
   const emptyFolder = (id: string, name: string, dir: string): ActionStep => ({
@@ -185,7 +188,7 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
     };
     add({ id: 'cache', name: 'App caches', detail: 'Temporary files apps rebuild by themselves, including thumbnails.', bytes: await du(path.join(home, '.cache')), preset: true, step: emptyFolder('space-cache', 'App caches', path.join(home, '.cache')) });
     const trash = path.join(home, '.local/share/Trash');
-    add({ id: 'trash', name: 'Trash', detail: 'Files already in the Trash.', bytes: (await du(path.join(trash, 'files'))) + (await du(path.join(trash, 'info'))), preset: false, step: { ...emptyFolder('space-trash', 'Trash', path.join(trash, 'files')), action: async (w) => { await emptyFolder('x', 'Trash', path.join(trash, 'files')).action(w); return emptyFolder('x', 'Trash', path.join(trash, 'info')).action(w); } } });
+    add({ id: 'trash', name: 'Trash', detail: 'Files already in the Trash.', bytes: (await du(path.join(trash, 'files'))) + (await du(path.join(trash, 'info'))), preset: false, confirm: 'Empties the Trash for good. Files in it can no longer be put back.', step: { ...emptyFolder('space-trash', 'Trash', path.join(trash, 'files')), action: async (w) => { await emptyFolder('x', 'Trash', path.join(trash, 'files')).action(w); return emptyFolder('x', 'Trash', path.join(trash, 'info')).action(w); } } });
     const pkgCache = (await has('apt-get')) ? ['/var/cache/apt/archives', 'apt-get clean'] : (await has('dnf')) ? ['/var/cache/dnf', 'dnf clean all'] : (await has('pacman')) ? ['/var/cache/pacman/pkg', 'paccache -rk1 2>/dev/null || pacman -Sc --noconfirm'] : (await has('zypper')) ? ['/var/cache/zypp', 'zypper clean --all'] : null;
     if (pkgCache) add({ id: 'pkgcache', name: 'Downloaded update files', detail: 'Copies of packages already installed. They download again if ever needed.', bytes: await du(pkgCache[0]), preset: true, step: cmd('space-pkgcache', 'Delete downloaded update files', pkgCache[1], 'Downloaded update files were deleted.', 'They could not be deleted.') });
     const jr = /(\d+(\.\d+)?)([KMGT])/.exec((await sh('journalctl --disk-usage 2>/dev/null')).out);
@@ -200,17 +203,17 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
     const running = (await sh('uname -r')).out.trim();
     if (await has('dpkg')) {
       const old = (await sh(`dpkg -l 'linux-image-[0-9]*' | awk '/^ii/{print $2}' | grep -v ${q(running)}`)).out.split('\n').filter(Boolean);
-      if (old.length > 1) add({ id: 'kernels', name: 'Old kernels', detail: `${old.length} older kernels. The running one and the newest spare are kept.`, bytes: null, preset: false, step: cmd('space-kernels', 'Remove old kernels', 'DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y', 'Old kernels were removed.', 'They could not be removed.', true, 3) });
+      if (old.length > 1) add({ id: 'kernels', name: 'Old kernels', detail: `${old.length} older kernels. The running one and the newest spare are kept.`, bytes: null, preset: false, confirm: 'Uninstalls the older kernels, along with any other packages the system marks as no longer needed.', step: cmd('space-kernels', 'Remove old kernels', 'DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y', 'Old kernels were removed.', 'They could not be removed.', true, 3) });
     } else if (await has('dnf')) {
       const old = (await sh('dnf repoquery --installonly --latest-limit=-2 -q 2>/dev/null')).out.split('\n').filter(Boolean);
-      if (old.length) add({ id: 'kernels', name: 'Old kernels', detail: `${old.length} older kernel packages. The running one and one spare are kept.`, bytes: null, preset: false, step: cmd('space-kernels', 'Remove old kernels', 'dnf remove -y $(dnf repoquery --installonly --latest-limit=-2 -q)', 'Old kernels were removed.', 'They could not be removed.', true, 3) });
+      if (old.length) add({ id: 'kernels', name: 'Old kernels', detail: `${old.length} older kernel packages. The running one and one spare are kept.`, bytes: null, preset: false, confirm: 'Uninstalls the older kernels. The running one and one spare are kept.', step: cmd('space-kernels', 'Remove old kernels', 'dnf remove -y $(dnf repoquery --installonly --latest-limit=-2 -q)', 'Old kernels were removed.', 'They could not be removed.', true, 3) });
     }
     if (await has('flatpak')) add({ id: 'flatpak', name: 'Unused Flatpak parts', detail: 'Runtimes no app uses any more.', bytes: null, preset: true, step: cmd('space-flatpak', 'Remove unused Flatpak parts', 'flatpak uninstall --unused -y --noninteractive; true', 'Unused Flatpak parts were removed.', 'They could not be removed.', true, 3) });
     if (await has('docker')) {
       const df = (await sh("docker system df --format '{{.Reclaimable}}' 2>/dev/null")).out;
-      add({ id: 'docker', name: 'Unused Docker data', detail: `Stopped containers, unused images and build cache. Reclaimable: ${df.split('\n').filter(Boolean).join(', ') || 'unknown'}.`, bytes: null, preset: false, step: cmd('space-docker', 'Remove unused Docker data', 'docker system prune -f', 'Unused Docker data was removed.', 'It could not be removed.', true, 3) });
+      add({ id: 'docker', name: 'Unused Docker data', detail: `Stopped containers, unused images and build cache. Reclaimable: ${df.split('\n').filter(Boolean).join(', ') || 'unknown'}.`, bytes: null, preset: false, confirm: 'Deletes stopped Docker containers, unused images and the build cache. Anything saved only inside a stopped container is lost.', step: cmd('space-docker', 'Remove unused Docker data', 'docker system prune -f', 'Unused Docker data was removed.', 'It could not be removed.', true, 3) });
     }
-    if (await has('timeshift')) add({ id: 'timeshift', name: 'Older Timeshift snapshots', detail: 'Keeps the newest two snapshots and deletes older ones.', bytes: null, preset: false, step: cmd('space-timeshift', 'Delete older Timeshift snapshots', "timeshift --list --scripted 2>/dev/null | awk '/^[0-9]+ +>/{print $3}' | head -n -2 | while read s; do timeshift --delete --snapshot \"$s\" --scripted; done", 'Older snapshots were deleted.', 'They could not be deleted.', true, 5) });
+    if (await has('timeshift')) add({ id: 'timeshift', name: 'Older Timeshift snapshots', detail: 'Keeps the newest two snapshots and deletes older ones.', bytes: null, preset: false, confirm: 'Deletes all but the newest two Timeshift snapshots. The computer can no longer be taken back to the older ones.', step: cmd('space-timeshift', 'Delete older Timeshift snapshots', "timeshift --list --scripted 2>/dev/null | awk '/^[0-9]+ +>/{print $3}' | head -n -2 | while read s; do timeshift --delete --snapshot \"$s\" --scripted; done", 'Older snapshots were deleted.', 'They could not be deleted.', true, 5) });
     const big = await sh(`find ${q(home)} -xdev -type f -size +1G -not -path ${q(home + '/.local/share/Trash/*')} -not -path ${q(home + '/.cache/*')} 2>/dev/null | head -30`, 120000);
     const large = big.out.split('\n').filter((l) => l.startsWith('/')).map((f) => {
       const size = fs.existsSync(f) ? fs.statSync(f).size : 0;
@@ -220,10 +223,11 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
     space = items;
     return { items: items.map(({ step: _s, ...i }) => ({ ...i, size: i.bytes === null ? 'unknown' : human(i.bytes) })), large, free: df ? human(Number(df[3]) * 1024) : null, total: df ? human(Number(df[1]) * 1024) : null };
   });
-  ipcMain.handle('linux-space-clean', async (_e, ids: string[]): Promise<RunSummary> => {
+  ipcMain.handle('linux-space-clean', async (_e, ids: string[], confirmed?: boolean): Promise<RunSummary> => {
     if (!linux) notLinux();
     const pick = space.filter((s) => ids.includes(s.id));
     if (!pick.length) throw new Error('Nothing was selected.');
+    if (pick.some((s) => s.confirm)) requireConfirmed(confirmed, 'Deleting things that cannot be made again');
     return engine.runSteps('linux-space', 'Free up space', 'command', pick.map((p) => p.step), opts());
   });
   ipcMain.handle('linux-reveal', (_e, p: string) => {
@@ -253,8 +257,9 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
   });
   ipcMain.handle('linux-boot-lvm', async (): Promise<RunSummary> =>
     engine.runSteps('boot-lvm', 'Look for LVM partitions', 'command', [cmd('lvm', 'Look for LVM partitions', 'vgscan; vgchange -ay; lsblk -o NAME,SIZE,FSTYPE', 'LVM partitions were opened. Refresh the list.', 'No LVM partitions could be opened.')], opts()));
-  ipcMain.handle('linux-boot-repair', async (_e, root: string, opt: { fsck: boolean; grub: boolean; initramfs: boolean }): Promise<RunSummary> => {
+  ipcMain.handle('linux-boot-repair', async (_e, root: string, opt: { fsck: boolean; grub: boolean; initramfs: boolean }, confirmed?: boolean): Promise<RunSummary> => {
     if (!linux) notLinux();
+    requireConfirmed(confirmed, 'Repairing the installed system');
     if (!/^\/dev\/[\w/.-]+$/.test(String(root))) throw new Error('Bad partition');
     const steps: CommandDef[] = [];
     if (opt.fsck)
@@ -335,6 +340,6 @@ umount -R $m; exit $r`;
     }
     throw new Error('MendKit does not run upgrades for this distribution. Follow its release notes.');
   });
-  ipcMain.handle('linux-upgrade-reboot', async (): Promise<RunSummary> =>
-    engine.runSteps('fedora-upgrade-reboot', 'Restart and upgrade', 'command', [cmd('f-reboot', 'Restart and upgrade', 'dnf system-upgrade reboot', 'The computer is restarting to upgrade.', 'The upgrade restart could not start.', true, 1)], opts()));
+  ipcMain.handle('linux-upgrade-reboot', async (_e, confirmed?: boolean): Promise<RunSummary> =>
+    (requireConfirmed(confirmed, 'Restarting to upgrade'), engine.runSteps('fedora-upgrade-reboot', 'Restart and upgrade', 'command', [cmd('f-reboot', 'Restart and upgrade', 'dnf system-upgrade reboot', 'The computer is restarting to upgrade.', 'The upgrade restart could not start.', true, 1)], opts())));
 }

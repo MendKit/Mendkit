@@ -1,3 +1,4 @@
+import { requireConfirmed } from '../engine/safety';
 import { app, ipcMain } from 'electron';
 import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -157,7 +158,8 @@ export function registerRemoteAudit(engine: Engine): void {
     return { findings: last, canRemove: process.platform === 'win32' || process.platform === 'linux', elevated: isElevated(), known: defs.length };
   });
 
-  ipcMain.handle('remote-remove', (_e, ids: string[]) => {
+  ipcMain.handle('remote-remove', (_e, ids: string[], confirmed?: boolean) => {
+    requireConfirmed(confirmed, 'Removing programs');
     if (process.platform === 'linux') return removeLinux(ids);
     if (process.platform !== 'win32') throw new Error('Removal is built for Windows and Linux so far');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
@@ -257,6 +259,8 @@ export function registerRemoteAudit(engine: Engine): void {
     const list = quarantined();
     const q = list.find((x) => x.id === String(id));
     if (!q) throw new Error('That file is not in the quarantine list');
+    // Never over a file that has appeared in its place since it was quarantined (a plain move would replace it on Mac and Linux).
+    if (fs.existsSync(q.from)) throw new Error(`Something new is already at ${q.from}. Move or rename it, then put this file back.`);
     try {
       fs.mkdirSync(path.dirname(q.from), { recursive: true });
       try {
@@ -265,7 +269,8 @@ export function registerRemoteAudit(engine: Engine): void {
         // The quarantine folder and the file's own place can be on different drives (Downloads moved to D:):
         // a plain move cannot cross drives, so copy it back and then remove the quarantined copy.
         if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
-        fs.cpSync(q.to, q.from, { recursive: true, preserveTimestamps: true });
+        // Never over a file that has appeared in its place since it was quarantined.
+        fs.cpSync(q.to, q.from, { recursive: true, preserveTimestamps: true, force: false, errorOnExist: true });
         fs.rmSync(q.to, { recursive: true, force: true });
       }
     } catch {

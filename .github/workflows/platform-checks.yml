@@ -3,7 +3,7 @@ name: Windows and Mac checks
 # PowerShell, every Mac shell script by the Mac's /bin/sh, and the read-only commands run for real.
 on:
   push:
-    paths: ['definitions/**', 'src/**', '.github/workflows/platform-checks.yml']
+    paths: ['definitions/**', 'src/**', 'renderer/**', '.github/workflows/platform-checks.yml']
   workflow_dispatch:
 
 jobs:
@@ -59,8 +59,23 @@ jobs:
       - run: npx tsc -p tsconfig.json
       - name: Failures are explained in plain words, and the winget codes match Microsoft's list today
         run: node dist/scripts/failures-test.js --live
+      - name: Safety rules (no action removes or overwrites without a clear choice and a way back)
+        run: node dist/scripts/safety-check.js
       - run: node dist/scripts/distro-check.js
       - name: Regression tests for fixed defects, with the Mac's own /bin/sh as the root shell
         run: node dist/scripts/bug-hunt-tests.js
       - run: brew install testdisk
       - run: node dist/scripts/recover-check.js
+  rules:
+    # The whole test suite, which includes the safety rules (see docs/SAFETY.md), on every push.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npx tsc -p tsconfig.json
+      - run: node dist/scripts/smoke-test.js

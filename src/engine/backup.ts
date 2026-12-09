@@ -287,6 +287,7 @@ export function runRestore(opts: { dir: string; roots: Record<string, string>; i
         const root = opts.roots[e.item];
         if (!root) throw new Error('This computer has no matching folder');
         const src = safeTarget(path.join(opts.dir, 'files', e.item), e.rel);
+        // Never overwrite: a different file already here keeps its place, and this one goes beside it.
         const { target, exists } = freeTarget(safeTarget(root, e.rel), e.size, 'restored');
         if (exists) {
           summary.skipped++;
@@ -346,6 +347,7 @@ export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record
           const root = opts.roots[spec.id];
           if (!root) throw new Error('This computer has no matching folder');
           const st = await fs.promises.stat(f.abs);
+          // Never overwrite: a different file already here keeps its place, and this one goes beside it.
           const { target, exists } = freeTarget(safeTarget(root, f.rel), st.size, 'restored');
           if (exists) {
             summary.skipped++;

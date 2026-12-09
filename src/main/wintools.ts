@@ -1,3 +1,4 @@
+import { requireConfirmed } from '../engine/safety';
 import { app, ipcMain, shell } from 'electron';
 import * as os from 'os';
 import { execFile } from 'child_process';
@@ -98,7 +99,16 @@ export function registerWinTools(ctx: { engine: Engine }): void {
     ios.forEach((b: any, i: number) => {
       const id = `ios-${i}`;
       const when = b.date ? new Date(b.date).toLocaleDateString() : 'unknown date';
-      space.push({ id, name: `Backup of ${b.name || 'an iPhone or iPad'}`, detail: `Made ${when}. Delete only if the device is backed up to iCloud or no longer used.`, preset: false, bytes: Number(b.bytes), step: { id: `space-${id}`, name: `Delete the backup of ${b.name || 'a device'}`, admin: false, ok: 'The backup was deleted.', problem: 'The backup could not be deleted.', action: async () => (fs.rmSync(String(b.path), { recursive: true, force: true }), { ok: true }) } });
+      space.push({ id, name: `Backup of ${b.name || 'an iPhone or iPad'}`, detail: `Made ${when}. Goes to the Recycle Bin, not away for good. Delete only if the device is backed up to iCloud or no longer used.`, preset: false, bytes: Number(b.bytes), step: { id: `space-${id}`, name: `Delete the backup of ${b.name || 'a device'}`, admin: false, ok: 'The backup was moved to the Recycle Bin. Empty the Recycle Bin to get the space back.', problem: 'The backup could not be moved to the Recycle Bin.', action: async (write) => {
+        // A device backup cannot be made again once the device is gone, so it goes to the Recycle Bin, not away for good.
+        try {
+          await shell.trashItem(String(b.path));
+          write(`moved ${b.path} to the Recycle Bin\n`);
+          return { ok: true, note: 'The backup was moved to the Recycle Bin. Empty the Recycle Bin to get the space back.' };
+        } catch {
+          return { ok: false, note: `The backup is too big for the Recycle Bin, so MendKit left it alone. To delete it for good, remove this folder yourself: ${b.path}` };
+        }
+      } } });
     });
     const large = (Array.isArray(r.large) ? r.large : r.large ? [r.large] : []).map((x: any) => ({ path: String(x.path), size: Number(x.bytes), label: `${x.path} (${human(Number(x.bytes))})` }));
     return {
@@ -110,10 +120,11 @@ export function registerWinTools(ctx: { engine: Engine }): void {
     if (typeof p !== 'string' || !p.toLowerCase().startsWith(os.homedir().toLowerCase())) throw new Error('Bad path');
     shell.showItemInFolder(p);
   });
-  ipcMain.handle('win-space-clean', async (_e, ids: string[]): Promise<RunSummary> => {
+  ipcMain.handle('win-space-clean', async (_e, ids: string[], confirmed?: boolean): Promise<RunSummary> => {
     if (!win) notWin();
     const pick = space.filter((c) => ids.includes(c.id) && c.step);
     if (!pick.length) throw new Error('Nothing was selected.');
+    if (pick.some((c) => c.confirm)) requireConfirmed(confirmed, 'Deleting things that cannot be made again');
     return engine.runSteps('win-space', 'Free up space', 'command', pick.map((c) => c.step!), opts());
   });
 

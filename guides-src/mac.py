@@ -11,8 +11,8 @@ G('mac-tools','Using MendKit','Mac tools: startup items, space, damaged apps, ot
   S('Restart the Mac to make sure the items stay gone.')],'steps'),
  sec('Free up space',[
   S('Click Open beside Free up space, then Measure.', see='How much is free, then each kind of clearable file with its size: app caches, logs, iPhone and iPad update files, Mail attachments, Xcode files, the Trash, and each iPhone or iPad backup with its device name and date. Then files over 1 GB.'),
-  S('The safe ones are ticked for you. Tick a device backup only if that device is backed up to iCloud or no longer used.', warn='Deleted files do not go to the Trash. They are gone.'),
-  S('Click Delete selected.', see='Results with how much space was freed.'),
+  S('The safe ones are ticked for you. Tick a device backup only if that device is backed up to iCloud or no longer used.', warn='Deleted files do not go to the Trash. They are gone. The exception is device backups, which are moved to the Trash so they can be put back.'),
+  S('Click Delete selected.', see='If the Trash is ticked, a question first, because emptying it cannot be undone. Then results with how much space was freed.'),
   S('For large files and Downloads, click Show in Finder and decide yourself. MendKit never deletes them.')],'steps'),
  sec('Fix an app that will not open',[
   S('Use this when macOS says an app "is damaged and can\'t be opened", "cannot be opened because the developer cannot be verified", or "cannot be checked for malicious software".', warn='Only for apps you trust, downloaded from the maker\'s own website. A real malware warning ("will damage your computer") must not be bypassed.'),

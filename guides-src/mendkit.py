@@ -124,7 +124,7 @@ G('mk-repair',GR,'Repair: recipes and single commands','Running a whole repair r
   S('Click Start.'),
   S('Read the results and restart if asked.', tip='"Continue even if a restore point cannot be created" lets a technician go ahead when System Restore is turned off. Leave it unticked unless you have another backup.')],'steps'),
  sec('Run a single command',[
-  S('Click Run beside the command. It starts straight away, without a preview.', warn='Commands tagged restart change things that only finish after a restart. Network reset commands drop the connection briefly.'),
+  S('Click Run beside the command.', see='A command that only looks or does routine work starts straight away. One tagged "changes settings" or "deletes" first opens a question under it saying what will happen and how to undo it; click Yes, run it to go ahead.', tip='On Windows, MendKit saves a restore point before a command that changes settings. If the restore point cannot be saved the command does not run, unless "Continue even if a restore point cannot be created" is ticked.', warn='Commands tagged restart change things that only finish after a restart. Network reset commands drop the connection briefly.'),
   S('Watch the output in the bottom panel, then read the results.')],'steps'),
  sec('Also on this screen',[
   'Remote access audit: finds remote-control programs. See its guide.',
@@ -143,7 +143,7 @@ G('mk-tools',GR,'Tools: installing and removing free tools','Installing the trus
   S('Wait until each Status says Installed.', tip='A Mac needs Homebrew for tool installs. If it is missing, MendKit says so and offers to install it.')],'steps'),
  sec('Use and remove them',[
   S('Click How to use it beside any tool to open its guide.'),
-  S('To remove a tool, click Remove on its row, or open the Undo Center, which lists every tool MendKit installed.')],'steps'),
+  S('To remove a tool, click Remove on its row, or open the Undo Center, which lists every tool MendKit installed.', see='A question saying whether MendKit installed the tool or it was already on the computer. Removing uninstalls it; click Yes, uninstall it to go ahead.', warn='A tool that was already on the computer may be the customer\'s own copy. Leave it unless they asked for it to go.')],'steps'),
  sec('If an install fails',[
   'Check the internet connection (the No internet badge shows when it is down).',
   'On Windows, if winget itself is missing or broken, run Updates first; winget comes with the App Installer from the Microsoft Store.',
@@ -154,7 +154,7 @@ G('mk-offline',GR,'Offline installers','Saving tool installers while online, so 
  sec('Save them while online',[
   S('In Technician mode open Tools. Tick the tools you will want offline.'),
   S('Optional: click Check download sizes to see roughly how much space they need.'),
-  S('Click Save selected for offline use.', see='Each tool downloads into the cache. The Offline column then shows its version and size.', tip='Save again later to pick up newer versions. Change folder moves the cache, for example to a USB stick.')],'steps'),
+  S('Click Save selected for offline use.', see='Each tool downloads into the cache. The Offline column then shows its version and size.', tip='Save again later to pick up newer versions. Change folder moves the cache, for example to a USB stick. A folder already there with a tool\'s name that MendKit did not make is left alone, and that tool is not saved.')],'steps'),
  sec('Install without internet',[
   S('Run MendKit as administrator. Without internet there is nothing to ask permission part-way through.'),
   S('On the Tools screen tick the tools and click Install selected.', see='The button reads Install from cache, and the saved copies are used automatically.')],'steps'),
@@ -209,12 +209,14 @@ G('mk-old-drive',GR,'Copying files from an old drive','Getting a person\'s files
  sec('Copy the files',[
   S('Open Migrate and click Copy from an old drive, then Choose the old drive.'),
   S('Pick the drive itself, its Users (or home) folder, or one person\'s folder.', see='2. Whose files: the people found on the drive. 3. What to copy: their folders with sizes.'),
+  S('If MendKit says the old computer\'s permissions keep some folders closed, click Give this account permission to read them, or Carry on without them.', see='The folders open for reading. The files are not changed, and Undo Center lists the permission with Take back.'),
   S('Choose the person, tick the folders and click Start copying.', tip='If the drive is failing (clicking noises, very slow, errors), copy the most important folder on its own first, such as Pictures.'),
   S('Read the results. Files that could not be read are listed.')],'steps'),
  sec('If it does not work',[
   '"No files could be read": run MendKit as administrator on Windows, and unlock BitLocker (Windows) or FileVault (Mac) drives first. BitLocker needs the recovery key from the owner\'s Microsoft account.',
   'The drive does not appear at all: try another adapter or port. Check Disk Management (Windows) or Disk Utility (Mac). A drive that is not detected anywhere needs professional data recovery; do not keep trying, as that can make it worse.',
-  'Nothing on the old drive is changed, and saved passwords are not copied.'])],
+  'No file on the old drive is changed, and saved passwords are not copied. Files already on this computer are never replaced: a different file with the same name is copied beside it with "(restored)" in its name.',
+  'MendKit will not change permissions on the folder of someone who uses this computer, only on folders from an old drive.'])],
  systems=ALL, time='30 minutes to several hours', level='Takes care', screen='migrate', need=['A USB adapter or enclosure for the drive','A screwdriver for the old computer'], related=['ddrescue','testdisk','mk-drive-backup']),
 
 G('mk-passwords',GR,'Moving saved passwords','The safe way to move saved website passwords between browsers and computers.',[
@@ -253,11 +255,11 @@ G('mk-updates',GR,'Updates, drivers and monthly maintenance','Checking for and i
   S('Untick any app you do not want updated now. Click a row anywhere to tick or untick it, or use Select all and Select none.', tip='Leave an app on its current version when the person relies on it working exactly as it does, for example accounting software in the middle of tax season, or a program their work makes them keep on a set version.'),
   S('Click Update N selected (N is how many are ticked).', see='The bottom panel updates each app in turn and the results list each one: updated, or the reason it could not be. One failure does not stop the others.', tip='Close the apps first. An app that is open, such as a browser, often cannot be updated until it is closed.'),
   S('Click Check for app updates again to confirm the list is empty, or shows only the apps you left.', see='"All your apps are up to date." when nothing is left.'),
-  S('To update every app without choosing, click Update everything instead.')],'steps'),
+  S('To update every app without choosing, click Update everything instead.', see='A question listing every app that will be updated, with Yes, update them and Cancel.', tip='MendKit never uninstalls an app. On Windows, run as administrator so a restore point is saved first; an app that its own update removed is installed again straight away.')],'steps'),
  sec('System updates',[
   S('Windows: click Open Windows Update and click Check for updates there.', tip='Windows and driver updates come from Windows Update. Restart when it says "Restart required".'),
   S('Mac: in the macOS updates box, click Check, then Install updates.', see='Apple\'s own updates, such as "macOS Sequoia 15.1.1". A restart is usually needed.'),
-  S('Linux: in System updates, click Check, then Install updates.', tip='Linux system updates install together: installing only some packages can leave the system broken, so there is no list to choose from.'),
+  S('Linux: in System updates, click Check, then Install updates.', tip='Linux system updates install together: installing only some packages can leave the system broken, so there is no list to choose from. On Ubuntu, Mint and Debian nothing is removed: an update that would need a package removed is held back and named.'),
   S('Restart if asked, then check again until nothing is left.')],'steps'),
  sec('Drivers and firmware',[
   'On Windows, the maker\'s own update tool (Dell, Lenovo, Intel) is offered when it fits this computer. See its guide.',
@@ -267,7 +269,8 @@ G('mk-updates',GR,'Updates, drivers and monthly maintenance','Checking for and i
  sec('Monthly light maintenance',[
   S('Turn on Monthly light maintenance. It runs on the 1st of each month at noon.', tip='On Windows, turn it on while running as administrator so it can clean up and scan.'),
   'It is silent. MendKit only opens and shows a notification when something needs attention.',
-  'Tick Also install app updates to include app updates. Run it now does it straight away.'],'steps'),
+  'Tick Also install app updates to include app updates. Run it now does it straight away.',
+  'On Windows the app updates come after a restore point. If one cannot be saved, they wait until next month.'],'steps'),
  sec('Updating MendKit',[
   'A few seconds after starting, MendKit checks for a newer version. "Update available" appears at the bottom left.',
   S('Open Updates. The MendKit itself card shows your version and the new one. Click Download the update, then Restart and install.'),
@@ -323,7 +326,7 @@ G('mk-backup-erase',GR,'Backup image and secure erase','Making a full backup ima
   S('Read the list twice. Type ERASE in the box and click Erase them.', warn='Erasing cannot be undone. The files are overwritten with random data, then deleted.')],'steps'),
  sec('Erase free space',['Overwrites the empty part of a drive so files deleted earlier cannot be recovered. Files still on the drive are not touched. It can take hours on a large drive.']),
  sec('Erase a whole drive',[
-  S('For an external or second drive only: choose it, type ERASE and click Erase the drive. The drive the computer runs from is never offered.'),
+  S('For an external or second drive only: choose it, type ERASE and click Erase the drive. The drive the computer runs from is never offered, nor a drive that holds MendKit, its offline installers or the weekly backup.', tip='If drives were plugged in or out after the list was shown, nothing is erased: open Secure erase again and choose from the new list.'),
   'To wipe the whole computer before selling it: on Windows use Reset this PC, Remove everything, Change settings, Clean data. On a Mac use Erase All Content and Settings. Or boot ShredOS from the ISO Library.',
   'On SSDs and USB sticks, overwriting may not reach every old copy. Erase the whole drive, or use the maker\'s secure erase tool.'],'steps')],
  systems=ALL, time='30 minutes to several hours', level='Needs care', screen='drive', need=['An external drive for the image'], related=['basics-backup','mk-iso']),
@@ -368,6 +371,7 @@ G('mk-undo',GR,'Undo Center','Putting back settings MendKit changed, removing to
  sec('What is listed',[
   'Settings MendKit changed: every tweak, with when it was changed and Put back.',
   'Tools MendKit installed: each with Remove.',
+  'Permissions MendKit gave so an old drive\'s folders could be read: each with Take back.',
   'Files set aside by MendKit (remote access audit, Browser cleanup, and startup items removed on a Mac): each with Put back.']),
  sec('Put something back',[S('Click Undo Center and click Put back (or Remove) beside the item.', see='A results screen confirming it.')],'steps'),
  sec('Undoing a repair',[
