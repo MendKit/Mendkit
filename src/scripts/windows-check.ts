@@ -144,8 +144,9 @@ async function main() {
     fail(`startup item with accents: ${(e as Error).message}`);
   }
 
-  // Administrator rights are recognised even where the Server service is stopped (common after "debloat"
-  // scripts): there `net session` fails for everyone, and every admin step used to be skipped.
+  // Administrator rights: MendKit's answer matches Windows' own, with the Server service running and stopped.
+  // (`net session`, the first test, depends on that service on some Windows versions; the integrity level,
+  // the second test, depends on nothing.)
   try {
     const admin = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"], { encoding: 'utf8' }).stdout.trim() === 'True';
     if (windowsElevated() !== admin) throw new Error(`MendKit says ${windowsElevated()}, Windows says ${admin}`);
@@ -188,10 +189,11 @@ async function main() {
     const target = '$env:TEMP, "$env:SystemRoot\\Temp"';
     if (!script.includes(target)) throw new Error('the clean-up script changed; update this check');
     const scoped = script.replace(target, '$env:MK_SCRATCH');
-    // The folder to keep is found from the program's path even when the temp folder is given in its short form.
-    const short = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${scratch}") do @echo %~sI`], { encoding: 'utf8' }).stdout.trim() || scratch;
-    const exe = path.join(self, 'MendKit.exe');
-    fs.writeFileSync(exe, '');
+    // The folder to keep is found even when the temp folder comes in its short form (C:\Users\RUNNER~1\..., as
+    // on this machine) and the program's own path in the long form.
+    const short = scratch;
+    fs.writeFileSync(path.join(self, 'MendKit.exe'), '');
+    const exe = path.join(fs.realpathSync.native(self), 'MendKit.exe');
     const found = selfTempFolder(exe, short);
     if (path.basename(found) !== path.basename(self)) throw new Error(`portable folder not found from ${exe} with temp ${short}: "${found}"`);
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: short, MENDKIT_KEEP: found } });
@@ -200,10 +202,9 @@ async function main() {
     fs.mkdirSync(path.join(scratch, 'junk2'));
     await (winSpaceCategories({ local: '', temp: short, keep: found }).find((c) => c.id === 'user-temp')!.step as any).action(() => undefined);
     if (!fs.existsSync(exe) || fs.existsSync(path.join(scratch, 'junk2'))) throw new Error(`Free up space: kept ${fs.existsSync(exe)}, junk left ${fs.existsSync(path.join(scratch, 'junk2'))}`);
-    fs.rmSync(exe, { force: true });
     const all = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', scoped], { encoding: 'utf8', env: { ...process.env, MK_SCRATCH: scratch, MENDKIT_KEEP: '' } });
     if (fs.readdirSync(scratch).length) throw new Error(`with nothing to keep the folder was not emptied: ${all.stdout} ${all.stderr}`);
-    console.log(`temp clean-up: a portable copy in the temp folder is kept, everything else is cleared (temp folder given as ${short})`);
+    console.log(`temp clean-up: a portable copy in the temp folder is kept, everything else is cleared (temp folder given as ${short}, program at ${exe})`);
   } catch (e) {
     fail(`temp clean-up: ${(e as Error).message}`);
   }
