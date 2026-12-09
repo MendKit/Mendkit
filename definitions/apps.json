@@ -213,7 +213,6 @@
     "id": "qbittorrent",
     "name": "qBittorrent",
     "winget": "qBittorrent.qBittorrent",
-    "brew": "cask:qbittorrent",
     "macApp": "qBittorrent.app",
     "apt": "qbittorrent",
     "dnf": "qbittorrent",

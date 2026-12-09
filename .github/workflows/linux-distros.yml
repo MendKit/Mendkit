@@ -58,6 +58,8 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npx tsc -p tsconfig.json
+      - name: (temporary) start-up lines the old hardware-error patterns counted on this healthy machine
+        run: sudo journalctl -k -b --no-pager | grep -iE "nvme.*(timeout|reset)|ring.*timeout|I/O error|blk_update_request|amdgpu.*error|i915.*error|nouveau.*error|firmware" | cut -c1-220 | head -40 || true
       - name: Use MendKit as a normal user (read-only commands, update checks, tool installs, offline cache)
         run: node dist/scripts/linux-check.js
       - name: Flatpak (turn on Flathub, install an app, update an old version of it, remove it)
