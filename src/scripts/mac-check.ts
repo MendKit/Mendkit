@@ -57,7 +57,11 @@ async function previousRelease(kind: 'formula' | 'cask', name: string): Promise<
   const key = (text: string) => (kind === 'cask' ? /^\s*version "([^"]+)"/m : /^\s*url "([^"]+)"/m).exec(text)?.[1] ?? '';
   const commits = JSON.parse(await get(`https://api.github.com/repos/${repo}/commits?path=${encodeURIComponent(file)}&per_page=40`)) as { sha: string }[];
   if (!commits.length) throw new Error(`no history for ${file}`);
-  const now = key(await get(`https://raw.githubusercontent.com/${repo}/${commits[0].sha}/${file}`));
+  const current = await get(`https://raw.githubusercontent.com/${repo}/${commits[0].sha}/${file}`);
+  // Homebrew leaves apps that update themselves off its list of updates, so they cannot be used here.
+  if (/^\s*auto_updates true/m.test(current)) throw new Error(`${name} updates itself, so Homebrew would not list it`);
+  if (/^\s*(disable|deprecate)! /m.test(current)) throw new Error(`${name} is being retired by Homebrew`);
+  const now = key(current);
   for (const c of commits.slice(1)) {
     const text = await get(`https://raw.githubusercontent.com/${repo}/${c.sha}/${file}`);
     const k = key(text);
