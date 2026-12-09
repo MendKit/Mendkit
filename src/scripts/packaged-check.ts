@@ -325,6 +325,13 @@ async function main() {
   console.log(`  ${s.title}: ${s.outcome}, ${s.overall}; the app ${closed ? 'closed by itself' : 'stayed open to show the result'}`);
   // Steps that need a password are skipped in an unattended run; none may fail to start.
   checkSummary('scheduled run', s, () => false);
+  // "A drive is almost full" must be about a real drive, not a read-only image that is always full
+  // (Snap apps, an AppImage's own mount, a CD).
+  const du = s.steps.find((x) => x.command === 'disk-usage');
+  if (du && /almost full/i.test(du.friendly?.message ?? '')) {
+    const real = sh('df', ['-P', '/', os.homedir()]).out;
+    if (!/\s(9[5-9]|100)%\s/.test(real)) fail(`Disk usage says a drive is almost full, but this computer's drives are not:\n${real}`);
+  }
   if (s.overall === 'good' && !closed) fail('the scheduled run found nothing to report but the app did not close');
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

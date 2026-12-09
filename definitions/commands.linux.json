@@ -40,14 +40,11 @@
  {
   "id": "disk-usage",
   "name": "Disk usage",
-  "description": "Shows free and used space per file system.",
-  "exec": "df",
+  "description": "Shows free and used space on each drive. Read-only images that are always full (Snap apps, AppImages, CDs and the live system on a USB stick) are left out.",
+  "exec": "sh",
   "args": [
-   "-h",
-   "-x",
-   "tmpfs",
-   "-x",
-   "devtmpfs"
+   "-c",
+   "df -hP -x tmpfs -x devtmpfs -x squashfs -x iso9660 -x udf 2>/dev/null | grep -v ' /[^ ]*/\\.mount_[^ ]*$'"
   ],
   "admin": false,
   "readOnly": true,
