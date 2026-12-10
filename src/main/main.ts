@@ -31,6 +31,7 @@ import { registerUpgrade } from './upgrade';
 import { registerPhone } from './phone';
 import { registerHistory } from './history';
 import { registerCheckIn } from './checkin';
+import { registerFeatures2 } from './features2';
 import { registerUpdater } from './updater';
 import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './offline';
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
@@ -410,6 +411,7 @@ function registerIpc(): void {
   registerUpdater({ getWin: () => win, busy: () => engine.isBusy() || job !== null });
   registerOffline({ engine, catalog, getWin: () => win });
   registerBatch5({ engine, getWin: () => win, portable });
+  registerFeatures2({ engine, getWin: () => win });
   const receivedApps = (): AppList | null => {
     try {
       return normalizeAppList(JSON.parse(fs.readFileSync(appsFile, 'utf8')), appTable);

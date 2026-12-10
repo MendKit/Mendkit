@@ -183,6 +183,20 @@
     "delete-recursive"
    ],
    "reason": "Removes only the package manager's \"partial\" folder inside the offline cache folder MendKit just made."
+  },
+  {
+   "command": "hijack-fix-*",
+   "allows": [
+    "registry-delete"
+   ],
+   "reason": "Hijacked settings: removes only the registry value the technician ticked (a program redirect, an added sign-in shell, a proxy configuration script), and only while it is still what the scan saw. The old value is kept and the Undo Center writes it back."
+  },
+  {
+   "command": "hijack-undo-*",
+   "allows": [
+    "registry-delete"
+   ],
+   "reason": "Putting back a Hijacked settings fix: removes only a value MendKit itself wrote (for example ProxyEnable it set to 0 is set back, a value it added is taken away), and only while it is still what MendKit left."
   }
  ],
  "sources": [
@@ -461,6 +475,12 @@
    "kind": "uninstall",
    "lines": 1,
    "reason": "A pattern that reads \"Uninstall failed with exit code\" in output so the code can be explained. Nothing is run."
+  },
+  {
+   "file": "src/engine/hijack.ts",
+   "kind": "registry-delete",
+   "lines": 1,
+   "reason": "Hijacked settings: removes only a registry value the technician ticked (a redirect on a program, an added sign-in shell, a proxy configuration script), only after checking it is still what the scan saw, and records the old value so the Undo Center writes it back."
   }
  ],
  "handlers": {
@@ -481,7 +501,12 @@
     "old-grant",
     "remote-remove",
     "wipe-files-start",
-    "wipe-drive-start"
+    "wipe-drive-start",
+    "hijack-fix",
+    "encryption-suspend",
+    "encryption-resume",
+    "encryption-add-key",
+    "encryption-remove-added-key"
    ]
   },
   "explicit": {
@@ -509,7 +534,8 @@
     "quarantine-restore",
     "access-undo",
     "restart-explorer",
-    "power"
+    "power",
+    "hijack-undo"
    ]
   },
   "adds": {
@@ -532,7 +558,8 @@
     "image-start",
     "upgrade-start",
     "wipe-free-start",
-    "cache-download"
+    "cache-download",
+    "encryption-save-key"
    ]
   },
   "ownData": {
@@ -599,7 +626,9 @@
     "usb-pick",
     "tweaks-import",
     "linux-upgrade-start",
-    "self-update-download"
+    "self-update-download",
+    "encryption-open",
+    "build-open"
    ]
   },
   "reads": {
@@ -683,7 +712,13 @@
     "usb-cancel",
     "cache-cancel",
     "mig-cancel",
-    "mig-stop"
+    "mig-stop",
+    "hijack-scan",
+    "hijack-undo-list",
+    "encryption-scan",
+    "encryption-keys",
+    "encryption-added-keys",
+    "build-scan"
    ]
   }
  }

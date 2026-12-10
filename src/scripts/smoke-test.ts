@@ -25,6 +25,7 @@ import { compareSpeed, speedScore } from '../engine/speed';
 import { bugHuntTests } from './bug-hunt-tests';
 import { testFailures } from './failures-test';
 import { runSafetyChecks } from './safety-check';
+import { features2Tests } from './features2-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -955,6 +956,7 @@ async function main(): Promise<void> {
     console.log('app updates: lists from winget and Homebrew read, chosen apps update one at a time OK');
   }
   await bugHuntTests(path.join(__dirname, '..', '..', 'definitions'), fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-bugs-')));
+  await features2Tests(path.join(__dirname, '..', '..'));
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }
