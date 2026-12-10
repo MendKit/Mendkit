@@ -5,256 +5,367 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MendKit: free repair, tune-up and migration toolkit for Windows, Mac and Linux</title>
 <meta name="description" content="MendKit is a free app for Windows, Mac and Linux. It fixes common computer problems, tests hardware, moves files to a new computer and explains every result in plain language, with full detail for technicians.">
+<meta name="theme-color" content="#0f2a27">
 <meta property="og:title" content="MendKit">
 <meta property="og:description" content="Free repair, tune-up and migration toolkit for Windows, Mac and Linux.">
 <meta property="og:image" content="https://mendkit.github.io/img/dashboard.png">
 <link rel="icon" href="img/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,300..900&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
+/* MendKit website. A repair bench: anti-static mat teal, amber for faults, mint for fixed.
+   Display type is Anybody (a variable-width face that stretches when you point at it). */
 :root {
-  --ink: #0f1d20;
-  --ink-2: #1b2e33;
-  --paper: #f4f7f6;
-  --panel: #ffffff;
-  --steel: #56696d;
-  --rule: #d3dddb;
-  --teal: #0b7d71;
-  --teal-bright: #2fc4b2;
-  --amber: #f2a93b;
-  --on-dark: #dbe8e5;
-  --on-dark-soft: #9db5b0;
-  --display: "Archivo", "Atkinson Hyperlegible", system-ui, sans-serif;
+  --mat: #0f2a27;
+  --mat-2: #133431;
+  --mat-3: #1a423e;
+  --line: rgba(206, 238, 228, 0.14);
+  --line-2: rgba(206, 238, 228, 0.26);
+  --text: #e8f2ee;
+  --soft: #a6c3ba;
+  --dim: #7d9c93;
+  --mint: #6fe3bf;
+  --mint-ink: #06231d;
+  --amber: #f5b443;
+  --red: #ff8571;
+  --display: "Anybody", "Atkinson Hyperlegible", system-ui, sans-serif;
   --body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --wrap: 1240px;
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 400 18px/1.6 var(--body); -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--mat); color: var(--text); font: 400 18px/1.6 var(--body); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 img { max-width: 100%; height: auto; display: block; }
-a { color: var(--teal); text-underline-offset: 3px; }
-:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 3px; }
-.wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
-h1, h2, h3 { font-family: var(--display); font-stretch: 115%; line-height: 1.06; margin: 0; letter-spacing: -0.015em; }
-h1 { font-size: clamp(2.3rem, 4.2vw, 3.05rem); font-weight: 800; font-stretch: 108%; }
-h2 { font-size: clamp(1.9rem, 3.4vw, 2.75rem); font-weight: 750; }
-h3 { font-size: 1.22rem; font-weight: 700; font-stretch: 108%; line-height: 1.2; letter-spacing: 0; }
+a { color: var(--mint); text-underline-offset: 3px; }
+::selection { background: var(--mint); color: var(--mint-ink); }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 4px; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 clamp(20px, 4vw, 40px); }
+h1, h2, h3 { font-family: var(--display); margin: 0; line-height: .95; letter-spacing: -0.02em; font-weight: 800; }
+h2 { font-size: clamp(2.3rem, 4.9vw, 4.3rem); font-stretch: 108%; text-transform: lowercase; }
+h3 { font-size: 1.35rem; font-weight: 700; font-stretch: 105%; line-height: 1.15; letter-spacing: 0; }
 p { margin: 0; }
-.lead { font-size: 1.2rem; color: var(--steel); max-width: 36em; }
+.lead { font-size: clamp(1.08rem, 1.5vw, 1.25rem); color: var(--soft); max-width: 34em; }
+section { position: relative; padding: clamp(88px, 13vw, 170px) 0; }
+.skip { position: absolute; left: -999px; top: 8px; background: var(--amber); color: #1c1300; padding: 10px 16px; border-radius: 8px; z-index: 100; font-weight: 700; }
+.skip:focus { left: 8px; }
 
-/* header */
-.top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 18px 28px; max-width: 1180px; margin: 0 auto; }
-.brand { display: flex; align-items: center; gap: 11px; font: 800 1.35rem var(--display); font-stretch: 115%; color: var(--ink); text-decoration: none; }
-.brand img { width: 38px; height: 38px; }
-.top nav { display: flex; align-items: center; gap: 28px; }
-.top nav a { color: var(--ink); text-decoration: none; font-weight: 700; font-size: 1rem; }
-.top nav a:hover { color: var(--teal); }
-.top nav a.btn { color: #fff; padding: 10px 18px; font-size: 1rem; }
+/* Grain over everything, so the flat colours read like a printed bench mat. */
+body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 60; opacity: .06; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
 
-/* buttons */
-.btn { display: inline-flex; flex-direction: column; align-items: flex-start; background: var(--teal); color: #fff; font: 700 1.1rem var(--body); padding: 15px 26px; border-radius: 10px; text-decoration: none; border: 0; cursor: pointer; line-height: 1.25; }
-.btn:hover { background: #096a60; }
-.btn small { font-weight: 400; font-size: .86rem; opacity: .88; }
-.btn.line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 2px var(--rule); }
-.btn.line:hover { box-shadow: inset 0 0 0 2px var(--ink); background: transparent; }
+/* ---------- header ---------- */
+.top { position: fixed; inset: 0 0 auto; z-index: 50; transition: background .35s var(--ease), border-color .35s; border-bottom: 1px solid transparent; }
+.top.solid { background: rgba(15, 42, 39, .82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom-color: var(--line); }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 74px; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font: 800 1.3rem var(--display); font-stretch: 120%; letter-spacing: -0.01em; }
+.brand img { width: 34px; height: 34px; }
+.top nav { display: flex; align-items: center; gap: clamp(14px, 2.4vw, 30px); }
+.top nav a { color: var(--text); text-decoration: none; font-weight: 700; font-size: .98rem; }
+@media (max-width: 760px) { .top nav a:not(.pill) { display: none; } }
 
-/* hero */
-.hero { display: grid; grid-template-columns: 1fr 1.15fr; gap: 56px; align-items: center; padding-top: 44px; padding-bottom: 76px; }
-.hero h1 { max-width: 13em; }
-.hero .lead { margin: 22px 0 32px; }
-.hero .get { display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch; }
-.hero .fine { margin-top: 18px; color: var(--steel); font-size: .98rem; }
-.window { background: var(--ink); border-radius: 12px; padding: 0; box-shadow: 0 1px 0 #ffffff inset, 0 40px 70px -40px rgba(15, 29, 32, .55), 0 0 0 1px rgba(15, 29, 32, .12); overflow: hidden; }
-.window .bar { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; background: #16272b; color: var(--on-dark-soft); font-size: .78rem; }
-.window .bar i { width: 10px; height: 10px; border-radius: 50%; background: #2c4247; }
-.window .bar span { margin-left: 8px; }
-.window img { width: 100%; }
+/* Labels that roll to a second copy on hover (two stacked lines in a one-line window). */
+.roll { display: inline-grid; overflow: hidden; vertical-align: top; line-height: 1.25; }
+.roll > span { grid-area: 1 / 1; transition: transform .45s var(--ease); }
+.roll > span + span { transform: translateY(105%); }
+a:hover .roll > span:first-child, button:hover .roll > span:first-child, a:focus-visible .roll > span:first-child { transform: translateY(-105%); }
+a:hover .roll > span + span, button:hover .roll > span + span, a:focus-visible .roll > span + span { transform: none; }
 
-/* the problem panel: what MendKit really runs */
-.bench { background: var(--ink); color: var(--on-dark); padding: 84px 0; }
-.bench h2 { color: #fff; }
-.bench .lead { color: var(--on-dark-soft); margin-top: 14px; }
-.bench-grid { display: grid; grid-template-columns: 1fr 1.1fr; gap: 48px; margin-top: 40px; align-items: start; }
-.os-switch { display: inline-flex; background: #0a1517; border: 1px solid #2a4146; border-radius: 10px; padding: 4px; margin-bottom: 22px; }
-.os-switch button { font: 700 .98rem var(--body); color: var(--on-dark-soft); background: transparent; border: 0; border-radius: 7px; padding: 8px 18px; cursor: pointer; }
-.os-switch button[aria-pressed="true"] { background: var(--ink-2); color: #fff; box-shadow: inset 0 0 0 1px #35535a; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chips button { font: 400 1rem var(--body); color: var(--on-dark); background: transparent; border: 1px solid #2f494e; border-radius: 8px; padding: 8px 14px; cursor: pointer; text-align: left; }
-.chips button:hover { border-color: var(--teal-bright); }
-.chips button[aria-pressed="true"] { background: var(--teal-bright); border-color: var(--teal-bright); color: #062420; font-weight: 700; }
-.plan { background: var(--ink-2); border: 1px solid #2a4146; border-radius: 14px; padding: 30px 32px; min-height: 420px; }
-.plan h3 { color: #fff; font-size: 1.45rem; }
-.plan .about { color: var(--on-dark-soft); margin: 10px 0 20px; }
-.plan ol { list-style: none; margin: 0; padding: 0; counter-reset: s; }
-.plan li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; padding: 9px 0; border-top: 1px solid #263c41; }
-.plan li::before { content: counter(s); color: var(--teal-bright); font-weight: 700; font-variant-numeric: tabular-nums; }
-.plan .time { margin-top: 18px; color: var(--amber); font-size: .98rem; }
+/* ---------- buttons ---------- */
+.pill { display: inline-flex; align-items: center; gap: 10px; border-radius: 999px; padding: 11px 20px; background: var(--mint); color: var(--mint-ink) !important; font-weight: 700; text-decoration: none; border: 0; cursor: pointer; font-family: var(--body); }
+.cta { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; border-radius: 22px; padding: 18px 30px 16px; background: var(--mint); color: var(--mint-ink); text-decoration: none; font: 700 1.15rem var(--body); transition: box-shadow .4s var(--ease), background .3s; will-change: transform; }
+.cta small { font-weight: 400; font-size: .86rem; opacity: .8; }
+.cta:hover { box-shadow: 0 18px 50px -12px rgba(111, 227, 191, .55); }
+.ghost { display: inline-flex; align-items: center; gap: 10px; border-radius: 22px; padding: 18px 26px; color: var(--text); text-decoration: none; font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--line-2); transition: box-shadow .3s; will-change: transform; }
+.ghost:hover { box-shadow: inset 0 0 0 1.5px var(--text); }
+.arrow { display: inline-block; width: 1em; height: 1em; }
 
-/* sections */
-section { padding: 92px 0; }
-.head { max-width: 40em; margin-bottom: 48px; }
-.head .lead { margin-top: 16px; }
+/* ---------- hero ---------- */
+.hero { min-height: 100svh; display: grid; align-items: end; padding: 120px 0 clamp(40px, 6vw, 72px); overflow: hidden; }
+#field { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hero::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 80% at 15% 100%, rgba(15, 42, 39, .95) 20%, rgba(15, 42, 39, .45) 55%, rgba(15, 42, 39, 0) 80%); z-index: 1; }
+.hero .wrap { position: relative; z-index: 2; width: 100%; }
+.hero h1 { font-size: clamp(3.6rem, 13.2vw, 12.4rem); text-transform: lowercase; line-height: .84; letter-spacing: -0.045em; }
+.hero h1 .l1 { display: block; font-stretch: 138%; font-weight: 850; }
+.hero h1 .l2 { display: block; font-stretch: 78%; font-weight: 400; color: var(--mint); padding-left: .06em; }
+.hero-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px 48px; align-items: end; margin-top: clamp(28px, 4vw, 48px); }
+.hero-foot .lead { color: var(--text); opacity: .86; }
+.get { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.fine { color: var(--dim); font-size: .95rem; margin-top: 14px; }
+.hint { position: absolute; right: clamp(20px, 4vw, 40px); top: 104px; z-index: 2; color: var(--dim); font-size: .88rem; display: flex; align-items: center; gap: 10px; }
+.hint i { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 4px rgba(245, 180, 67, .18); }
+.hint b { color: var(--soft); font-weight: 700; }
+@media (max-width: 860px) { .hero-foot { grid-template-columns: 1fr; } .hint { display: none; } }
 
-/* feature index */
-.index { border-top: 2px solid var(--ink); }
-.area { display: grid; grid-template-columns: 300px 1fr; gap: 48px; padding: 38px 0 40px; border-bottom: 1px solid var(--rule); }
-.area > header p { color: var(--steel); margin-top: 10px; font-size: 1rem; }
-.area dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 26px 40px; }
-.area dt { font-weight: 700; }
-.area dd { margin: 4px 0 0; color: var(--steel); font-size: 1rem; }
-.os { display: flex; gap: 12px; margin-top: 7px; font-size: .84rem; }
-.os b { font-weight: 700; color: var(--teal); }
-.os s { color: #a9b8b6; text-decoration: none; }
+/* ---------- moving strip of tools ---------- */
+.strip { border-block: 1px solid var(--line); overflow: hidden; padding: 22px 0; background: var(--mat-2); }
+.strip-track { display: flex; width: max-content; gap: 0; will-change: transform; }
+.strip-track span { font: 600 clamp(1.4rem, 2.6vw, 2.2rem) var(--display); font-stretch: 120%; letter-spacing: -0.01em; white-space: nowrap; padding: 0 .9em; color: var(--soft); display: flex; align-items: center; gap: .9em; }
+.strip-track span::after { content: ""; width: .32em; height: .32em; border-radius: 2px; background: var(--mint); opacity: .7; transform: rotate(45deg); }
+.strip-track span:nth-child(3n)::after { background: var(--amber); }
 
-/* screens */
-.screens { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; }
-.screens figure { margin: 0; }
-.screens a { display: block; border-radius: 12px; }
-.screens a:hover .window { box-shadow: 0 0 0 2px var(--teal), 0 40px 70px -40px rgba(15, 29, 32, .55); }
-.screens figcaption { margin-top: 14px; font-size: 1rem; color: var(--steel); }
-.screens figcaption strong { display: block; color: var(--ink); font-size: 1.05rem; }
+/* ---------- headings that rise word by word ---------- */
+.js .split .w { display: inline-block; overflow: hidden; vertical-align: bottom; padding-bottom: .06em; margin-bottom: -.06em; }
+.js .split .w > i { display: inline-block; font-style: normal; transform: translateY(105%); transition: transform 1s var(--ease); transition-delay: calc(var(--i) * 55ms); }
+.js .split.in .w > i { transform: none; }
+.js .rise { opacity: 0; transform: translateY(26px); transition: opacity .9s var(--ease), transform .9s var(--ease); transition-delay: var(--d, 0ms); }
+.js .rise.in { opacity: 1; transform: none; }
+.stretchy { transition: font-stretch .6s var(--ease), font-variation-settings .6s var(--ease); }
+.head { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 28px 56px; align-items: end; margin-bottom: clamp(44px, 6vw, 80px); }
+@media (max-width: 900px) { .head { grid-template-columns: 1fr; } }
 
-/* modes */
-.modes { display: grid; grid-template-columns: 1fr 1fr; border-top: 2px solid var(--ink); }
-.mode { padding: 34px 40px 10px 0; }
-.mode + .mode { padding-left: 40px; border-left: 1px solid var(--rule); }
-.mode p { color: var(--steel); margin-top: 10px; }
-.mode ul { margin: 16px 0 0; padding-left: 20px; }
-.mode li { margin: 7px 0; }
+/* ---------- problem console ---------- */
+.console { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(20px, 3vw, 36px); align-items: start; }
+@media (max-width: 960px) { .console { grid-template-columns: 1fr; } }
+.os-switch { display: inline-flex; padding: 5px; border-radius: 999px; background: var(--mat-2); box-shadow: inset 0 0 0 1px var(--line); margin-bottom: 22px; position: relative; }
+.os-switch button { position: relative; z-index: 1; border: 0; background: none; color: var(--soft); font: 700 1rem var(--body); padding: 10px 20px; border-radius: 999px; cursor: pointer; transition: color .3s; }
+.os-switch button[aria-pressed="true"] { color: var(--mint-ink); }
+.os-switch .knob { position: absolute; z-index: 0; top: 5px; bottom: 5px; border-radius: 999px; background: var(--mint); transition: left .45s var(--ease), width .45s var(--ease); }
+.chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.chips button { border: 0; cursor: pointer; font: 700 1rem var(--body); color: var(--text); background: var(--mat-2); box-shadow: inset 0 0 0 1px var(--line); padding: 11px 17px; border-radius: 14px; transition: background .25s, box-shadow .25s, color .25s, transform .25s var(--ease); }
+.chips button:hover { box-shadow: inset 0 0 0 1px var(--line-2); transform: translateY(-2px); }
+.chips button[aria-pressed="true"] { background: var(--amber); color: #241700; box-shadow: none; }
+.screen { border-radius: 24px; background: linear-gradient(180deg, var(--mat-3), var(--mat-2)); box-shadow: inset 0 0 0 1px var(--line), 0 40px 80px -40px rgba(0, 0, 0, .6); overflow: hidden; }
+.screen-bar { display: flex; align-items: center; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: .85rem; }
+.screen-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--line-2); }
+.screen-bar span { margin-left: 8px; }
+.plan { padding: clamp(22px, 3vw, 34px); min-height: 420px; }
+.plan h3 { font-size: clamp(1.6rem, 2.6vw, 2.2rem); font-stretch: 112%; }
+.plan .about { color: var(--soft); margin: 10px 0 22px; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.steps li { display: grid; grid-template-columns: 26px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; color: var(--soft); transition: background .3s, color .3s; }
+.steps li .st { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line-2); display: grid; place-items: center; transition: background .3s, box-shadow .3s; }
+.steps li .st svg { width: 13px; height: 13px; opacity: 0; transform: scale(.5); transition: opacity .3s, transform .4s var(--ease); }
+.steps li .t { color: var(--dim); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.steps li.run { background: rgba(245, 180, 67, .08); color: var(--text); }
+.steps li.run .st { box-shadow: inset 0 0 0 2px var(--amber); animation: pulse 1s ease-in-out infinite; }
+.steps li.ok { color: var(--text); }
+.steps li.ok .st { background: var(--mint); box-shadow: none; }
+.steps li.ok .st svg { opacity: 1; transform: none; }
+@keyframes pulse { 50% { box-shadow: inset 0 0 0 6px rgba(245, 180, 67, .35); } }
+.progress { height: 4px; border-radius: 4px; background: var(--line); margin: 22px 0 16px; overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--amber), var(--mint)); transition: width .45s var(--ease); }
+.verdict { display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; border-radius: 16px; background: rgba(111, 227, 191, .09); box-shadow: inset 0 0 0 1px rgba(111, 227, 191, .3); opacity: 0; transform: translateY(8px); transition: opacity .5s var(--ease), transform .5s var(--ease); }
+.verdict.show { opacity: 1; transform: none; }
+.verdict b { color: var(--mint); }
+.plan-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; color: var(--dim); font-size: .92rem; }
+.again { border: 0; background: none; color: var(--mint); font: 700 .95rem var(--body); cursor: pointer; padding: 6px 0; }
 
-/* guides */
-.guides { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: start; }
-.sample { background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; padding: 28px 30px; }
-.sample .crumb { color: var(--steel); font-size: .9rem; }
-.sample h3 { margin: 6px 0 18px; font-size: 1.3rem; }
-.sample ol { margin: 0; padding-left: 22px; }
-.sample li { margin-bottom: 16px; }
-.note { margin-top: 7px; padding: 7px 12px; border-radius: 7px; font-size: .95rem; }
-.note.see { background: #edf2f1; }
-.note.tip { background: #e1f3f0; }
-.note.warn { background: #fcf0da; }
-.groups-list { list-style: none; margin: 26px 0 0; padding: 0; border-top: 1px solid var(--rule); }
-.groups-list li { display: grid; grid-template-columns: 1fr auto; padding: 13px 0; border-bottom: 1px solid var(--rule); }
-.groups-list span { color: var(--steel); font-variant-numeric: tabular-nums; }
+/* ---------- feature index ---------- */
+.areas { border-top: 1px solid var(--line); }
+.area { border-bottom: 1px solid var(--line); }
+.area > button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 24px; align-items: center; padding: clamp(22px, 3vw, 34px) 0; cursor: pointer; }
+.area > button:focus-visible { outline: 3px solid var(--amber); outline-offset: 4px; }
+.area .name { font: 800 clamp(2rem, 5.4vw, 4.6rem) var(--display); font-stretch: 100%; text-transform: lowercase; letter-spacing: -0.035em; line-height: .95; transition: font-stretch .6s var(--ease), color .4s; }
+.area > button:hover .name, .area.open .name { font-stretch: 136%; color: var(--mint); }
+.area .sum { color: var(--soft); max-width: 22em; font-size: 1rem; text-align: right; }
+.area .plus { width: 48px; height: 48px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-2); display: grid; place-items: center; transition: transform .5s var(--ease), background .3s, box-shadow .3s; }
+.area .plus svg { width: 18px; height: 18px; }
+.area.open .plus { transform: rotate(45deg); background: var(--mint); box-shadow: none; color: var(--mint-ink); }
+@media (max-width: 760px) { .area > button { grid-template-columns: minmax(0, 1fr) auto; } .area .sum { display: none; } }
+.area .body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .6s var(--ease); }
+.area.open .body { grid-template-rows: 1fr; }
+.area .body > div { overflow: hidden; }
+.area dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; padding: 4px 0 clamp(26px, 3vw, 38px); }
+.area dl > div { border-radius: 18px; padding: 20px 20px 18px; background: var(--mat-2); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 8px; }
+.area dt { font: 700 1.12rem var(--body); color: var(--text); }
+.area dd { margin: 0; color: var(--soft); font-size: .98rem; line-height: 1.55; flex: 1; }
+.os { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.os b, .os s { font-size: .78rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-decoration: none; }
+.os b { background: rgba(111, 227, 191, .14); color: var(--mint); }
+.os s { color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); opacity: .7; }
+.peek { position: fixed; left: 0; top: 0; z-index: 40; width: min(380px, 30vw); aspect-ratio: 236 / 156; border-radius: 16px; overflow: hidden; pointer-events: none; opacity: 0; transform: translate(-50%, -50%) scale(.85) rotate(-3deg); transition: opacity .3s, transform .45s var(--ease); box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .6), 0 0 0 1px var(--line-2); }
+.peek.show { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(-3deg); }
+.peek img { width: 100%; height: 100%; object-fit: cover; object-position: top left; }
 
-/* switch callout */
-.switch { background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.switch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; }
-.switch ol { margin: 0; padding: 0; list-style: none; counter-reset: s; border-top: 2px solid var(--ink); }
-.switch ol li { counter-increment: s; display: grid; grid-template-columns: 44px 1fr; padding: 16px 0; border-bottom: 1px solid var(--rule); }
-.switch ol li::before { content: counter(s); font: 800 1.2rem var(--display); color: var(--teal); }
-.switch ol li strong { display: block; }
-.switch ol li span { color: var(--steel); font-size: 1rem; }
+/* ---------- screens, side by side on a moving rail ---------- */
+.rail-wrap { position: relative; }
+.rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(18px, 2.4vw, 30px); }
+@media (max-width: 900px) { .rail { grid-template-columns: 1fr; } }
+.shot { perspective: 1200px; margin: 0; }
+.shot a { display: block; text-decoration: none; color: inherit; }
+.shot .frame { border-radius: 18px; overflow: hidden; background: var(--mat-3); box-shadow: 0 0 0 1px var(--line-2), 0 30px 70px -30px rgba(0, 0, 0, .7); transform-style: preserve-3d; transition: transform .5s var(--ease); will-change: transform; }
+.shot .bar { display: flex; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.shot .bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--line-2); }
+.shot figcaption { margin-top: 18px; color: var(--soft); }
+.shot figcaption strong { display: block; color: var(--text); font: 800 1.5rem var(--display); font-stretch: 115%; text-transform: lowercase; letter-spacing: -0.02em; margin-bottom: 4px; }
 
-/* promises */
-.promises { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; border-top: 2px solid var(--ink); }
-.promises li { padding: 26px 30px 26px 0; border-bottom: 1px solid var(--rule); }
-.promises li:not(:nth-child(3n+1)) { padding-left: 30px; border-left: 1px solid var(--rule); }
-.promises strong { display: block; margin-bottom: 6px; }
-.promises span { color: var(--steel); font-size: 1rem; }
+/* ---------- simple / technician switch ---------- */
+.modes { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
+@media (max-width: 900px) { .modes { grid-template-columns: 1fr; } }
+.toggle { display: inline-flex; align-items: center; gap: 16px; border: 0; background: none; color: var(--text); font: 700 1.1rem var(--body); cursor: pointer; padding: 6px 0; margin: 26px 0 18px; }
+.toggle .track { width: 74px; height: 40px; border-radius: 999px; background: var(--mat-3); box-shadow: inset 0 0 0 1px var(--line-2); position: relative; transition: background .4s; }
+.toggle .track::after { content: ""; position: absolute; top: 5px; left: 5px; width: 30px; height: 30px; border-radius: 50%; background: var(--text); transition: transform .5s var(--ease), background .4s; }
+.toggle[aria-checked="true"] .track { background: var(--amber); }
+.toggle[aria-checked="true"] .track::after { transform: translateX(34px); background: #241700; }
+.toggle .lab { color: var(--soft); }
+.mode-copy li { margin: 6px 0; color: var(--soft); }
+.mode-copy ul { padding-left: 1.1em; margin: 14px 0 0; }
+.mode-copy h3 { font-size: 1.7rem; font-stretch: 115%; text-transform: lowercase; }
+.mock { position: relative; min-height: 360px; }
+.mock > div { position: absolute; inset: 0; transition: opacity .5s var(--ease), transform .6s var(--ease); }
+.mock .simple { padding: clamp(22px, 3vw, 34px); display: flex; flex-direction: column; gap: 14px; }
+.mock .score { display: flex; align-items: center; gap: 20px; }
+.mock .ring { --p: 86; width: 96px; height: 96px; border-radius: 50%; background: conic-gradient(var(--mint) calc(var(--p) * 1%), var(--line) 0); display: grid; place-items: center; flex: none; }
+.mock .ring b { width: 78px; height: 78px; border-radius: 50%; background: var(--mat-3); display: grid; place-items: center; font: 800 1.7rem var(--display); }
+.mock .line { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--mat-2); box-shadow: inset 0 0 0 1px var(--line); }
+.mock .dot { width: 12px; height: 12px; border-radius: 50%; margin-top: 7px; flex: none; }
+.mock .tech { padding: 18px 20px; font: 400 .86rem/1.7 var(--mono); color: var(--soft); overflow: hidden; }
+.mock .tech .ok { color: var(--mint); }
+.mock .tech .warn { color: var(--amber); }
+.mock .tech .cmd { color: var(--text); }
+.mock[data-mode="simple"] .tech, .mock[data-mode="tech"] .simple { opacity: 0; transform: translateY(16px) scale(.98); pointer-events: none; }
 
-/* downloads */
-#download { background: var(--ink); color: var(--on-dark); }
-#download h2 { color: #fff; }
-#download .lead { color: var(--on-dark-soft); }
-.systems { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
-.system { background: var(--ink-2); border: 1px solid #2a4146; border-radius: 14px; padding: 28px; display: flex; flex-direction: column; }
-.system.mine { border-color: var(--teal-bright); box-shadow: 0 0 0 1px var(--teal-bright); }
-.system h3 { color: #fff; font-size: 1.45rem; }
-.system .yours { display: none; color: var(--teal-bright); font-weight: 700; font-size: .95rem; margin-top: 4px; }
-.system.mine .yours { display: block; }
-.system .needs { color: var(--on-dark-soft); font-size: .98rem; margin: 8px 0 20px; }
-.system .btn { background: var(--teal-bright); color: #062420; align-items: center; text-align: center; }
-.system .btn:hover { background: #57d6c6; }
-.system .other { margin-top: 14px; font-size: .97rem; color: var(--on-dark-soft); }
-.system .other a, .system details a { color: #9adfd5; }
-.system details { margin-top: 18px; border-top: 1px solid #2a4146; padding-top: 14px; font-size: .97rem; }
-.system summary { cursor: pointer; font-weight: 700; color: #fff; }
-.system details ol { margin: 10px 0 0; padding-left: 20px; }
-.system details li { margin: 7px 0; }
-.system code { background: #0a1517; border: 1px solid #2a4146; border-radius: 5px; padding: 1px 6px; font-size: .88rem; }
-.version { margin-top: 30px; color: var(--on-dark-soft); font-size: .98rem; max-width: 52em; }
-footer { padding: 36px 0 52px; color: var(--steel); font-size: .98rem; }
-footer .wrap { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
-footer a { color: var(--steel); }
+/* ---------- guides ---------- */
+.guides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
+@media (max-width: 900px) { .guides { grid-template-columns: 1fr; } }
+.big-num { font: 850 clamp(6rem, 17vw, 15rem) var(--display); font-stretch: 140%; line-height: .8; letter-spacing: -0.05em; color: var(--mint); display: block; margin-bottom: 18px; }
+.groups { list-style: none; padding: 0; margin: 30px 0 0; border-top: 1px solid var(--line); }
+.groups li { display: flex; justify-content: space-between; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--soft); }
+.groups li span { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sample { border-radius: 24px; padding: clamp(22px, 3vw, 32px); background: var(--mat-2); box-shadow: inset 0 0 0 1px var(--line); }
+.sample .crumb { color: var(--dim); font-size: .9rem; margin-bottom: 8px; }
+.sample h3 { font-size: 1.6rem; font-stretch: 110%; margin-bottom: 18px; }
+.sample ol { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; gap: 12px; }
+.sample li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; gap: 12px; }
+.sample li::before { content: counter(s); width: 30px; height: 30px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--mint); color: var(--mint); display: grid; place-items: center; font-weight: 700; font-size: .9rem; }
+.note { margin-top: 8px; padding: 9px 12px; border-radius: 10px; font-size: .93rem; border-left: 3px solid; }
+.note strong { display: block; font-size: .82rem; }
+.note.warn { border-color: var(--amber); background: rgba(245, 180, 67, .09); } .note.warn strong { color: var(--amber); }
+.note.see { border-color: #8db4ff; background: rgba(141, 180, 255, .08); } .note.see strong { color: #a9c6ff; }
+.note.tip { border-color: var(--mint); background: rgba(111, 227, 191, .08); } .note.tip strong { color: var(--mint); }
 
-@media (max-width: 960px) {
-  body { font-size: 17px; }
-  .hero, .bench-grid, .guides, .switch-grid { grid-template-columns: 1fr; gap: 36px; }
-  .area { grid-template-columns: 1fr; gap: 20px; }
-  .screens, .systems { grid-template-columns: 1fr; }
-  .promises { grid-template-columns: 1fr; }
-  .promises li, .promises li:not(:nth-child(3n+1)) { padding: 20px 0; border-left: 0; }
-  .modes { grid-template-columns: 1fr; }
-  .mode, .mode + .mode { padding: 28px 0 8px; border-left: 0; }
-  .mode + .mode { border-top: 1px solid var(--rule); }
-  .top nav a:not(.btn) { display: none; }
-  section, .bench { padding: 64px 0; }
+/* ---------- Windows 10 ---------- */
+.w10 { background: var(--amber); color: #201400; }
+.w10 h2 { color: #201400; }
+.w10 .lead { color: #3d2a05; }
+.w10-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); }
+@media (max-width: 900px) { .w10-grid { grid-template-columns: 1fr; } }
+.w10 ol { list-style: none; counter-reset: w; margin: 0; padding: 0; }
+.w10 li { counter-increment: w; display: grid; grid-template-columns: auto 1fr; gap: 18px; padding: 20px 0; border-bottom: 1.5px solid rgba(32, 20, 0, .2); }
+.w10 li::before { content: counter(w); font: 850 2.6rem/.9 var(--display); font-stretch: 130%; }
+.w10 li strong { display: block; font-size: 1.15rem; }
+.w10 li span { color: #3d2a05; }
+
+/* ---------- promises and downloads: cards lit by the pointer ---------- */
+.lit { position: relative; border-radius: 22px; background: var(--mat-2); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; isolation: isolate; }
+.lit::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0; transition: opacity .4s; background: radial-gradient(420px circle at var(--x, 50%) var(--y, 50%), rgba(111, 227, 191, .16), transparent 60%); }
+.lit:hover::before { opacity: 1; }
+.promises { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.promises li { padding: 26px 24px; }
+.promises strong { display: block; font: 800 1.45rem var(--display); font-stretch: 112%; text-transform: lowercase; letter-spacing: -0.015em; margin-bottom: 8px; line-height: 1.05; }
+.promises span { color: var(--soft); }
+.systems { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 960px) { .systems { grid-template-columns: 1fr; } }
+.system { padding: 28px 26px; display: flex; flex-direction: column; gap: 16px; }
+.system h3 { font-size: 2.4rem; font-stretch: 125%; text-transform: lowercase; letter-spacing: -0.03em; }
+.system .needs { color: var(--soft); }
+.system .other { color: var(--soft); font-size: .95rem; }
+.system .yours { display: none; align-self: flex-start; font-size: .82rem; font-weight: 700; color: var(--mint-ink); background: var(--mint); border-radius: 999px; padding: 4px 11px; }
+.system.mine { box-shadow: inset 0 0 0 2px var(--mint); }
+.system.mine .yours { display: inline-block; }
+.system details { border-top: 1px solid var(--line); padding-top: 14px; color: var(--soft); font-size: .95rem; }
+.system summary { cursor: pointer; color: var(--text); font-weight: 700; }
+.system ol { padding-left: 1.2em; margin: 10px 0 0; display: grid; gap: 6px; }
+code { font-family: var(--mono); font-size: .85em; background: rgba(0, 0, 0, .25); padding: 2px 6px; border-radius: 6px; color: var(--text); }
+.version { color: var(--dim); margin-top: 26px; font-size: .95rem; }
+
+/* ---------- footer ---------- */
+footer { border-top: 1px solid var(--line); padding: 56px 0 40px; overflow: hidden; }
+.foot-word { font: 850 clamp(4.2rem, 16.5vw, 15.5rem) var(--display); font-stretch: 96%; letter-spacing: -0.06em; line-height: .78; color: var(--mat-3); text-transform: lowercase; user-select: none; display: flex; }
+.foot-word span { display: inline-block; transition: font-stretch .5s var(--ease), color .5s; }
+.foot-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; color: var(--dim); font-size: .95rem; margin-top: 28px; }
+.foot-row a { color: var(--soft); text-decoration: none; margin-left: 18px; }
+.foot-row a:hover { color: var(--mint); }
+
+/* A soft ring that trails the pointer on desktops. The normal pointer stays. */
+.ring-cursor { position: fixed; left: 0; top: 0; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgba(111, 227, 191, .55); pointer-events: none; z-index: 70; transition: width .3s var(--ease), height .3s var(--ease), margin .3s var(--ease), background .3s, opacity .3s; opacity: 0; }
+.ring-cursor.on { opacity: 1; }
+.ring-cursor.big { width: 64px; height: 64px; margin: -32px 0 0 -32px; background: rgba(111, 227, 191, .08); }
+@media (hover: none), (pointer: coarse) { .ring-cursor, .peek { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
+  .js .split .w > i, .js .rise { transform: none !important; opacity: 1 !important; }
+  .ring-cursor, .peek, .hint { display: none; }
 }
-@media (max-width: 620px) {
-  .area dl { grid-template-columns: 1fr; }
-  .plan { padding: 24px 22px; }
-}
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="#"><img src="img/icon.png" alt="">MendKit</a>
-  <nav aria-label="Sections">
-    <a href="#features">Features</a>
-    <a href="#screens">How it works</a>
-    <a href="#guides">Guides</a>
-    <a href="#safe">Safety</a>
-    <a class="btn" href="#download">Download</a>
-  </nav>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="img/icon.png" alt="">mendkit</a>
+    <nav aria-label="Sections">
+      <a href="#try"><span class="roll"><span>Try it</span><span aria-hidden="true">Try it</span></span></a>
+      <a href="#features"><span class="roll"><span>Features</span><span aria-hidden="true">Features</span></span></a>
+      <a href="#guides"><span class="roll"><span>Guides</span><span aria-hidden="true">Guides</span></span></a>
+      <a href="#safe"><span class="roll"><span>Safety</span><span aria-hidden="true">Safety</span></span></a>
+      <a class="pill magnetic" href="#download"><span class="roll"><span>Download</span><span aria-hidden="true">Download</span></span></a>
+    </nav>
+  </div>
 </header>
 
-<main>
-  <div class="wrap hero">
-    <div>
-      <h1>Fix, check and move computers, with every step explained.</h1>
-      <p class="lead">MendKit is a free toolkit for Windows, Mac and Linux. Tell it what is wrong, and it runs the right checks and repairs, then reports what it found in plain language. Technicians get the full detail underneath.</p>
-      <div class="get">
-        <a class="btn" id="mainDownload" href="#download">Download MendKit<small id="mainDownloadNote">Free for Windows, Mac and Linux</small></a>
-        <a class="btn line" href="#features">See what it does</a>
+<main id="main">
+  <section class="hero" aria-labelledby="heroTitle">
+    <canvas id="field" aria-hidden="true"></canvas>
+    <p class="hint" aria-hidden="true"><i></i><span>Move the pointer over the <b>faults</b> to mend them</span></p>
+    <div class="wrap">
+      <h1 id="heroTitle" class="split"><span class="l1">repair,</span><span class="l2">explained.</span></h1>
+      <div class="hero-foot">
+        <div>
+          <p class="lead rise">MendKit is a free toolkit for Windows, Mac and Linux. Tell it what is wrong, and it runs the right checks and repairs, then reports what it found in plain language. Technicians get the full detail underneath.</p>
+          <p class="fine rise" style="--d: 120ms">Free, with no account, no ads and no tracking. Version <span data-count="version">0.19.6</span>.</p>
+        </div>
+        <div class="get rise" style="--d: 200ms">
+          <a class="cta magnetic" id="mainDownload" href="#download"><span class="roll"><span>Download MendKit</span><span aria-hidden="true">Download MendKit</span></span><small id="mainDownloadNote">Free for Windows, Mac and Linux</small></a>
+          <a class="ghost magnetic" href="#try"><span class="roll"><span>Try it here</span><span aria-hidden="true">Try it here</span></span><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></a>
+        </div>
       </div>
-      <p class="fine">Free, with no account, no ads and no tracking. Version <span data-count="version">0.19.6</span>.</p>
     </div>
-    <div class="window">
-      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>MendKit</span></div>
-      <img src="img/dashboard.png" width="2360" height="1560" alt="The MendKit dashboard: the computer's name, system, processor, memory and free space, a Fix my computer button, and a list of common problems to choose from.">
-    </div>
+  </section>
+
+  <div class="strip" aria-label="Some of the free tools MendKit installs for you">
+    <div class="strip-track" id="strip"></div>
   </div>
 
-  <div class="bench" id="try">
+  <section id="try" aria-labelledby="tryTitle">
     <div class="wrap">
-      <h2>Start with the problem, not the tool.</h2>
-      <p class="lead">This is the question MendKit opens with. Pick a problem and a system to see the checks and repairs it runs, in order. Nothing runs until you have seen this list and pressed Start.</p>
-      <div class="bench-grid">
-        <div>
+      <div class="head">
+        <h2 id="tryTitle" class="split">start with the problem, not the tool.</h2>
+        <p class="lead rise">This is the question MendKit opens with. Pick a problem and a system, and watch the checks and repairs it runs, in order. In the app, nothing runs until you have seen this list and pressed Start.</p>
+      </div>
+      <div class="console">
+        <div class="rise">
           <div class="os-switch" role="group" aria-label="Which system">
+            <span class="knob" aria-hidden="true"></span>
             <button data-os="windows" aria-pressed="true">Windows</button>
             <button data-os="mac" aria-pressed="false">Mac</button>
             <button data-os="linux" aria-pressed="false">Linux</button>
           </div>
           <div class="chips" id="chips" role="group" aria-label="What is the problem?"></div>
         </div>
-        <div class="plan" id="plan" aria-live="polite"></div>
+        <div class="screen rise" style="--d: 120ms">
+          <div class="screen-bar" aria-hidden="true"><i></i><i></i><i></i><span>MendKit</span></div>
+          <div class="plan" id="plan" aria-live="polite"></div>
+        </div>
       </div>
     </div>
-  </div>
+  </section>
 
-  <section id="features">
+  <section id="features" aria-labelledby="featTitle" style="padding-top: 0">
     <div class="wrap">
       <div class="head">
-        <h2>The jobs a repair bench does, in one app.</h2>
-        <p class="lead">Everything below is built in. Each feature shows the systems it works on.</p>
+        <h2 id="featTitle" class="split">the jobs a repair bench does, in one app.</h2>
+        <p class="lead rise">Everything below is built in. Open an area to see each feature and the systems it works on.</p>
       </div>
-      <div class="index">
-        <div class="area">
-          <header><h3>Diagnose and repair</h3><p>Find out what is wrong and fix it, with a safety point saved first.</p></header>
-          <dl>
+      <div class="areas" id="areas">
+        <div class="area" data-peek="img/results.png">
+          <button aria-expanded="false"><span class="name">diagnose and repair</span><span class="sum">Find out what is wrong and fix it, with a safety point saved first.</span><span class="plus" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span></button>
+          <div class="body"><div><dl>
             <div><dt>Fix my computer</dt><dd>A full service in one click: drive check, system file repair, disk check, malware scan and cleanup, in the right order.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt><span data-count="problems">17</span> everyday problems</dt><dd>Slow, no internet, Wi-Fi dropping, printer, sound, Bluetooth, camera, updates failing, crashing and more, each with its own fix.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Crash Analyzer</dt><dd>Reads 30 days of crash records, explains blue screens and sudden shutdowns, names the likely cause and gives a repair plan.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
@@ -263,11 +374,11 @@ footer a { color: var(--steel); }
             <div><dt>Windows 11 upgrade</dt><dd>Checks every requirement in plain words, fixes what a setting can fix, then starts Microsoft's own upgrade. Explains the choices when a computer cannot upgrade.</dd><div class="os"><b>Windows</b><s>Mac</s><s>Linux</s></div></div>
             <div><dt>Health over time</dt><dd>A daily record of drive health, wear, free space, battery and crashes, with a warning when one is getting worse.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Startup repair</dt><dd>Reinstall Windows over itself keeping files and apps, or repair a Linux system that will not start, from a USB stick.</dd><div class="os"><b>Windows</b><s>Mac</s><b>Linux</b></div></div>
-          </dl>
+          </dl></div></div>
         </div>
-        <div class="area">
-          <header><h3>Clean up and secure</h3><p>Free space, speed up startup, and clear out what scammers and adware leave behind.</p></header>
-          <dl>
+        <div class="area" data-peek="img/dashboard.png">
+          <button aria-expanded="false"><span class="name">clean up and secure</span><span class="sum">Free space, speed up startup, and clear out what scammers and adware leave behind.</span><span class="plus" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span></button>
+          <div class="body"><div><dl>
             <div><dt>Remote access audit</dt><dd>Finds <span data-count="remote">39</span> remote-control programs scammers use and shows where each one is. On Windows and Linux it removes the ones you pick.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Startup items</dt><dd>Everything that starts with the computer, who made it, and a tick box to turn it off or back on.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Free up space</dt><dd>Caches, old update files, old phone backups, the Trash and large files, measured first so you choose what goes.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
@@ -275,172 +386,178 @@ footer a { color: var(--steel); }
             <div><dt>Browser cleanup</dt><dd>Unwanted extensions, sites allowed to show fake virus pop-ups, and settings forced in by adware, in Chrome, Edge, Brave, Vivaldi and Firefox.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Drivers</dt><dd>Finds hardware with no driver and installs the right one, including NVIDIA graphics and Broadcom Wi-Fi on Linux.</dd><div class="os"><b>Windows</b><s>Mac</s><b>Linux</b></div></div>
             <div><dt>Fix an app that will not open</dt><dd>For apps macOS calls "damaged": clears the download block and can re-sign the app for that Mac.</dd><div class="os"><s>Windows</s><b>Mac</b><s>Linux</s></div></div>
-          </dl>
+          </dl></div></div>
         </div>
-        <div class="area">
-          <header><h3>Move and protect files</h3><p>Get someone onto a new computer without losing anything.</p></header>
-          <dl>
+        <div class="area" data-peek="img/preview.png">
+          <button aria-expanded="false"><span class="name">move and protect files</span><span class="sum">Get someone onto a new computer without losing anything.</span><span class="plus" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span></button>
+          <div class="body"><div><dl>
             <div><dt>Move to a new computer</dt><dd>Files, settings, bookmarks and the app list, over the home network, between any mix of Windows, Mac and Linux.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Rescue files from a dead computer</dt><dd>Connect the old drive, and MendKit finds each person's files and copies them across.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Recover deleted files</dt><dd>Looks in the Recycle Bin, Previous Versions, File History, Time Machine and Timeshift first, then searches the drive or memory card with PhotoRec and sorts what it finds.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Phone photos and backups</dt><dd>Copies photos and videos off an iPhone or Android phone by USB into a folder per month, and lists the iPhone backups on the computer.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Backups</dt><dd>Back up to an external drive now, or every week by itself, and restore on any computer.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Backup image and secure erase</dt><dd>A full image before a risky repair, and erasing files or whole drives so they cannot be recovered.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
-          </dl>
+          </dl></div></div>
         </div>
-        <div class="area">
-          <header><h3>Test the hardware</h3><p>Prove each part works before the computer goes back to its owner.</p></header>
-          <dl>
+        <div class="area" data-peek="img/hardware.png">
+          <button aria-expanded="false"><span class="name">test the hardware</span><span class="sum">Prove each part works before the computer goes back to its owner.</span><span class="plus" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span></button>
+          <div class="body"><div><dl>
             <div><dt>Hands-on tests</dt><dd>Keyboard, screen, speakers, microphone, camera and every USB port, each one a click away.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Processor stress test</dt><dd>Full load for a set time while temperatures are recorded, to catch overheating and instability.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Drive health and battery</dt><dd>Each drive's own health record and the battery's wear, with a warning when either is failing.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Specs and temperatures</dt><dd>Every component and live temperatures on one page.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
-          </dl>
+          </dl></div></div>
         </div>
-        <div class="area">
-          <header><h3>Set up and maintain</h3><p>Get a computer ready for its owner, and keep it that way.</p></header>
-          <dl>
+        <div class="area" data-peek="img/dashboard.png">
+          <button aria-expanded="false"><span class="name">set up and maintain</span><span class="sum">Get a computer ready for its owner, and keep it that way.</span><span class="plus" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span></button>
+          <div class="body"><div><dl>
             <div><dt><span data-count="tools">61</span> free tools, installed for you</dt><dd>Trusted programs from their official sources, each with a step-by-step guide. On Windows and Linux they can also be saved for computers with no internet.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Settings you can undo</dt><dd><span data-count="tweaks-win">20</span> on Windows, <span data-count="tweaks-mac">35</span> on Mac and <span data-count="tweaks-linux">32</span> on Linux, for GNOME, Mint, KDE and XFCE. Each change records the old value so it can be put back exactly.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Check-in and speed score</dt><dd>Record who left the computer and why, measure its speed, and print a sheet showing the score before and after the work.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Setup profiles</dt><dd>A saved bundle of apps, tools and settings that sets up a new computer in one run.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
-            <div><dt>Updates in one place</dt><dd>System, apps and drivers, plus a quiet monthly check that only speaks up when something needs attention.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
-          </dl>
+            <div><dt>Updates in one place</dt><dd>System, apps and drivers, with each app update chosen by tick box, plus a quiet monthly check that only speaks up when something needs attention.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
+          </dl></div></div>
         </div>
-        <div class="area">
-          <header><h3>For the technician</h3><p>The extra detail and kit a repair shop needs.</p></header>
-          <dl>
+        <div class="area" data-peek="img/guide.png">
+          <button aria-expanded="false"><span class="name">for the technician</span><span class="sum">The extra detail and kit a repair shop needs.</span><span class="plus" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span></button>
+          <div class="body"><div><dl>
             <div><dt>Technician USB</dt><dd>A stick with MendKit that runs without installing, <span data-count="isos">31</span> rescue and installer images, and offline tool installers.</dd><div class="os"><b>Windows</b><s>Mac</s><b>Linux</b></div></div>
             <div><dt>Reports and logs</dt><dd>Every run kept with its full output, a one-page customer report as PDF, and a job history to export.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Undo Center</dt><dd>Every setting MendKit changed and every tool it installed, with a button to put each back.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Get help</dt><dd>Emails the plain-language report to a technician the owner chooses. Nothing is sent until they press Send.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
-          </dl>
+          </dl></div></div>
         </div>
       </div>
     </div>
+    <div class="peek" id="peek" aria-hidden="true"><img alt="" src="img/results.png"></div>
   </section>
 
-  <section id="screens" style="padding-top: 0">
+  <section id="screens" aria-labelledby="screensTitle" style="padding-top: 0">
     <div class="wrap">
       <div class="head">
-        <h2>See it before it runs. Read it after.</h2>
-        <p class="lead">Every job shows its steps first and ends with a result written for the person whose computer it is.</p>
+        <h2 id="screensTitle" class="split">see it before it runs. read it after.</h2>
+        <p class="lead rise">Every job shows its steps first and ends with a result written for the person whose computer it is.</p>
       </div>
-      <div class="screens">
-        <figure>
-          <a href="img/preview.png" aria-label="Open this screenshot full size"><div class="window"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/preview.png" width="2360" height="1560" loading="lazy" alt="A preview of the Health report: nine steps listed in order, each with what it does and how long it takes, and a Start button."></div></a>
-          <figcaption><strong>1. The plan</strong>Each step, what it does and how long it takes. Nothing has changed yet.</figcaption>
+      <div class="rail">
+        <figure class="shot rise">
+          <a href="img/preview.png" aria-label="Open the plan screenshot full size"><div class="frame"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/preview.png" width="2360" height="1560" loading="lazy" alt="A preview of the Health report: nine steps listed in order, each with what it does and how long it takes, and a Start button."></div></a>
+          <figcaption><strong>the plan</strong>Each step, what it does and how long it takes. Nothing has changed yet.</figcaption>
         </figure>
-        <figure>
-          <a href="img/results.png" aria-label="Open this screenshot full size"><div class="window"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/results.png" width="2360" height="1560" loading="lazy" alt="Health report results: one problem in red, one thing to look at in amber, and seven checks passed in green, each explained in a sentence."></div></a>
-          <figcaption><strong>2. The result</strong>Green is fine, amber is worth a look, red needs fixing. Every line says why.</figcaption>
+        <figure class="shot rise" style="--d: 100ms">
+          <a href="img/results.png" aria-label="Open the result screenshot full size"><div class="frame"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/results.png" width="2360" height="1560" loading="lazy" alt="Health report results: one problem in red, one thing to look at in amber, and seven checks passed in green, each explained in a sentence."></div></a>
+          <figcaption><strong>the result</strong>Green is fine, amber is worth a look, red needs fixing. Every line says why.</figcaption>
         </figure>
-        <figure>
-          <a href="img/guide.png" aria-label="Open this screenshot full size"><div class="window"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/guide.png" width="2360" height="1560" loading="lazy" alt="A MendKit guide for Ventoy: numbered steps, each with what you will see and a warning box before the step that erases the USB stick."></div></a>
-          <figcaption><strong>3. The guide</strong>Step-by-step help for every job and every tool, inside the app.</figcaption>
+        <figure class="shot rise" style="--d: 200ms">
+          <a href="img/guide.png" aria-label="Open the guide screenshot full size"><div class="frame"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/guide.png" width="2360" height="1560" loading="lazy" alt="A MendKit guide: numbered steps you can tick off, each with what you will see and a warning before the step that erases the USB stick."></div></a>
+          <figcaption><strong>the guide</strong>Step-by-step help for every job and every tool, inside the app.</figcaption>
         </figure>
       </div>
     </div>
   </section>
 
-  <section style="padding-top: 0">
-    <div class="wrap">
-      <div class="head">
-        <h2>Simple for the owner. Detailed for the technician.</h2>
-        <p class="lead">One switch at the bottom of the menu changes how much MendKit shows.</p>
-      </div>
-      <div class="modes">
-        <div class="mode">
-          <h3>Simple mode</h3>
-          <p>For anyone. Plain questions, big buttons and results a customer can read.</p>
-          <ul>
-            <li>Pick a problem, read the plan, press Start</li>
-            <li>A one-page report with a health score</li>
-            <li>Get help sends that report to someone you trust</li>
-          </ul>
+  <section aria-labelledby="modesTitle" style="padding-top: 0">
+    <div class="wrap modes">
+      <div class="mode-copy">
+        <h2 id="modesTitle" class="split">simple for the owner. detailed for the technician.</h2>
+        <button class="toggle" id="modeToggle" role="switch" aria-checked="false"><span class="track" aria-hidden="true"></span><span>Technician mode</span><span class="lab" id="modeLab">off</span></button>
+        <div id="modeText">
+          <h3>simple mode</h3>
+          <p class="lead">For anyone. Plain questions, big buttons and results a customer can read.</p>
+          <ul><li>Pick a problem, read the plan, press Start</li><li>A one-page report with a health score</li><li>Get help sends that report to someone you trust</li></ul>
         </div>
-        <div class="mode">
-          <h3>Technician mode</h3>
-          <p>For people who fix computers for a living, or who want to see everything.</p>
-          <ul>
-            <li>Every command, its live output and the full log</li>
-            <li>Repair recipes, tools, settings, setup profiles and drive wiping</li>
-            <li>A USB stick version that runs without installing</li>
-          </ul>
+      </div>
+      <div class="screen mock" id="mock" data-mode="simple" aria-hidden="true">
+        <div class="simple">
+          <div class="score"><div class="ring"><b>86</b></div><div><strong style="font-size:1.2rem">Mostly healthy</strong><p style="color:var(--soft)">7 checks passed, 1 thing to look at, 1 problem fixed.</p></div></div>
+          <div class="line"><span class="dot" style="background:var(--mint)"></span><span>The drive is healthy and has plenty of free space.</span></div>
+          <div class="line"><span class="dot" style="background:var(--amber)"></span><span>The battery holds 71% of its first charge. It still lasts, but it is wearing.</span></div>
+          <div class="line"><span class="dot" style="background:var(--mint)"></span><span>Windows system files were damaged and have been repaired.</span></div>
+        </div>
+        <div class="tech">
+          <div class="cmd">&gt; DISM.exe /Online /Cleanup-Image /RestoreHealth</div>
+          <div>[==========================100.0%==========================]</div>
+          <div class="ok">The restore operation completed successfully.</div>
+          <div class="cmd">&gt; sfc.exe /scannow</div>
+          <div class="ok">[SR] Repairing corrupted file \??\C:\Windows\System32\drivers\etc\hosts</div>
+          <div class="cmd">&gt; Get-PhysicalDisk | Get-StorageReliabilityCounter</div>
+          <div>Wear 3  Temperature 38  ReadErrorsTotal 0</div>
+          <div class="cmd">&gt; powercfg /batteryreport</div>
+          <div class="warn">FULL CHARGE CAPACITY 39,210 mWh  DESIGN CAPACITY 55,000 mWh</div>
+          <div class="ok">Result: ok (exit code 0)  12.4 s</div>
         </div>
       </div>
     </div>
   </section>
 
-  <section id="guides" style="padding-top: 0">
+  <section id="guides" aria-labelledby="guidesTitle" style="padding-top: 0">
     <div class="wrap guides">
       <div>
-        <h2><span data-count="guides">112</span> guides, written for people who do not fix computers.</h2>
-        <p class="lead" style="margin-top: 16px">Every guide says what to click, what you will see next, and where to be careful. They open inside MendKit, with a button that goes straight to the right screen or installs the tool, and they print for the bench.</p>
-        <ul class="groups-list">
+        <span class="big-num" data-countup><span data-count="guides">112</span></span>
+        <h2 id="guidesTitle" class="split" style="font-size: clamp(2.1rem, 4.4vw, 3.6rem)">guides, written for people who do not fix computers.</h2>
+        <p class="lead rise" style="margin-top: 18px">Every guide says what to click, what you will see next, and where to be careful, with worked examples and a Copy button for anything to type. They open inside MendKit, go straight to the right screen or tool, and print for the bench.</p>
+        <ul class="groups rise" id="groups">
           <li>Start here: the words, passwords, Terminal and USB sticks<span>8</span></li>
-          <li>Using MendKit, one guide per screen<span>24</span></li>
-          <li>Mac and Linux repairs and upgrades<span>13</span></li>
+          <li>Using MendKit, one guide per screen<span>28</span></li>
           <li>Every tool on the Tools screen<span data-count="tool-guides">61</span></li>
         </ul>
       </div>
-      <div class="sample" aria-label="An example from the Ventoy guide">
+      <div class="sample rise" style="--d: 120ms" aria-label="An example from the Ventoy guide">
         <p class="crumb">Ventoy guide: How to use it</p>
         <h3>Make a USB stick that starts many rescue images</h3>
         <ol>
-          <li>Plug in the USB stick.<div class="note warn"><strong>Careful:</strong> Installing Ventoy erases everything on the stick.</div></li>
-          <li>Open Ventoy2Disk and click Yes when Windows asks.<div class="note see"><strong>You will see:</strong> a window with Device (the stick) and Install and Update buttons.</div></li>
-          <li>Check the Device box shows your USB stick: its size and name. Read it twice.<div class="note warn"><strong>Careful:</strong> if more than one drive is listed, the wrong choice erases that drive instead.</div></li>
-          <li>Click Install, then Yes to both warnings.<div class="note tip"><strong>Tip:</strong> to update Ventoy later, click Update instead: files on the stick are kept.</div></li>
+          <li><div>Plug in the USB stick.<div class="note warn"><strong>Careful</strong>Installing Ventoy erases everything on the stick.</div></div></li>
+          <li><div>Open Ventoy2Disk and click Yes when Windows asks.<div class="note see"><strong>What you'll see</strong>A window with Device (the stick) and Install and Update buttons.</div></div></li>
+          <li><div>Check the Device box shows your USB stick: its size and name. Read it twice.<div class="note warn"><strong>Careful</strong>If more than one drive is listed, the wrong choice erases that drive instead.</div></div></li>
+          <li><div>Click Install, then Yes to both warnings.<div class="note tip"><strong>Tip</strong>To update Ventoy later, click Update instead: files on the stick are kept.</div></div></li>
         </ol>
       </div>
     </div>
   </section>
 
-  <section class="switch" id="switch">
-    <div class="wrap switch-grid">
+  <section class="w10" id="switch" aria-labelledby="w10Title">
+    <div class="wrap w10-grid">
       <div>
-        <h2>Windows 10 is out of support. The computer does not have to be.</h2>
-        <p class="lead" style="margin-top: 16px">Windows 10 stopped getting security updates in October 2025. For computers that cannot run Windows 11, MendKit walks through moving to Linux Mint, which looks and works much like Windows and gets updates for years.</p>
+        <h2 id="w10Title" class="split">windows 10 is out of support. the computer does not have to be.</h2>
+        <p class="lead rise" style="margin-top: 20px">Windows 10 stopped getting security updates in October 2025. For computers that cannot run Windows 11, MendKit walks through moving to Linux Mint, which looks and works much like Windows and gets updates for years.</p>
       </div>
       <ol>
-        <li><div><strong>Check the computer</strong><span>Memory, graphics, Wi-Fi card and anything else Linux needs a step for, with a clear verdict.</span></div></li>
-        <li><div><strong>See what replaces each app</strong><span>Every installed program, with what takes its place on Linux, so the owner decides before anything changes.</span></div></li>
-        <li><div><strong>Back up, make the USB stick, install</strong><span>Each stage is a button or a guide, screen by screen.</span></div></li>
-        <li><div><strong>Finish in one run</strong><span>Updates, drivers, media codecs, Office-compatible fonts, printers and security settings, then the files and apps come back.</span></div></li>
+        <li class="rise"><div><strong>Check the computer</strong><span>Memory, graphics, Wi-Fi card and anything else Linux needs a step for, with a clear verdict.</span></div></li>
+        <li class="rise" style="--d: 80ms"><div><strong>See what replaces each app</strong><span>Every installed program, with what takes its place on Linux, so the owner decides before anything changes.</span></div></li>
+        <li class="rise" style="--d: 160ms"><div><strong>Back up, make the USB stick, install</strong><span>Each stage is a button or a guide, screen by screen.</span></div></li>
+        <li class="rise" style="--d: 240ms"><div><strong>Finish in one run</strong><span>Updates, drivers, media codecs, Office-compatible fonts, printers and security settings, then the files and apps come back.</span></div></li>
       </ol>
     </div>
   </section>
 
-  <section id="safe">
+  <section id="safe" aria-labelledby="safeTitle">
     <div class="wrap">
       <div class="head">
-        <h2>Careful with the computer in front of it.</h2>
-        <p class="lead">A repair tool has a lot of power. These are the rules MendKit keeps.</p>
+        <h2 id="safeTitle" class="split">careful with the computer in front of it.</h2>
+        <p class="lead rise">A repair tool has a lot of power. These are the rules MendKit keeps, and its tests fail the build if a change breaks one.</p>
       </div>
       <ul class="promises">
-        <li><strong>You see the steps first.</strong><span>Nothing runs until you press Start.</span></li>
-        <li><strong>Changes can be undone.</strong><span>Settings are recorded before they change, and a restore point or system snapshot is made before repairs.</span></li>
-        <li><strong>Files are never overwritten.</strong><span>When moving or restoring, a file with the same name is kept alongside, not replaced.</span></li>
-        <li><strong>Removed items are set aside.</strong><span>Programs and startup items MendKit removes go to a quarantine folder, and can be put back.</span></li>
-        <li><strong>Erasing asks you to type ERASE.</strong><span>The drive the computer runs from is never offered for wiping.</span></li>
-        <li><strong>No account and no tracking.</strong><span>It only checks for a newer version and whether the internet works. Passwords are never read or copied.</span></li>
+        <li class="lit rise"><strong>you see the steps first.</strong><span>Nothing runs until you press Start, and anything risky asks again.</span></li>
+        <li class="lit rise" style="--d: 60ms"><strong>changes can be undone.</strong><span>Settings are recorded before they change, and a restore point or system snapshot is made before repairs and app updates.</span></li>
+        <li class="lit rise" style="--d: 120ms"><strong>files are never overwritten.</strong><span>When moving or restoring, a different file with the same name is kept alongside, not replaced. Contents are compared, not just sizes.</span></li>
+        <li class="lit rise" style="--d: 180ms"><strong>removed items are set aside.</strong><span>Programs and startup items MendKit removes go to a quarantine folder, and can be put back.</span></li>
+        <li class="lit rise" style="--d: 240ms"><strong>erasing asks you to type erase.</strong><span>The drive the computer runs from, and the backup drive, are never offered for wiping.</span></li>
+        <li class="lit rise" style="--d: 300ms"><strong>no account and no tracking.</strong><span>It only checks for a newer version and whether the internet works. Passwords are never read or copied.</span></li>
       </ul>
     </div>
   </section>
 
-  <section id="download">
+  <section id="download" aria-labelledby="dlTitle" style="padding-top: 0">
     <div class="wrap">
       <div class="head">
-        <h2>Download MendKit</h2>
-        <p class="lead">Free for everyone. The card for your computer is highlighted.</p>
+        <h2 id="dlTitle" class="split">download mendkit.</h2>
+        <p class="lead rise">Free for everyone. The card for your computer is highlighted.</p>
       </div>
       <div class="systems">
-        <div class="system" data-os="windows">
-          <h3>Windows</h3>
-          <div class="yours">This looks like your computer</div>
+        <div class="system lit rise" data-os="windows">
+          <span class="yours">This looks like your computer</span>
+          <h3>windows</h3>
           <p class="needs">Windows 10 or 11, 64-bit, including Windows on ARM.</p>
-          <a class="btn" href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-Setup-latest.exe">Download for Windows<small data-file="windows">Installer</small></a>
+          <a class="cta magnetic" href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-Setup-latest.exe"><span class="roll"><span>Download for Windows</span><span aria-hidden="true">Download for Windows</span></span><small data-file="windows">Installer</small></a>
           <p class="other">Or the <a href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-Portable-latest.exe">portable version</a><span data-size="portable"></span>: one file that runs without installing.</p>
           <details>
             <summary>How to install</summary>
@@ -452,11 +569,11 @@ footer a { color: var(--steel); }
             </ol>
           </details>
         </div>
-        <div class="system" data-os="mac">
-          <h3>Mac</h3>
-          <div class="yours">This looks like your computer</div>
+        <div class="system lit rise" style="--d: 80ms" data-os="mac">
+          <span class="yours">This looks like your computer</span>
+          <h3>mac</h3>
           <p class="needs">Macs with Apple chips (M1 or newer). For an Intel Mac, use the Intel version below.</p>
-          <a class="btn" href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-arm64.dmg">Download for Mac<small data-file="mac">Disk image</small></a>
+          <a class="cta magnetic" href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-arm64.dmg"><span class="roll"><span>Download for Mac</span><span aria-hidden="true">Download for Mac</span></span><small data-file="mac">Disk image</small></a>
           <p class="other">Intel Mac: the <a href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-x64.dmg">Intel disk image</a><span data-size="macIntel"></span>.</p>
           <details>
             <summary>How to install</summary>
@@ -469,18 +586,18 @@ footer a { color: var(--steel); }
             </ol>
           </details>
         </div>
-        <div class="system" data-os="linux">
-          <h3>Linux</h3>
-          <div class="yours">This looks like your computer</div>
+        <div class="system lit rise" style="--d: 160ms" data-os="linux">
+          <span class="yours">This looks like your computer</span>
+          <h3>linux</h3>
           <p class="needs">Ubuntu, Linux Mint, Debian, Fedora, openSUSE, Arch and others, 64-bit.</p>
-          <a class="btn" href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-amd64.deb">Download for Linux<small data-file="deb">Ubuntu, Mint, Debian (.deb)</small></a>
+          <a class="cta magnetic" href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-amd64.deb"><span class="roll"><span>Download for Linux</span><span aria-hidden="true">Download for Linux</span></span><small data-file="deb">Ubuntu, Mint, Debian (.deb)</small></a>
           <p class="other">Fedora or openSUSE: the <a href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-x86_64.rpm">.rpm package</a><span data-size="rpm"></span>. Other distributions: the <a href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-x86_64.AppImage">AppImage</a><span data-size="appimage"></span> or the <a href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-x64.tar.gz">tar.gz archive</a><span data-size="targz"></span>.</p>
           <details>
             <summary>How to install</summary>
             <ol>
               <li>.deb (Ubuntu, Linux Mint, Debian, Pop!_OS, Zorin): double-click the file and click Install, or run <code>sudo apt install ./MendKit-*.deb</code>. MendKit is then in the applications menu.</li>
               <li>.rpm (Fedora, openSUSE): double-click it, or run <code>sudo dnf install ./MendKit-*.rpm</code>.</li>
-              <li>AppImage: right-click it, Properties, allow running as a program, then double-click it. On Ubuntu 22.04 and later, AppImages need one extra package first: <code>sudo apt install libfuse2t64</code> (<code>libfuse2</code> on 22.04).</li>
+              <li>AppImage: right-click it, Properties, allow running as a program, then double-click it.</li>
             </ol>
           </details>
         </div>
@@ -492,13 +609,20 @@ footer a { color: var(--steel); }
 
 <footer>
   <div class="wrap">
-    <span>MendKit <span data-count="version">0.19.6</span>. A free repair, tune-up and migration toolkit for Windows, Mac and Linux.</span>
-    <span><a href="#features">Features</a> &nbsp; <a href="#guides">Guides</a> &nbsp; <a href="#download">Download</a></span>
+    <div class="foot-word" id="footWord" aria-hidden="true"><span>m</span><span>e</span><span>n</span><span>d</span><span>k</span><span>i</span><span>t</span></div>
+    <div class="foot-row">
+      <span>MendKit <span data-count="version">0.19.6</span>. A free repair, tune-up and migration toolkit for Windows, Mac and Linux.</span>
+      <span><a href="#features">Features</a><a href="#guides">Guides</a><a href="#download">Download</a><a href="https://github.com/MendKit/Mendkit">Source code</a></span>
+    </div>
   </div>
 </footer>
+<div class="ring-cursor" id="ring" aria-hidden="true"></div>
 
 <script>
-const DATA = /*DATA*/{"problems":[{"id":"slow","label":"It is slow","title":"Slow computer","about":"Checks the drive, startup programs and free space, scans for malware and cleans up.","on":{"windows":{"steps":["Create restore point","Check drive health","Startup apps","Update Defender definitions","Defender quick scan","Clean temp folders","Component store cleanup","List app updates"],"minutes":23},"mac":{"steps":["Disk usage","Drive health (SMART)","Memory use","Heat and slowdown","Startup and background items","Thin local snapshots","Clean up Homebrew","List macOS updates"],"minutes":11},"linux":{"steps":["Disk usage","Drive health (SMART)","Failed services","Trim system logs","Remove unused packages","Remove unused Flatpak runtimes","Slow startup report","Hardware error scan","Remove old Snap versions"],"minutes":12}}},{"id":"no-internet","label":"No internet","title":"No internet","about":"Finds where the connection stops, then clears the address cache.","on":{"windows":{"steps":["Network adapters","Reach the router","Reach the internet","Website name lookup","Flush DNS cache"],"minutes":5},"mac":{"steps":["Network adapters","Active connection","Reach the router","Reach the internet","Website name lookup","Fix the clock","Flush DNS cache","Renew the network address"],"minutes":8},"linux":{"steps":["Network adapters","Reach the router","Reach the internet","Website name lookup","Flush DNS cache","Devices without a driver"],"minutes":6}}},{"id":"wifi","label":"Wi-Fi keeps dropping","title":"Wi-Fi fix","about":"Restarts Wi-Fi and checks the connection.","on":{"windows":{"steps":["Restart Wi-Fi","Reach the router","Reach the internet"],"minutes":4},"mac":{"steps":["Restart Wi-Fi","Reach the router","Reach the internet"],"minutes":3},"linux":{"steps":["Restart Wi-Fi","Reach the router","Reach the internet","Devices without a driver","Install missing firmware"],"minutes":9}}},{"id":"popups","label":"Pop-ups or strange behaviour","title":"Pop-ups or strange behaviour","about":"Updates the virus definitions, scans for malware and lists what starts with the computer.","on":{"windows":{"steps":["Update Defender definitions","Defender quick scan","Startup apps","Antivirus","Account protection and SmartScreen"],"minutes":10},"mac":{"steps":["Configuration profiles","Startup and background items","Drivers and system extensions","Security settings"],"minutes":4}}},{"id":"wont-update","label":"Updates will not install","title":"Updates will not install","about":"Resets Windows Update and repairs the system files it depends on.","on":{"windows":{"steps":["Create restore point","Reset Windows Update","DISM RestoreHealth","System File Checker"],"minutes":34},"mac":{"steps":["List macOS updates","Refresh Homebrew","Check Homebrew"],"minutes":6},"linux":{"steps":["Clear stuck updates","Finish interrupted installs (dpkg)","Fix broken packages","Find broken software sources","Refresh package lists","Held-back packages","Update Snap apps","Installed kernels"],"minutes":18}}},{"id":"crashing","label":"It crashes or freezes","title":"Crashing or freezing","about":"Reads the crash history and checks the drive and system files.","on":{"windows":{"steps":["Recent crashes and errors","Check drive health","DISM CheckHealth","System File Checker","Disk check (read-only)"],"minutes":24},"mac":{"steps":["Recent crashes and errors","Why did it shut down?","Drivers and system extensions","Drive health (SMART)","Verify startup volume"],"minutes":10},"linux":{"steps":["Recent crashes and errors","Drive health (SMART)","Failed services","Errors since boot","Hardware error scan","Devices without a driver","Installed kernels"],"minutes":8}}},{"id":"printer","label":"Printer will not print","title":"Printer fix","about":"Clears stuck print jobs and restarts the print service.","on":{"windows":{"steps":["Reset the print queue","List printers"],"minutes":2},"mac":{"steps":["Restart the print service","List printers"],"minutes":2},"linux":{"steps":["Restart the print service","List printers","Printers on the network"],"minutes":3}}},{"id":"sound","label":"No sound","title":"Sound fix","about":"Restarts the sound services and checks the speakers and microphone.","on":{"windows":{"steps":["Restart the sound services","Check sound devices"],"minutes":2},"mac":{"steps":["Restart the sound system"],"minutes":1},"linux":{"steps":["Restart the sound system","Reset the sound system completely"],"minutes":2}}},{"id":"bluetooth","label":"Bluetooth will not connect","title":"Bluetooth fix","about":"Restarts Bluetooth.","on":{"windows":{"steps":["Restart Bluetooth"],"minutes":1},"mac":{"steps":["Restart Bluetooth"],"minutes":1},"linux":{"steps":["Restart Bluetooth"],"minutes":1}}},{"id":"camera","label":"Camera does not work","title":"Camera fix","about":"Checks the camera privacy switch and turns the camera back on. On a Mac it restarts the camera and clears app permissions so each app asks again.","on":{"windows":{"steps":["Check the camera"],"minutes":1},"mac":{"steps":["Restart the camera service","Reset camera permission","Reset microphone permission"],"minutes":3}}},{"id":"app-wont-open","label":"An app will not open","title":"An app will not open","about":"Installs Rosetta for Intel apps and rebuilds the list of which app opens which file. For an app macOS calls \"damaged\", use Fix an app in Repair.","on":{"mac":{"steps":["Install Rosetta","Reset \"Open With\" and default apps"],"minutes":5}}},{"id":"running-hot","label":"It runs hot or shuts down","title":"Runs hot or shuts down","about":"Reads why the Mac last shut down, whether it is slowing down from heat, memory use, crashes and the battery.","on":{"mac":{"steps":["Why did it shut down?","Heat and slowdown","Memory use","Recent crashes and errors","Battery status"],"minutes":6}}},{"id":"low-space","label":"It is out of space","title":"Low on space","about":"Measures caches, old device backups, Downloads and the Trash, and frees space held by old snapshots. Use Free up space in Repair to choose what to delete.","on":{"mac":{"steps":["Disk usage","Space used by clearable files","Thin local snapshots","Clean up Homebrew"],"minutes":6}}},{"id":"desktop-frozen","label":"The desktop froze or the panel vanished","title":"Desktop frozen or panel missing","about":"Restarts the desktop and panel without signing out.","on":{"linux":{"steps":["Restart the desktop"],"minutes":1}}},{"id":"missing-drivers","label":"Graphics or Wi-Fi not working right","title":"Missing drivers","about":"Finds hardware without a driver and installs the recommended drivers and firmware: NVIDIA graphics, Broadcom Wi-Fi and more.","on":{"linux":{"steps":["Devices without a driver","Recommended drivers","Install recommended drivers","Install the NVIDIA driver (Fedora)","Install the Broadcom Wi-Fi driver","Install missing firmware"],"minutes":37}}},{"id":"slow-startup","label":"It takes ages to start","title":"Slow to start","about":"Shows which services hold up startup and checks for hardware errors.","on":{"linux":{"steps":["Slow startup report","Hardware error scan","Failed services"],"minutes":3}}},{"id":"scanner","label":"The scanner does not work","title":"Scanner not working","about":"Installs scanner support including network scanners, and lists the scanners found.","on":{"linux":{"steps":["Set up scanners"],"minutes":4}}}],"counts":{"tools":61,"guides":112,"isos":31,"remote":39,"problems":17,"tweaks-win":20,"tweaks-mac":35,"tweaks-linux":32,"tool-guides":61,"version":"0.19.6"}}/*END*/;
+document.documentElement.classList.add('js');
+const DATA = /*DATA*/{"problems":[{"id":"slow","label":"It is slow","title":"Slow computer","about":"Checks the drive, startup programs and free space, scans for malware and cleans up.","on":{"windows":{"steps":["Create restore point","Check drive health","Startup apps","Update Defender definitions","Defender quick scan","Clean temp folders","Component store cleanup","List app updates"],"minutes":23},"mac":{"steps":["Disk usage","Drive health (SMART)","Memory use","Heat and slowdown","Startup and background items","Thin local snapshots","Clean up Homebrew","List macOS updates"],"minutes":11},"linux":{"steps":["Timeshift snapshot","Disk usage","Drive health (SMART)","Failed services","Trim system logs","Remove unused packages","Remove unused Flatpak runtimes","Slow startup report","Hardware error scan","Remove old Snap versions"],"minutes":15}}},{"id":"no-internet","label":"No internet","title":"No internet","about":"Finds where the connection stops, then clears the address cache.","on":{"windows":{"steps":["Network adapters","Reach the router","Reach the internet","Website name lookup","Flush DNS cache"],"minutes":5},"mac":{"steps":["Network adapters","Active connection","Reach the router","Reach the internet","Website name lookup","Fix the clock","Flush DNS cache","Renew the network address"],"minutes":8},"linux":{"steps":["Network adapters","Reach the router","Reach the internet","Website name lookup","Flush DNS cache","Devices without a driver"],"minutes":6}}},{"id":"wifi","label":"Wi-Fi keeps dropping","title":"Wi-Fi fix","about":"Restarts Wi-Fi and checks the connection.","on":{"windows":{"steps":["Restart Wi-Fi","Reach the router","Reach the internet"],"minutes":4},"mac":{"steps":["Restart Wi-Fi","Reach the router","Reach the internet"],"minutes":3},"linux":{"steps":["Restart Wi-Fi","Reach the router","Reach the internet","Devices without a driver","Install missing firmware"],"minutes":9}}},{"id":"popups","label":"Pop-ups or strange behaviour","title":"Pop-ups or strange behaviour","about":"Updates the virus definitions, scans for malware and lists what starts with the computer.","on":{"windows":{"steps":["Update Defender definitions","Defender quick scan","Startup apps","Antivirus","Account protection and SmartScreen"],"minutes":10},"mac":{"steps":["Configuration profiles","Startup and background items","Drivers and system extensions","Security settings"],"minutes":4}}},{"id":"wont-update","label":"Updates will not install","title":"Updates will not install","about":"Resets Windows Update and repairs the system files it depends on.","on":{"windows":{"steps":["Create restore point","Reset Windows Update","DISM RestoreHealth","System File Checker"],"minutes":34},"mac":{"steps":["List macOS updates","Refresh Homebrew","Check Homebrew"],"minutes":6},"linux":{"steps":["Timeshift snapshot","Clear stuck updates","Finish interrupted installs (dpkg)","Fix broken packages","Find broken software sources","Refresh package lists","Held-back packages","Update Snap apps","Installed kernels"],"minutes":21}}},{"id":"crashing","label":"It crashes or freezes","title":"Crashing or freezing","about":"Reads the crash history and checks the drive and system files.","on":{"windows":{"steps":["Recent crashes and errors","Check drive health","DISM CheckHealth","System File Checker","Disk check (read-only)"],"minutes":24},"mac":{"steps":["Recent crashes and errors","Why did it shut down?","Drivers and system extensions","Drive health (SMART)","Verify startup volume"],"minutes":10},"linux":{"steps":["Recent crashes and errors","Drive health (SMART)","Failed services","Errors since boot","Hardware error scan","Devices without a driver","Installed kernels"],"minutes":8}}},{"id":"printer","label":"Printer will not print","title":"Printer fix","about":"Clears stuck print jobs and restarts the print service.","on":{"windows":{"steps":["Reset the print queue","List printers"],"minutes":2},"mac":{"steps":["Restart the print service","List printers"],"minutes":2},"linux":{"steps":["Restart the print service","List printers","Printers on the network"],"minutes":3}}},{"id":"sound","label":"No sound","title":"Sound fix","about":"Restarts the sound services and checks the speakers and microphone.","on":{"windows":{"steps":["Restart the sound services","Check sound devices"],"minutes":2},"mac":{"steps":["Restart the sound system"],"minutes":1},"linux":{"steps":["Restart the sound system","Reset the sound system completely"],"minutes":2}}},{"id":"bluetooth","label":"Bluetooth will not connect","title":"Bluetooth fix","about":"Restarts Bluetooth.","on":{"windows":{"steps":["Restart Bluetooth"],"minutes":1},"mac":{"steps":["Restart Bluetooth"],"minutes":1},"linux":{"steps":["Restart Bluetooth"],"minutes":1}}},{"id":"camera","label":"Camera does not work","title":"Camera fix","about":"Checks the camera privacy switch and turns the camera back on. On a Mac it restarts the camera and clears app permissions so each app asks again.","on":{"windows":{"steps":["Check the camera"],"minutes":1},"mac":{"steps":["Restart the camera service","Reset camera permission","Reset microphone permission"],"minutes":3}}},{"id":"app-wont-open","label":"An app will not open","title":"An app will not open","about":"Installs Rosetta for Intel apps and rebuilds the list of which app opens which file. For an app macOS calls \"damaged\", use Fix an app in Repair.","on":{"mac":{"steps":["Install Rosetta","Reset \"Open With\" and default apps"],"minutes":5}}},{"id":"running-hot","label":"It runs hot or shuts down","title":"Runs hot or shuts down","about":"Reads why the Mac last shut down, whether it is slowing down from heat, memory use, crashes and the battery.","on":{"mac":{"steps":["Why did it shut down?","Heat and slowdown","Memory use","Recent crashes and errors","Battery status"],"minutes":6}}},{"id":"low-space","label":"It is out of space","title":"Low on space","about":"Measures caches, old device backups, Downloads and the Trash, and frees space held by old snapshots. Use Free up space in Repair to choose what to delete.","on":{"mac":{"steps":["Disk usage","Space used by clearable files","Thin local snapshots","Clean up Homebrew"],"minutes":6}}},{"id":"desktop-frozen","label":"The desktop froze or the panel vanished","title":"Desktop frozen or panel missing","about":"Restarts the desktop and panel without signing out.","on":{"linux":{"steps":["Restart the desktop"],"minutes":1}}},{"id":"missing-drivers","label":"Graphics or Wi-Fi not working right","title":"Missing drivers","about":"Finds hardware without a driver and installs the recommended drivers and firmware: NVIDIA graphics, Broadcom Wi-Fi and more.","on":{"linux":{"steps":["Timeshift snapshot","Devices without a driver","Recommended drivers","Install recommended drivers","Install the NVIDIA driver (Fedora)","Install the Broadcom Wi-Fi driver","Install missing firmware"],"minutes":40}}},{"id":"slow-startup","label":"It takes ages to start","title":"Slow to start","about":"Shows which services hold up startup and checks for hardware errors.","on":{"linux":{"steps":["Slow startup report","Hardware error scan","Failed services"],"minutes":3}}},{"id":"scanner","label":"The scanner does not work","title":"Scanner not working","about":"Installs scanner support including network scanners, and lists the scanners found.","on":{"linux":{"steps":["Set up scanners"],"minutes":4}}}],"counts":{"tools":61,"guides":112,"isos":31,"remote":39,"problems":17,"tweaks-win":20,"tweaks-mac":35,"tweaks-linux":32,"tool-guides":61,"version":"0.19.6"},"guideGroups":[["Start here",8],["Using MendKit",28],["Windows",2],["Mac",5],["Linux",8],["Tools",61]],"tools":["ClamAV","BleachBit","Bulk Crap Uninstaller","smartmontools","CrystalDiskInfo","WinDirStat","TestDisk and PhotoRec","LibreHardwareMonitor","UniGetUI","Nmap","7-Zip","RustDesk","Ventoy","Sysinternals Autoruns","Sysinternals Process Explorer","Malwarebytes","AdwCleaner","HWiNFO","ncdu","GNU ddrescue","lm-sensors","inxi","iperf3","Timeshift","GParted","htop","topgrade","Rufus","Everything","WizTree","CPU-Z","GPU-Z","CrystalDiskMark","OCCT","Recuva","BlueScreenView","Sysinternals TCPView","Sysinternals Process Monitor","Wireshark","PuTTY","Display Driver Uninstaller","Snappy Driver Installer Origin","Revo Uninstaller","Angry IP Scanner","TreeSize Free","memtester","stress-ng","nvme-cli","btop","mtr","fwupd","rkhunter","lshw","Stats","OnyX","coconutBattery","GrandPerspective","AppCleaner","Dell Command Update","Lenovo System Update","Intel Driver and Support Assistant"]}/*END*/;
+const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 // Say which systems each feature works on, for screen readers (the marks are visual).
 for (const el of document.querySelectorAll('.os')) {
@@ -517,14 +641,172 @@ const os = (() => {
   return 'windows';
 })();
 
-// The problem panel: the same choices and steps as the app's first screen, generated from its definitions.
+// ---------- headings rise word by word; blocks fade up as they arrive ----------
+for (const h of document.querySelectorAll('.split')) {
+  let i = 0;
+  const wrapWords = (node) => {
+    for (const child of [...node.childNodes]) {
+      if (child.nodeType === 3) {
+        const frag = document.createDocumentFragment();
+        for (const part of child.textContent.split(/(\s+)/)) {
+          if (!part) continue;
+          if (/^\s+$/.test(part)) { frag.append(part); continue; }
+          const w = document.createElement('span'); w.className = 'w';
+          const inner = document.createElement('i'); inner.textContent = part; inner.style.setProperty('--i', i++);
+          w.append(inner); frag.append(w);
+        }
+        child.replaceWith(frag);
+      } else if (child.nodeType === 1) wrapWords(child);
+    }
+  };
+  h.setAttribute('aria-label', h.textContent);
+  wrapWords(h);
+  for (const w of h.querySelectorAll('.w')) w.setAttribute('aria-hidden', 'true');
+}
+const seen = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target); }
+}, { rootMargin: '0px 0px -8% 0px', threshold: 0.12 });
+for (const el of document.querySelectorAll('.split, .rise')) seen.observe(el);
+
+// ---------- the header turns solid once the page scrolls ----------
+const header = document.getElementById('top');
+const onScrollTop = () => header.classList.toggle('solid', window.scrollY > 40);
+addEventListener('scroll', onScrollTop, { passive: true }); onScrollTop();
+
+// ---------- hero: a field of faults that mends where the pointer passes ----------
+(() => {
+  const canvas = document.getElementById('field');
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, dpr = 1, pts = [], gap = 24, cols = 0;
+  const pointer = { x: -9999, y: -9999, active: false };
+  let scan = -0.2, last = performance.now(), visible = true, raf = 0;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  function build() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = r.width; H = r.height;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    gap = W < 700 ? 20 : 24;
+    pts = [];
+    cols = Math.ceil(W / gap) + 1; const rows = Math.ceil(H / gap) + 1;
+    // Faults: every point jitters, some rows are torn sideways like a corrupted screen, and a crack runs across.
+    const torn = new Map();
+    for (let r = 0; r < rows; r++) if (Math.random() < 0.16) torn.set(r, rand(-60, 60));
+    const crackA = rand(0.25, 0.6) * H, crackB = rand(0.35, 0.8) * H;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const hx = c * gap + (r % 2 ? gap / 2 : 0), hy = r * gap;
+      const crackY = crackA + (crackB - crackA) * (hx / W);
+      const nearCrack = Math.max(0, 1 - Math.abs(hy - crackY) / 70);
+      pts.push({ hx, hy, fx: rand(-7, 7) + (torn.get(r) || 0), fy: rand(-7, 7) + nearCrack * rand(-26, 26), h: 0, broken: Math.random() < 0.9 });
+    }
+    if (reduce) { for (const p of pts) p.h = 1; draw(); }
+  }
+  const posX = (p) => p.hx + p.fx * (p.broken ? 1 - p.h : 0);
+  const posY = (p) => p.hy + p.fy * (p.broken ? 1 - p.h : 0);
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    // Mended points join up with their mended neighbours, like traces on a circuit board.
+    ctx.lineWidth = 1;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (!p.broken || p.h < 0.45) continue;
+      for (const j of [i + 1, i + cols]) {
+        const q = pts[j];
+        if (!q || (j === i + 1 && j % cols === 0) || !q.broken || q.h < 0.45) continue;
+        ctx.strokeStyle = `rgba(111,227,191,${0.5 * Math.min(p.h, q.h) - 0.18})`;
+        ctx.beginPath(); ctx.moveTo(posX(p), posY(p)); ctx.lineTo(posX(q), posY(q)); ctx.stroke();
+      }
+    }
+    for (const p of pts) {
+      const k = p.broken ? 1 - p.h : 0;
+      const x = p.hx + p.fx * k, y = p.hy + p.fy * k;
+      // amber (fault) to mint (fixed); size grows a little as a point is mended
+      const t = p.broken ? p.h : 1;
+      const r = Math.round(245 + (111 - 245) * t), g = Math.round(180 + (227 - 180) * t), b = Math.round(67 + (191 - 67) * t);
+      const a = p.broken ? 0.5 + 0.45 * t : 0.16;
+      const s = p.broken ? 2 + 1.6 * t : 1.6;
+      ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+    // the diagnostic scan line
+    if (!reduce) {
+      const sx = scan * W;
+      const grad = ctx.createLinearGradient(sx - 140, 0, sx, 0);
+      grad.addColorStop(0, 'rgba(111,227,191,0)'); grad.addColorStop(1, 'rgba(111,227,191,0.10)');
+      ctx.fillStyle = grad; ctx.fillRect(sx - 140, 0, 140, H);
+      ctx.fillStyle = 'rgba(111,227,191,0.45)'; ctx.fillRect(sx, 0, 1, H);
+    }
+  }
+  function step(now) {
+    const dt = Math.min(64, now - last) / 1000; last = now;
+    scan += dt / 7; if (scan > 1.25) scan = -0.25;
+    const R = W < 700 ? 110 : 150, sx = scan * W;
+    for (const p of pts) {
+      if (!p.broken) continue;
+      let target = 0;
+      if (pointer.active) {
+        const dx = p.hx - pointer.x, dy = p.hy - pointer.y, d = Math.sqrt(dx * dx + dy * dy);
+        if (d < R) target = 1 - (d / R) * (d / R);
+      }
+      const ds = Math.abs(p.hx - sx);
+      if (ds < 90) target = Math.max(target, 0.55 * (1 - ds / 90));
+      // mend quickly, slip back slowly, so a pass of the pointer leaves a trail of fixed points
+      p.h += (target > p.h ? (target - p.h) * 0.22 : (target - p.h) * 0.012);
+    }
+    draw();
+    if (visible) raf = requestAnimationFrame(step);
+  }
+  build();
+  addEventListener('resize', () => { build(); if (reduce) draw(); });
+  const hero = canvas.parentElement;
+  hero.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); pointer.x = e.clientX - r.left; pointer.y = e.clientY - r.top; pointer.active = true; });
+  hero.addEventListener('pointerleave', () => { pointer.active = false; });
+  if (reduce) return;
+  new IntersectionObserver(([e]) => {
+    visible = e.isIntersecting;
+    if (visible) { cancelAnimationFrame(raf); last = performance.now(); raf = requestAnimationFrame(step); }
+  }).observe(canvas);
+})();
+
+// ---------- the moving strip of tool names, faster while the page scrolls ----------
+(() => {
+  const track = document.getElementById('strip');
+  const names = (DATA.tools && DATA.tools.length ? DATA.tools : ['CrystalDiskInfo', 'HWiNFO', 'Ventoy', 'Malwarebytes', 'PhotoRec', 'Autoruns', 'BleachBit', 'Rufus']);
+  const make = () => names.map((n) => { const s = document.createElement('span'); s.textContent = n; return s; });
+  track.append(...make());
+  const copy = make(); for (const s of copy) s.setAttribute('aria-hidden', 'true');
+  track.append(...copy);
+  if (reduce) return;
+  let x = 0, vel = 0, lastY = scrollY, dir = 1;
+  addEventListener('scroll', () => { const d = scrollY - lastY; lastY = scrollY; vel += d * 0.08; if (d) dir = d > 0 ? 1 : -1; }, { passive: true });
+  const loop = () => {
+    vel *= 0.9;
+    x -= (0.45 + Math.abs(vel)) * dir;
+    const half = track.scrollWidth / 2;
+    if (x <= -half) x += half; if (x > 0) x -= half;
+    track.style.transform = `translate3d(${x}px,0,0)`;
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+})();
+
+// ---------- the problem console: pick a problem, watch MendKit's steps run ----------
 const chips = document.getElementById('chips');
 const plan = document.getElementById('plan');
-const sw = document.querySelectorAll('.os-switch button');
-let current = os, chosen = 'slow';
+const sw = [...document.querySelectorAll('.os-switch button')];
+const knob = document.querySelector('.os-switch .knob');
+let current = os, chosen = 'slow', runId = 0;
+const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="#06231d" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
+function moveKnob() {
+  const b = sw.find((x) => x.dataset.os === current);
+  if (!b) return;
+  knob.style.left = b.offsetLeft + 'px'; knob.style.width = b.offsetWidth + 'px';
+}
 function paint() {
   for (const b of sw) b.setAttribute('aria-pressed', b.dataset.os === current ? 'true' : 'false');
-  const list = DATA.problems.filter((p) => p.on[current]);
+  moveKnob();
+  const list = (DATA.problems || []).filter((p) => p.on[current]);
   if (!list.some((p) => p.id === chosen)) chosen = list[0] ? list[0].id : null;
   chips.replaceChildren(...list.map((p) => {
     const b = document.createElement('button');
@@ -536,26 +818,177 @@ function paint() {
   const p = list.find((x) => x.id === chosen);
   plan.replaceChildren();
   if (!p) return;
+  const run = p.on[current];
   const h = document.createElement('h3'); h.textContent = p.title;
   const a = document.createElement('p'); a.className = 'about'; a.textContent = p.about;
-  const ol = document.createElement('ol');
-  for (const s of p.on[current].steps) { const li = document.createElement('li'); li.textContent = s; ol.append(li); }
-  const t = document.createElement('p'); t.className = 'time';
-  const m = p.on[current].minutes;
-  t.textContent = `${p.on[current].steps.length} step${p.on[current].steps.length === 1 ? '' : 's'}, usually about ${m} minute${m === 1 ? '' : 's'}. Then a plain-language result.`;
-  plan.append(h, a, ol, t);
+  const ol = document.createElement('ol'); ol.className = 'steps';
+  const rows = run.steps.map((s, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="st">${tick}</span><span></span><span class="t">${i + 1}/${run.steps.length}</span>`;
+    li.children[1].textContent = s;
+    ol.append(li);
+    return li;
+  });
+  const bar = document.createElement('div'); bar.className = 'progress'; bar.innerHTML = '<i></i>';
+  const verdict = document.createElement('div'); verdict.className = 'verdict';
+  verdict.innerHTML = '<span aria-hidden="true">' + tick.replace('#06231d', '#6fe3bf') + '</span><div><b>Then a plain-language result.</b> Green is fine, amber is worth a look, red needs fixing, and every line says why.</div>';
+  verdict.firstChild.firstChild.style.width = '22px';
+  const foot = document.createElement('div'); foot.className = 'plan-foot';
+  const m = run.minutes;
+  const t = document.createElement('span'); t.textContent = `${run.steps.length} step${run.steps.length === 1 ? '' : 's'}, usually about ${m} minute${m === 1 ? '' : 's'}.`;
+  const again = document.createElement('button'); again.className = 'again'; again.textContent = 'Run it again';
+  again.onclick = () => animate();
+  foot.append(t, again);
+  plan.append(h, a, ol, bar, verdict, foot);
+  function animate() {
+    const id = ++runId;
+    rows.forEach((r) => r.className = '');
+    verdict.classList.remove('show'); bar.firstChild.style.width = '0';
+    if (reduce) { rows.forEach((r) => r.className = 'ok'); bar.firstChild.style.width = '100%'; verdict.classList.add('show'); return; }
+    let i = 0;
+    const next = () => {
+      if (id !== runId) return;
+      if (i > 0) rows[i - 1].className = 'ok';
+      bar.firstChild.style.width = `${(i / rows.length) * 100}%`;
+      if (i === rows.length) { verdict.classList.add('show'); return; }
+      rows[i].className = 'run';
+      i++;
+      setTimeout(next, 520 + Math.random() * 380);
+    };
+    next();
+  }
+  // Start the run when the console is on screen.
+  if (plan.dataset.seen) animate();
+  else new IntersectionObserver(([e], o) => { if (e.isIntersecting) { plan.dataset.seen = '1'; o.disconnect(); animate(); } }, { threshold: 0.35 }).observe(plan);
 }
 for (const b of sw) b.onclick = () => { current = b.dataset.os; paint(); };
+addEventListener('resize', moveKnob);
 if (DATA.problems) paint();
+if (document.fonts) document.fonts.ready.then(moveKnob);
 
-// Downloads: highlight this computer's card, point the main button at it, and show the version and sizes.
+// ---------- the feature index: open an area; a preview follows the pointer ----------
+const peek = document.getElementById('peek');
+const peekImg = peek.querySelector('img');
+let px = 0, py = 0, tx = 0, ty = 0, peeking = false;
+for (const area of document.querySelectorAll('.area')) {
+  const btn = area.querySelector('button');
+  btn.addEventListener('click', () => {
+    const open = !area.classList.contains('open');
+    area.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', String(open));
+  });
+  if (!finePointer || reduce) continue;
+  btn.addEventListener('pointerenter', () => { peekImg.src = area.dataset.peek; peek.classList.add('show'); peeking = true; });
+  btn.addEventListener('pointerleave', () => { peek.classList.remove('show'); peeking = false; });
+}
+// ---------- pointer effects (desktop only) ----------
+if (finePointer && !reduce) {
+  const ring = document.getElementById('ring');
+  let rx = innerWidth / 2, ry = innerHeight / 2, mx = rx, my = ry;
+  addEventListener('pointermove', (e) => {
+    mx = e.clientX; my = e.clientY; tx = e.clientX; ty = e.clientY;
+    ring.classList.add('on');
+    ring.classList.toggle('big', !!e.target.closest('a, button, summary'));
+  }, { passive: true });
+  document.addEventListener('pointerleave', () => ring.classList.remove('on'));
+  const loop = () => {
+    rx += (mx - rx) * 0.2; ry += (my - ry) * 0.2;
+    ring.style.transform = `translate3d(${rx}px,${ry}px,0)`;
+    px += (tx - px) * 0.14; py += (ty - py) * 0.14;
+    if (peeking) peek.style.left = px + 'px', peek.style.top = py + 'px';
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+
+  // Buttons lean toward the pointer.
+  for (const m of document.querySelectorAll('.magnetic')) {
+    m.addEventListener('pointermove', (e) => {
+      const r = m.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      m.style.transform = `translate(${dx * 0.18}px, ${dy * 0.28}px)`;
+    });
+    m.addEventListener('pointerleave', () => { m.style.transition = 'transform .6s cubic-bezier(.2,.8,.2,1)'; m.style.transform = ''; setTimeout(() => (m.style.transition = ''), 600); });
+  }
+  // Screenshots tilt with the pointer.
+  for (const s of document.querySelectorAll('.shot')) {
+    const f = s.querySelector('.frame');
+    s.addEventListener('pointermove', (e) => {
+      const r = f.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+      f.style.transform = `rotateY(${x * 10}deg) rotateX(${-y * 8}deg) translateZ(0)`;
+    });
+    s.addEventListener('pointerleave', () => { f.style.transform = ''; });
+  }
+  // Cards lit where the pointer is.
+  for (const c of document.querySelectorAll('.lit')) {
+    c.addEventListener('pointermove', (e) => {
+      const r = c.getBoundingClientRect();
+      c.style.setProperty('--x', `${e.clientX - r.left}px`); c.style.setProperty('--y', `${e.clientY - r.top}px`);
+    });
+  }
+  // The footer word: letters near the pointer stretch wide.
+  const word = document.getElementById('footWord');
+  const letters = [...word.children];
+  word.parentElement.addEventListener('pointermove', (e) => {
+    for (const l of letters) {
+      const r = l.getBoundingClientRect();
+      const d = Math.abs(e.clientX - (r.left + r.width / 2));
+      const k = Math.max(0, 1 - d / 320);
+      l.style.fontStretch = `${96 + 34 * k}%`;
+      l.style.color = k > 0.15 ? `rgba(111,227,191,${0.25 + 0.6 * k})` : '';
+    }
+  });
+  word.parentElement.addEventListener('pointerleave', () => { for (const l of letters) { l.style.fontStretch = ''; l.style.color = ''; } });
+}
+
+// ---------- simple / technician switch ----------
+(() => {
+  const t = document.getElementById('modeToggle'), mock = document.getElementById('mock'), lab = document.getElementById('modeLab'), text = document.getElementById('modeText');
+  const copy = {
+    simple: '<h3>simple mode</h3><p class="lead">For anyone. Plain questions, big buttons and results a customer can read.</p><ul><li>Pick a problem, read the plan, press Start</li><li>A one-page report with a health score</li><li>Get help sends that report to someone you trust</li></ul>',
+    tech: '<h3>technician mode</h3><p class="lead">For people who fix computers for a living, or who want to see everything.</p><ul><li>Every command, its live output and the full log</li><li>Repair recipes, tools, settings, setup profiles and drive wiping</li><li>A USB stick version that runs without installing</li></ul>',
+  };
+  t.addEventListener('click', () => {
+    const on = t.getAttribute('aria-checked') !== 'true';
+    t.setAttribute('aria-checked', String(on));
+    lab.textContent = on ? 'on' : 'off';
+    mock.dataset.mode = on ? 'tech' : 'simple';
+    text.innerHTML = copy[on ? 'tech' : 'simple'];
+  });
+})();
+
+// ---------- guide groups from the app's own guide list; numbers count up when seen ----------
+if (DATA.guideGroups && DATA.guideGroups.length) {
+  const nice = { 'Start here': 'Start here: the words, passwords, Terminal and USB sticks', 'Using MendKit': 'Using MendKit, one guide per screen', Tools: 'Every tool on the Tools screen', Windows: 'Windows repairs', Mac: 'Mac repairs and upgrades', Linux: 'Linux repairs and upgrades' };
+  document.getElementById('groups').replaceChildren(...DATA.guideGroups.map(([g, n]) => {
+    const li = document.createElement('li'); li.textContent = nice[g] || g;
+    const s = document.createElement('span'); s.textContent = n; li.append(s); return li;
+  }));
+}
+if (!reduce) {
+  const counter = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      counter.unobserve(e.target);
+      const el = e.target.querySelector('[data-count]') || e.target;
+      const end = parseInt(el.textContent, 10);
+      if (!end) continue;
+      const t0 = performance.now();
+      const go = (now) => { const k = Math.min(1, (now - t0) / 1400); el.textContent = Math.round(end * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(go); };
+      requestAnimationFrame(go);
+    }
+  }, { threshold: 0.5 });
+  for (const el of document.querySelectorAll('[data-countup]')) counter.observe(el);
+}
+
+// ---------- downloads: highlight this computer's card, point the main button at it, show version and sizes ----------
 const names = { windows: 'Windows', mac: 'Mac', linux: 'Linux' };
 const card = document.querySelector(`.system[data-os="${os}"]`);
+const mainBtn = document.getElementById('mainDownload');
 if (card) {
   card.classList.add('mine');
-  const main = document.getElementById('mainDownload');
-  main.href = card.querySelector('.btn').href;
-  main.firstChild.textContent = `Download for ${names[os]}`;
+  mainBtn.href = card.querySelector('.cta').href;
+  for (const s of mainBtn.querySelectorAll('.roll > span')) s.textContent = `Download for ${names[os]}`;
   document.getElementById('mainDownloadNote').textContent = os === 'linux' ? '.deb for Ubuntu and Mint; other formats below' : 'Free. Other systems below';
 }
 fetch('https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/version.json', { cache: 'no-store' })
