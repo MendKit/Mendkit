@@ -1201,21 +1201,21 @@
  {
   "id": "windows-update-reset",
   "name": "Reset Windows Update",
-  "description": "Stops the update services, sets aside the download cache and starts them again.",
+  "description": "Stops the update services, sets aside the download cache, the update signature store and the download queue, and starts them again.",
   "exec": "powershell.exe",
   "args": [
    "-NoProfile",
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Stop-Service wuauserv, bits, cryptsvc -Force; $s=\"$env:SystemRoot\\SoftwareDistribution\"; if (Test-Path $s) { Rename-Item $s (\"SoftwareDistribution.old-\" + (Get-Date -Format yyyyMMddHHmmss)) }; Start-Service cryptsvc, bits, wuauserv; Get-Service wuauserv, bits | Format-Table Name, Status -AutoSize | Out-String; if (Test-Path $s) { 'CACHE_STILL_THERE' }"
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Stop-Service wuauserv, bits, cryptsvc, msiserver, usosvc -Force; Start-Sleep -Seconds 2; $t = Get-Date -Format yyyyMMddHHmmss; $s = \"$env:SystemRoot\\SoftwareDistribution\"; if (Test-Path $s) { Rename-Item $s ('SoftwareDistribution.old-' + $t) }; $c = \"$env:SystemRoot\\System32\\catroot2\"; if (Test-Path $c) { Rename-Item $c ('catroot2.old-' + $t) }; Get-ChildItem (Join-Path $env:ALLUSERSPROFILE 'Microsoft\\Network\\Downloader') -Filter 'qmgr*' -Force | Rename-Item -NewName { $_.Name + '.old-' + $t }; Start-Service cryptsvc, bits, wuauserv; Get-Service wuauserv, bits, cryptsvc | Format-Table Name, Status -AutoSize | Out-String; if (Test-Path $s) { 'CACHE_STILL_THERE' }"
   ],
   "admin": true,
   "safety": {
    "level": "change",
-   "warn": "Sets the Windows Update download cache aside and restarts the update services. The update history list in Settings starts again from empty.",
-   "undo": "The old cache is kept beside the new one as SoftwareDistribution.old with the date; Windows rebuilds what it needs.",
-   "backup": "The cache folder is renamed, not deleted."
+   "warn": "Sets the Windows Update download cache, the update signature store (catroot2) and the background download queue aside, and restarts the update services. The update history list in Settings starts again from empty.",
+   "undo": "The old folders are kept beside the new ones as SoftwareDistribution.old and catroot2.old with the date; Windows rebuilds what it needs.",
+   "backup": "The folders and queue files are renamed, not deleted."
   },
   "typicalMinutes": 2,
   "friendly": {
@@ -1889,5 +1889,801 @@
    "problem": "SMBv1 could not be turned off."
   },
   "needsRestart": true
+ },
+ {
+  "id": "start-search-restart",
+  "name": "Restart Start, search and the taskbar",
+  "description": "Closes the Start menu, search and taskbar helpers; Windows starts them again straight away. Fixes a Start menu or search box that does not open or type.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $n = @('StartMenuExperienceHost','SearchHost','SearchApp','SearchUI','ShellExperienceHost','TextInputHost'); $hit = @(Get-Process -Name $n); $hit | Stop-Process -Force; Start-Sleep -Seconds 2; \"RESTARTED: $($hit.Count)\""
+  ],
+  "admin": false,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Start and search restarted",
+   "ok": "Start, search and the taskbar helpers were restarted. Click Start and type a word to check.",
+   "problem": "They could not be restarted.",
+   "notes": [
+    {
+     "pattern": "RESTARTED: 0$",
+     "level": "info",
+     "message": "None of them were running, so nothing needed restarting. If Start still does not open, run \"Repair the Start menu and Settings\"."
+    }
+   ]
+  }
+ },
+ {
+  "id": "start-reregister",
+  "name": "Repair the Start menu and Settings",
+  "description": "Registers the Start menu, search, Settings and taskbar parts of Windows again for this account. Fixes Start, search or Settings that will not open.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $want = 'Microsoft.Windows.StartMenuExperienceHost','Microsoft.Windows.ShellExperienceHost','windows.immersivecontrolpanel','Microsoft.Windows.Search','MicrosoftWindows.Client.CBS','MicrosoftWindows.Client.Core','Microsoft.Windows.Cortana'; $pk = @(Get-AppxPackage -AllUsers | Where-Object { $want -contains $_.Name -and $_.InstallLocation }); $ok = 0; foreach ($p in $pk) { try { Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $p.InstallLocation 'AppxManifest.xml') -ErrorAction Stop; $ok++ } catch { \"SKIPPED: $($p.Name)\" } }; \"REREGISTERED: $ok of $($pk.Count)\"; if (-not $pk.Count) { exit 1 }"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 2,
+  "friendly": {
+   "title": "Start menu and Settings repair",
+   "ok": "The Start menu, search and Settings were registered again. Sign out and back in, then try them.",
+   "problem": "They could not be registered again.",
+   "notes": [
+    {
+     "pattern": "REREGISTERED: 0 of",
+     "level": "attention",
+     "message": "Windows was using them, so nothing was registered again. Restart the computer, then run this before opening anything else."
+    }
+   ]
+  }
+ },
+ {
+  "id": "store-reset",
+  "name": "Clear the Microsoft Store cache",
+  "description": "Runs Windows' own Store reset (wsreset). Fixes a Store that will not open, load or download.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; if (-not (Get-Command wsreset.exe)) { 'NO_STORE'; exit 0 }; $p = Start-Process wsreset.exe -PassThru -WindowStyle Hidden; if (-not $p.WaitForExit(180000)) { 'STILL_RUNNING' }; 'STORE_CACHE_CLEARED'"
+  ],
+  "admin": false,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 2,
+  "friendly": {
+   "title": "Microsoft Store cache",
+   "ok": "The Store cache was cleared. The Store opens by itself when it is done; try the download again.",
+   "problem": "The Store cache could not be cleared.",
+   "notes": [
+    {
+     "pattern": "STILL_RUNNING",
+     "level": "attention",
+     "message": "The reset was still running after three minutes. Leave it to finish, then open the Store."
+    },
+    {
+     "pattern": "NO_STORE",
+     "level": "info",
+     "message": "The Microsoft Store is not installed on this computer (Windows Server and some business editions leave it out)."
+    }
+   ]
+  }
+ },
+ {
+  "id": "store-reregister",
+  "name": "Repair the Microsoft Store",
+  "description": "Registers the Microsoft Store, its purchase helper and App Installer (winget) again for this account. Fixes a Store that closes straight away or is missing.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $want = 'Microsoft.WindowsStore','Microsoft.StorePurchaseApp','Microsoft.DesktopAppInstaller','Microsoft.Services.Store.Engagement'; $pk = @(Get-AppxPackage -AllUsers | Where-Object { $want -contains $_.Name -and $_.InstallLocation }); $ok = 0; foreach ($p in $pk) { try { Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $p.InstallLocation 'AppxManifest.xml') -ErrorAction Stop; $ok++ } catch { \"SKIPPED: $($p.Name)\" } }; \"REREGISTERED: $ok of $($pk.Count)\"; if (-not ($pk | Where-Object { $_.Name -eq 'Microsoft.WindowsStore' })) { 'NO_STORE'; exit 0 }"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 2,
+  "friendly": {
+   "title": "Microsoft Store repair",
+   "ok": "The Microsoft Store was registered again. Open it and try again.",
+   "problem": "The Store could not be registered again.",
+   "notes": [
+    {
+     "pattern": "NO_STORE",
+     "level": "attention",
+     "message": "The Microsoft Store is not installed on this computer (Windows Server and some business editions leave it out)."
+    },
+    {
+     "pattern": "REREGISTERED: 0 of",
+     "level": "attention",
+     "message": "Windows was using the Store, so nothing was registered again. Restart the computer and run this again."
+    }
+   ]
+  }
+ },
+ {
+  "id": "apps-reregister-all",
+  "name": "Re-register all built-in apps",
+  "description": "Registers every built-in Windows app again for this account (Photos, Calculator, Settings, Store and the rest). The broad fix when several built-in apps will not open. Takes several minutes.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $pk = @(Get-AppxPackage -AllUsers | Where-Object { $_.InstallLocation -and -not $_.IsFramework -and ($_.SignatureKind -eq 'System' -or ($_.SignatureKind -eq 'Store' -and $_.Publisher -match 'Microsoft Corporation')) }); $ok = 0; $skip = 0; foreach ($p in $pk) { try { Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $p.InstallLocation 'AppxManifest.xml') -ErrorAction Stop; $ok++ } catch { $skip++ } }; \"REREGISTERED: $ok of $($pk.Count), in use and skipped: $skip\"; if (-not $pk.Count) { exit 1 }"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 10,
+  "timeoutMinutes": 30,
+  "friendly": {
+   "title": "Built-in apps",
+   "ok": "The built-in apps were registered again. Restart the computer, then try the apps that would not open.",
+   "problem": "The built-in apps could not be registered again.",
+   "notes": [
+    {
+     "pattern": "REREGISTERED: 0 of",
+     "level": "attention",
+     "message": "Windows was using every app, so nothing was registered again. Restart the computer and run this before opening anything else."
+    }
+   ]
+  }
+ },
+ {
+  "id": "secapp-reset",
+  "name": "Repair the Windows Security app",
+  "description": "Resets the Windows Security app (the shield in Settings) for this account. Fixes a Windows Security window that is blank or will not open. Protection itself is not changed.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $p = Get-AppxPackage Microsoft.SecHealthUI; if (-not $p) { 'NO_SECURITY_APP'; exit 0 }; $p | Reset-AppxPackage -ErrorAction Stop; 'SECURITY_APP_RESET'"
+  ],
+  "admin": false,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Windows Security app",
+   "ok": "The Windows Security app was reset. Open it from Settings, Privacy & security, Windows Security.",
+   "problem": "The Windows Security app could not be reset.",
+   "notes": [
+    {
+     "pattern": "NO_SECURITY_APP",
+     "level": "info",
+     "message": "The Windows Security app is not installed for this account (Windows Server leaves it out)."
+    }
+   ]
+  }
+ },
+ {
+  "id": "search-index-rebuild",
+  "name": "Rebuild the search index",
+  "description": "Sets the Windows search index aside and starts a new one. Fixes search that finds nothing, misses files or uses the drive constantly.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; if (-not (Get-Service WSearch)) { 'NO_SEARCH_SERVICE'; exit 0 }; if ((Get-Service WSearch).StartType -eq 'Disabled') { 'SEARCH_DISABLED'; exit 1 }; Stop-Service WSearch -Force; Start-Sleep -Seconds 2; $d = Join-Path $env:ProgramData 'Microsoft\\Search\\Data\\Applications\\Windows'; if (Test-Path $d) { Rename-Item -LiteralPath $d -NewName ('Windows.old-' + (Get-Date -Format yyyyMMddHHmmss)) -ErrorAction Stop }; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Search' -Name SetupCompletedSuccessfully -Value 0 -Type DWord; Start-Service WSearch; if ((Get-Service WSearch).Status -ne 'Running') { exit 1 }; 'INDEX_RESET'"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Sets the current search index aside and builds a new one. Until it finishes (usually under an hour) search finds fewer files.",
+   "undo": "The old index is kept beside the new one as a folder named Windows.old with the date, under ProgramData, Microsoft, Search. Delete it once search works.",
+   "backup": "The old index folder is renamed, not deleted."
+  },
+  "typicalMinutes": 2,
+  "friendly": {
+   "title": "Search index",
+   "ok": "A new search index is being built. Search finds fewer files for the next hour or so while it catches up.",
+   "problem": "The search index could not be rebuilt.",
+   "notes": [
+    {
+     "pattern": "SEARCH_DISABLED",
+     "level": "attention",
+     "message": "Windows Search is switched off on this computer (a \"debloat\" tool may have done this). Turn the Windows Search service back to Automatic in Services, then run this again."
+    },
+    {
+     "pattern": "NO_SEARCH_SERVICE",
+     "level": "info",
+     "message": "Windows Search is not installed on this computer."
+    }
+   ]
+  }
+ },
+ {
+  "id": "wmi-check",
+  "name": "Check the WMI repository",
+  "description": "Checks Windows Management Instrumentation, which many tools, installers and Windows itself use to ask about the computer. Changes nothing.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $o = winmgmt.exe /verifyrepository 2>&1 | Out-String; $o.Trim(); if ($LASTEXITCODE -eq 0) { 'WMI_OK' } else { 'WMI_INCONSISTENT' }"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "read"
+  },
+  "readOnly": true,
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "WMI repository",
+   "ok": "The WMI repository is consistent.",
+   "problem": "The WMI repository could not be checked.",
+   "notes": [
+    {
+     "pattern": "WMI_INCONSISTENT",
+     "level": "problem",
+     "message": "The WMI repository is damaged. Installers, system information and some security tools fail because of it. Run \"Repair the WMI repository\"."
+    },
+    {
+     "pattern": "WMI_OK",
+     "level": "good",
+     "message": "The WMI repository is consistent."
+    }
+   ]
+  }
+ },
+ {
+  "id": "wmi-salvage",
+  "name": "Repair the WMI repository",
+  "description": "Rebuilds the WMI repository from what can still be read (salvage), keeping its data. Never wipes it.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; winmgmt.exe /salvagerepository 2>&1 | Out-String; $r = $LASTEXITCODE; winmgmt.exe /verifyrepository | Out-Null; if ($LASTEXITCODE -eq 0) { 'WMI_OK' } else { 'WMI_STILL_INCONSISTENT' }; exit $r"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Rebuilds the Windows Management Instrumentation database from what can still be read. Programs that added their own WMI classes may need repairing afterwards.",
+   "undo": "Use the restore point MendKit saves first (Undo Center, Open System Restore)."
+  },
+  "typicalMinutes": 2,
+  "friendly": {
+   "title": "WMI repair",
+   "ok": "The WMI repository was repaired and is consistent.",
+   "problem": "The WMI repository could not be repaired.",
+   "notes": [
+    {
+     "pattern": "WMI_STILL_INCONSISTENT",
+     "level": "problem",
+     "message": "The repository is still damaged after the repair. Restart the computer and run it again; if it still fails, a repair install of Windows (Reinstall assistant) fixes it."
+    }
+   ]
+  }
+ },
+ {
+  "id": "icon-cache-rebuild",
+  "name": "Rebuild the icon and thumbnail caches",
+  "description": "Closes File Explorer for a moment, clears the icon and thumbnail caches and starts it again. Fixes blank, wrong or old icons and thumbnails.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $e = Join-Path $env:LOCALAPPDATA 'Microsoft\\Windows\\Explorer'; $f = @(Get-ChildItem -LiteralPath $e -Filter 'iconcache_*.db' -Force) + @(Get-ChildItem -LiteralPath $e -Filter 'thumbcache_*.db' -Force) + @(Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'IconCache.db') -Force); $f = @($f | Where-Object { $_ }); Stop-Process -Name explorer -Force; $gone = 0; foreach ($x in $f) { try { Remove-Item -LiteralPath $x.FullName -Force -ErrorAction Stop; $gone++ } catch { } }; Start-Sleep -Seconds 3; if (-not (Get-Process explorer)) { Start-Process explorer.exe }; \"CACHE_FILES_CLEARED: $gone of $($f.Count)\""
+  ],
+  "admin": false,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Icon and thumbnail caches",
+   "ok": "The icon and thumbnail caches were cleared. Icons are rebuilt as folders are opened; restart if some still look wrong.",
+   "problem": "The caches could not be cleared.",
+   "notes": [
+    {
+     "pattern": "CACHE_FILES_CLEARED: 0 of [1-9]",
+     "level": "attention",
+     "message": "Windows was still using the cache files. Restart the computer and run this again before opening any folders."
+    }
+   ]
+  }
+ },
+ {
+  "id": "font-cache-rebuild",
+  "name": "Rebuild the font cache",
+  "description": "Stops the font cache service, clears its cache files and starts it again. Fixes text that shows as boxes or the wrong font.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Stop-Service FontCache -Force; $d = Join-Path $env:WINDIR 'ServiceProfiles\\LocalService\\AppData\\Local\\FontCache'; $n = 0; foreach ($x in @(Get-ChildItem -LiteralPath $d -Filter '*FontCache*' -File -Force)) { try { Remove-Item -LiteralPath $x.FullName -Force -ErrorAction Stop; $n++ } catch { } }; Start-Service FontCache; if ((Get-Service FontCache).Status -ne 'Running') { exit 1 }; \"FONT_CACHE_CLEARED: $n\""
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Font cache",
+   "ok": "The font cache was cleared and is being rebuilt. Restart the computer if text still looks wrong.",
+   "problem": "The font cache could not be rebuilt."
+  }
+ },
+ {
+  "id": "time-sync",
+  "name": "Set the clock from the internet",
+  "description": "Starts the Windows Time service and sets the clock from the internet time server now. Fixes a wrong clock, which breaks secure websites, sign-ins and updates.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Start-Service w32time; w32tm.exe /resync /force 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { w32tm.exe /config /update | Out-Null; Start-Sleep -Seconds 3; w32tm.exe /resync /force 2>&1 | Out-String }; if ($LASTEXITCODE -ne 0) { exit 1 }; \"CLOCK: $(Get-Date -Format 'yyyy-MM-dd HH:mm')\""
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Clock",
+   "ok": "The clock was set from the internet time server.",
+   "problem": "The clock could not be set from the internet. Check the internet connection, and that the time zone in Settings, Time & language is right. On a work computer the time comes from the company network."
+  }
+ },
+ {
+  "id": "chkdsk-schedule",
+  "name": "Schedule a full disk check at the next restart",
+  "description": "Sets the Windows drive to be checked and repaired (chkdsk /f) the next time the computer starts, before Windows is running.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $d = $env:SystemDrive; 'Y' | chkdsk.exe $d /f 2>&1 | Select-Object -Last 3; $b = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager').BootExecute -join ' '; if ($b -match [regex]::Escape($d)) { 'CHECK_SCHEDULED' } else { \"BOOTEXECUTE: $b\"; exit 1 }"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "The next start takes longer while the drive is checked and repaired (from a few minutes to over an hour on a large or damaged drive). Do not turn the computer off during it.",
+   "undo": "To cancel it before restarting, open Terminal as administrator and run: chkntfs /d",
+   "noNet": "Nothing changes until the restart; the check repairs the file system itself."
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Disk check at restart",
+   "ok": "The disk check is set for the next restart.",
+   "problem": "The disk check could not be scheduled.",
+   "notes": [
+    {
+     "pattern": "CHECK_SCHEDULED",
+     "level": "good",
+     "message": "The disk check is set for the next restart. Restart when convenient, and leave the computer on until Windows has started."
+    }
+   ]
+  },
+  "needsRestart": true
+ },
+ {
+  "id": "event-errors",
+  "name": "Errors in the last seven days",
+  "description": "Counts the errors Windows logged in the last seven days and lists the programs and parts of Windows that logged most. Changes nothing.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'System','Application'; Level = 1,2; StartTime = (Get-Date).AddDays(-7) }); \"ERRORS_7_DAYS: $($e.Count)\"; $e | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 12 | ForEach-Object { '{0,6}  {1}: {2}' -f $_.Count, $_.Name, (($_.Group[0].Message -split '\\r?\\n')[0]) }"
+  ],
+  "admin": false,
+  "safety": {
+   "level": "read"
+  },
+  "readOnly": true,
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Errors in the last seven days",
+   "ok": "The error log was read.",
+   "problem": "The error log could not be read.",
+   "notes": [
+    {
+     "pattern": "ERRORS_7_DAYS: 0\\b",
+     "level": "good",
+     "message": "No errors were logged in the last seven days."
+    },
+    {
+     "pattern": "ERRORS_7_DAYS: (\\d+)",
+     "level": "info",
+     "message": "$1 errors were logged in the last seven days. Most computers log some; the full log lists which programs logged most. Crash Analyzer explains the serious ones."
+    }
+   ]
+  }
+ },
+ {
+  "id": "profile-check",
+  "name": "Check for a temporary profile",
+  "description": "Checks whether Windows signed in with a temporary profile (an empty desktop, files seemingly missing) and lists damaged profile entries. Changes nothing.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $pl = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList'; \"PROFILE: $env:USERPROFILE\"; if ($env:USERPROFILE -match '\\\\TEMP(\\.|$)') { 'TEMP_PROFILE' }; foreach ($k in @(Get-ChildItem -LiteralPath $pl | Where-Object { $_.PSChildName -like '*.bak' })) { \"BAK_PROFILE: $((Get-ItemProperty -LiteralPath $k.PSPath).ProfileImagePath)\" }"
+  ],
+  "admin": false,
+  "safety": {
+   "level": "read"
+  },
+  "readOnly": true,
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Temporary profile",
+   "ok": "Windows signed in with the account's own profile.",
+   "problem": "The profile list could not be read.",
+   "notes": [
+    {
+     "pattern": "TEMP_PROFILE",
+     "level": "problem",
+     "message": "Windows signed in with a temporary profile, so the desktop is empty and changes are lost at sign-out. The files are still there. See the guide \"Fixing a temporary profile\"."
+    },
+    {
+     "pattern": "BAK_PROFILE: (.+)",
+     "level": "attention",
+     "message": "The profile entry for $1 has a damaged .bak copy, which can make Windows use a temporary profile. See the guide \"Fixing a temporary profile\"."
+    }
+   ]
+  }
+ },
+ {
+  "id": "activation-info",
+  "name": "Windows activation and licence",
+  "description": "Shows the Windows edition, licence type, the last five characters of the product key and whether Windows is activated. The full key is never written to the log.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $p = Get-CimInstance SoftwareLicensingProduct -Filter \"ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL\" | Select-Object -First 1; if (-not $p) { 'NO_KEY_INSTALLED'; exit 0 }; $st = @{0='Not activated';1='Activated';2='Grace period (new install)';3='Grace period (hardware changed)';4='Grace period (not genuine)';5='Not activated (notifications)';6='Extended grace period'}[[int]$p.LicenseStatus]; \"Edition: $($p.Name)\"; \"Licence type: $($p.ProductKeyChannel)\"; \"Key ends in: $($p.PartialProductKey)\"; \"Status: $st\"; $s = Get-CimInstance SoftwareLicensingService; if ($s.OA3xOriginalProductKey) { 'Key in the firmware: yes' } else { 'Key in the firmware: no' }; \"LICENSE_STATUS: $([int]$p.LicenseStatus)\""
+  ],
+  "admin": false,
+  "safety": {
+   "level": "read"
+  },
+  "readOnly": true,
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Windows activation",
+   "ok": "Windows activation was read.",
+   "problem": "Windows activation could not be read.",
+   "notes": [
+    {
+     "pattern": "LICENSE_STATUS: 1\\b",
+     "level": "good",
+     "message": "Windows is activated."
+    },
+    {
+     "pattern": "NO_KEY_INSTALLED",
+     "level": "attention",
+     "message": "No Windows product key is installed. Open Settings, System, Activation."
+    },
+    {
+     "pattern": "LICENSE_STATUS: [02-6]",
+     "level": "attention",
+     "message": "Windows is not activated. Open Settings, System, Activation and use Troubleshoot; after a motherboard change, sign in with the Microsoft account that holds the digital licence."
+    }
+   ]
+  }
+ },
+ {
+  "id": "firewall-reset",
+  "name": "Reset Windows Firewall",
+  "description": "Saves the current firewall rules to a file, then puts Windows Firewall back to its default rules. Fixes programs blocked by broken or hijacked rules.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $f = Join-Path $env:PUBLIC ('Documents\\MendKit Firewall Backup ' + (Get-Date -Format 'yyyy-MM-dd HHmmss') + '.wfw'); netsh.exe advfirewall export \"$f\" | Out-Null; if (-not (Test-Path -LiteralPath $f)) { 'EXPORT_FAILED'; exit 1 }; netsh.exe advfirewall reset | Out-Null; if ($LASTEXITCODE -ne 0) { exit 1 }; \"FIREWALL_RESET: $f\""
+  ],
+  "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Removes every firewall rule added by programs or by hand and puts back the Windows defaults. Programs ask again for network access, and shared printers or folders may need allowing again.",
+   "undo": "The old rules are saved first in Public Documents as \"MendKit Firewall Backup\" with the date. To put them back, open Terminal as administrator and run: netsh advfirewall import \"<that file>\"",
+   "backup": "The current rules are exported to a file first; nothing is reset if the export fails."
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Windows Firewall reset",
+   "ok": "Windows Firewall is back to its default rules. Programs may ask again for network access the first time they run.",
+   "problem": "Windows Firewall could not be reset.",
+   "notes": [
+    {
+     "pattern": "EXPORT_FAILED",
+     "level": "problem",
+     "message": "The current rules could not be saved, so the firewall was not reset."
+    },
+    {
+     "pattern": "FIREWALL_RESET: (.+)",
+     "level": "good",
+     "message": "Windows Firewall is back to its default rules. The old rules are saved in $1."
+    }
+   ]
+  }
+ },
+ {
+  "id": "ip-renew",
+  "name": "Renew the network address",
+  "description": "Asks the router for a new network address. Fixes \"No internet\" after the router was restarted or replaced. The connection drops for a few seconds.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; ipconfig.exe /release | Out-Null; Start-Sleep -Seconds 2; ipconfig.exe /renew 2>&1 | Out-String; ipconfig.exe /flushdns | Out-Null; if (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }) { 'ADDRESS_OK' } else { 'NO_GATEWAY' }"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Network address",
+   "ok": "A new network address was received from the router.",
+   "problem": "A new network address could not be received.",
+   "notes": [
+    {
+     "pattern": "NO_GATEWAY",
+     "level": "attention",
+     "message": "No router answered. Check the cable or Wi-Fi connection and restart the router, then run Network check."
+    }
+   ]
+  }
+ },
+ {
+  "id": "graphics-restart",
+  "name": "Restart the graphics driver",
+  "description": "Restarts the graphics card driver, like pressing Windows, Ctrl, Shift and B. Fixes a frozen or black screen picture while Windows still runs. The screen goes black for a moment.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $d = @(Get-PnpDevice -Class Display -Status OK); if (-not $d.Count) { 'NO_DISPLAY_ADAPTER'; exit 0 }; $bad = 0; foreach ($x in $d) { pnputil.exe /restart-device \"$($x.InstanceId)\" | Out-Null; if ($LASTEXITCODE -ne 0) { $bad++ } }; \"RESTARTED: $($d.Count - $bad) of $($d.Count)\"; if ($bad -eq $d.Count) { exit 1 }"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Graphics driver",
+   "ok": "The graphics driver was restarted.",
+   "problem": "The graphics driver could not be restarted. On Windows 10 before version 2004, press Windows, Ctrl, Shift and B instead."
+  }
+ },
+ {
+  "id": "driver-restore",
+  "name": "Put back backed-up drivers",
+  "description": "Adds the drivers saved by \"Back up installed drivers\" (Public Documents, MendKit Driver Backup) to this computer and installs them on matching devices.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $d = Join-Path $env:PUBLIC 'Documents\\MendKit Driver Backup'; if (-not (Test-Path -LiteralPath $d)) { 'NO_DRIVER_BACKUP'; exit 1 }; pnputil.exe /add-driver (Join-Path $d '*.inf') /subdirs /install 2>&1 | Select-Object -Last 6; 'DRIVERS_ADDED'"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Installs the saved drivers on the devices they match. Windows keeps a newer driver if one is already installed.",
+   "undo": "Device Manager, the device, Driver, Roll Back Driver; or the restore point MendKit saves first."
+  },
+  "typicalMinutes": 5,
+  "friendly": {
+   "title": "Driver restore",
+   "ok": "The backed-up drivers were added. Restart, then check Device Manager for anything still missing.",
+   "problem": "The drivers could not be added.",
+   "notes": [
+    {
+     "pattern": "NO_DRIVER_BACKUP",
+     "level": "attention",
+     "message": "No driver backup was found. Run \"Back up installed drivers\" on the old Windows first, or copy its MendKit Driver Backup folder into Public Documents."
+    }
+   ]
+  }
+ },
+ {
+  "id": "vcredist-repair",
+  "name": "Install or repair the Visual C++ runtimes",
+  "description": "Installs the Microsoft Visual C++ 2015-2022 runtimes again through winget. Fixes programs and games that say VCRUNTIME140.dll or MSVCP140.dll is missing.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $ids = @('Microsoft.VCRedist.2015+.x64','Microsoft.VCRedist.2015+.x86'); if (-not [Environment]::Is64BitOperatingSystem) { $ids = @('Microsoft.VCRedist.2015+.x86') }; $bad = 0; foreach ($i in $ids) { winget.exe install --id $i -e --force --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Select-Object -Last 2; if ($LASTEXITCODE -ne 0) { $bad++; \"FAILED: $i ($LASTEXITCODE)\" } }; if ($bad) { exit 1 }; 'RUNTIMES_INSTALLED'"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 4,
+  "friendly": {
+   "title": "Visual C++ runtimes",
+   "ok": "The Visual C++ runtimes were installed again. Start the program that complained.",
+   "problem": "The Visual C++ runtimes could not be installed. Check the internet connection."
+  }
+ },
+ {
+  "id": "netfx35-on",
+  "name": "Turn on .NET Framework 3.5",
+  "description": "Turns on .NET Framework 3.5, which older programs ask for (\"An app on your PC needs the following Windows feature\"). Downloads it through Windows Update.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $f = Get-WindowsOptionalFeature -Online -FeatureName NetFx3; if ($f.State -eq 'Enabled') { 'NETFX3_ALREADY_ON'; exit 0 }; Enable-WindowsOptionalFeature -Online -FeatureName NetFx3 -All -NoRestart -ErrorAction Stop | Out-Null; 'NETFX3_ON'"
+  ],
+  "admin": true,
+  "safety": {
+   "level": "change",
+   "warn": "Adds the .NET Framework 3.5 Windows feature (about 200 MB from Windows Update).",
+   "undo": "Settings, System, Optional features, More Windows features (or Turn Windows features on or off), untick .NET Framework 3.5.",
+   "noNet": "Adds a Windows feature that can be turned off again in the same place; no settings are changed."
+  },
+  "typicalMinutes": 8,
+  "friendly": {
+   "title": ".NET Framework 3.5",
+   "ok": ".NET Framework 3.5 is on.",
+   "problem": ".NET Framework 3.5 could not be turned on. It downloads through Windows Update: check the internet connection and that Windows Update works.",
+   "notes": [
+    {
+     "pattern": "NETFX3_ALREADY_ON",
+     "level": "good",
+     "message": ".NET Framework 3.5 was already on."
+    }
+   ]
+  },
+  "needsRestart": true
+ },
+ {
+  "id": "office-repair",
+  "name": "Repair Microsoft Office",
+  "description": "Starts Office's own Quick Repair for Microsoft 365 and Office 2016 to 2024. Office asks before it starts and closes its programs.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $c = Join-Path $env:CommonProgramFiles 'Microsoft Shared\\ClickToRun\\OfficeClickToRun.exe'; if (-not (Test-Path -LiteralPath $c)) { 'NO_CLICK_TO_RUN'; exit 0 }; $cfg = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Office\\ClickToRun\\Configuration'; $pl = if ($cfg.Platform) { $cfg.Platform } else { 'x64' }; $cu = if ($cfg.ClientCulture) { $cfg.ClientCulture } else { 'en-us' }; Start-Process -FilePath $c -ArgumentList \"scenario=Repair platform=$pl culture=$cu RepairType=QuickRepair DisplayLevel=True\"; 'OFFICE_REPAIR_STARTED'"
+  ],
+  "admin": false,
+  "safety": {
+   "level": "routine"
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Office repair",
+   "ok": "Office's repair window opened. Follow it; if Quick Repair does not help, use Online Repair from Settings, Apps, Microsoft 365, Modify.",
+   "problem": "Office's repair could not be started.",
+   "notes": [
+    {
+     "pattern": "NO_CLICK_TO_RUN",
+     "level": "info",
+     "message": "Microsoft 365 or Office 2016 and later is not installed here (older Office versions repair from Settings, Apps, Modify)."
+    }
+   ]
+  }
+ },
+ {
+  "id": "onedrive-reset",
+  "name": "Reset OneDrive",
+  "description": "Resets OneDrive's sync for this account and starts it again. Fixes OneDrive that is stuck, shows errors or will not sync. Files stay in OneDrive and on this computer.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $c = @((Join-Path $env:LOCALAPPDATA 'Microsoft\\OneDrive\\OneDrive.exe'), (Join-Path $env:ProgramFiles 'Microsoft OneDrive\\OneDrive.exe'), (Join-Path ${env:ProgramFiles(x86)} 'Microsoft OneDrive\\OneDrive.exe')) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1; if (-not $c) { 'NO_ONEDRIVE'; exit 0 }; Start-Process -FilePath $c -ArgumentList '/reset' -Wait; Start-Sleep -Seconds 10; if (-not (Get-Process OneDrive)) { Start-Process -FilePath $c }; 'ONEDRIVE_RESET'"
+  ],
+  "admin": false,
+  "safety": {
+   "level": "change",
+   "warn": "OneDrive closes, resets its sync connections and checks every file again. Files stay in OneDrive and on this computer. If only some folders were chosen for this computer, choose them again in OneDrive's settings.",
+   "undo": "Nothing needs undoing: OneDrive carries on syncing the same account once the check finishes.",
+   "noNet": "Files are not changed; OneDrive only rebuilds its own sync records."
+  },
+  "typicalMinutes": 2,
+  "friendly": {
+   "title": "OneDrive reset",
+   "ok": "OneDrive was reset and is starting again. It checks every file before syncing; that can take a while.",
+   "problem": "OneDrive could not be reset.",
+   "notes": [
+    {
+     "pattern": "NO_ONEDRIVE",
+     "level": "info",
+     "message": "OneDrive is not installed for this account."
+    }
+   ]
+  }
+ },
+ {
+  "id": "teams-cache",
+  "name": "Clear the Microsoft Teams cache",
+  "description": "Closes Teams and sets its cache aside. Fixes Teams that will not start, sign in or show messages. Chats and files are in the cloud and are not affected.",
+  "exec": "powershell.exe",
+  "args": [
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; Get-Process ms-teams, Teams | Stop-Process -Force; Start-Sleep -Seconds 3; $t = Get-Date -Format yyyyMMddHHmmss; $n = 0; foreach ($d in @((Join-Path $env:LOCALAPPDATA 'Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams'), (Join-Path $env:APPDATA 'Microsoft\\Teams'))) { if (Test-Path -LiteralPath $d) { Rename-Item -LiteralPath $d -NewName ((Split-Path $d -Leaf) + '.old-' + $t) -ErrorAction Stop; $n++ } }; if (-not $n) { 'NO_TEAMS_CACHE'; exit 0 }; \"TEAMS_CACHE_SET_ASIDE: $n\""
+  ],
+  "admin": false,
+  "safety": {
+   "level": "change",
+   "warn": "Teams signs in again and rebuilds its cache. Its own settings (such as notification choices) go back to normal.",
+   "undo": "Close Teams, then rename the folder ending in .old with the date back to MSTeams (or Teams), replacing the new one.",
+   "backup": "The cache folder is renamed, not deleted."
+  },
+  "typicalMinutes": 1,
+  "friendly": {
+   "title": "Teams cache",
+   "ok": "The Teams cache was set aside. Start Teams and sign in again.",
+   "problem": "The Teams cache could not be set aside. Close Teams completely (including in the corner by the clock) and try again.",
+   "notes": [
+    {
+     "pattern": "NO_TEAMS_CACHE",
+     "level": "info",
+     "message": "No Teams cache was found for this account."
+    }
+   ]
+  }
  }
 ]

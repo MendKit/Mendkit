@@ -23,6 +23,7 @@ import { windowsElevated } from '../main/system';
 import { runSafetyChecks } from './safety-check';
 import { backdate } from './bug-hunt-tests';
 import { features2Real } from './features2-real';
+import { winsuiteReal } from './winsuite-real';
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -510,5 +511,8 @@ async function main() {
 
   // Hijacked settings, drive encryption and the new build check, with their fixes run for real.
   await features2Real({ root, elevated: windowsElevated(), change: !!process.env.CI });
+
+  // The Windows repair suite: every tweak on and off, and the safe repairs for real.
+  if (process.env.CI) await winsuiteReal(root);
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

@@ -58,5 +58,78 @@
         "problem-reports"
       ]
     }
+  },
+  {
+    "id": "privacy",
+    "name": "Privacy: no ads or suggestions",
+    "description": "Turns off diagnostic data, ads, suggestions, tips and Copilot, and the telemetry service.",
+    "tweaks": {
+      "win32": [
+        "telemetry-minimum",
+        "advertising-id",
+        "tailored-experiences",
+        "activity-history",
+        "bing-in-search",
+        "consumer-features",
+        "copilot-off",
+        "recall-off",
+        "search-highlights",
+        "lockscreen-ads",
+        "start-suggestions",
+        "tips-suggestions",
+        "settings-suggestions",
+        "welcome-experience",
+        "finish-setup-nag",
+        "feedback-requests",
+        "inking-typing",
+        "online-speech",
+        "cloud-search",
+        "diagtrack-off"
+      ]
+    }
+  },
+  {
+    "id": "shop",
+    "name": "Shop standard (new computer)",
+    "description": "What a repair shop sets on a new or freshly installed computer: no ads or nags, file extensions, End task, Fast Startup off, unwanted-app blocking and restart notices.",
+    "tweaks": {
+      "win32": [
+        "telemetry-minimum",
+        "advertising-id",
+        "tailored-experiences",
+        "consumer-features",
+        "bing-in-search",
+        "search-highlights",
+        "lockscreen-ads",
+        "start-suggestions",
+        "tips-suggestions",
+        "settings-suggestions",
+        "welcome-experience",
+        "finish-setup-nag",
+        "file-extensions",
+        "end-task-taskbar",
+        "fast-startup-off",
+        "pua-protection",
+        "update-restart-notify",
+        "no-auto-restart",
+        "autoplay-off",
+        "remote-assistance-off"
+      ]
+    }
+  },
+  {
+    "id": "gaming",
+    "name": "Gaming",
+    "description": "Game Mode on, background recording and mouse acceleration off, no Sticky Keys prompt, High performance power plan.",
+    "tweaks": {
+      "win32": [
+        "game-mode-on",
+        "game-capture-off",
+        "mouse-acceleration-off",
+        "sticky-keys-prompt",
+        "high-performance-plan",
+        "startup-delay"
+      ]
+    }
   }
 ]

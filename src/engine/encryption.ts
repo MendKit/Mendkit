@@ -62,7 +62,46 @@ export interface EncryptionFacts {
   };
 }
 
-export type EncAction = 'show-key' | 'save-key' | 'add-key' | 'suspend' | 'resume' | 'open-msa' | 'open-filevault' | 'restart-admin';
+export type EncAction = 'show-key' | 'save-key' | 'add-key' | 'suspend' | 'resume' | 'open-msa' | 'open-filevault' | 'open-bitlocker' | 'restart-admin';
+
+/**
+ * HELD FOR THIS RELEASE. MendKit's BitLocker actions (show the recovery key, save it to a file, pause and
+ * resume protection, add a recovery key, remove the key MendKit added) stay switched off until they have been
+ * tested on a real BitLocker laptop. The read-only drive encryption status stays, and FileVault and LUKS are
+ * not affected. While this is false the screen leaves the buttons out (shownChecks), offers Windows' own
+ * BitLocker settings instead, and the main process refuses every one of those actions (refuseHeldBitLocker).
+ * To turn them back on, set this to true; the tests check both ways.
+ */
+export const BITLOCKER_ACTIONS_ON = false;
+
+/** The actions the switch above holds back. */
+export const BITLOCKER_HELD_ACTIONS: EncAction[] = ['show-key', 'save-key', 'suspend', 'resume', 'add-key'];
+
+export const BITLOCKER_HELD_TEXT = 'MendKit\'s BitLocker buttons are switched off in this version until they have been tested on more BitLocker computers. Use Windows\' own BitLocker settings instead.';
+
+/** Refuses a held BitLocker action. Called first by every one of them in the main process. */
+export function refuseHeldBitLocker(on = BITLOCKER_ACTIONS_ON): void {
+  if (!on) throw new Error(BITLOCKER_HELD_TEXT);
+}
+
+/**
+ * The checks as the screen shows them. While the BitLocker actions are held, their buttons are left out, the
+ * text says what to do in Windows instead, and a button opens Windows' BitLocker settings.
+ */
+export function shownChecks(checks: EncCheck[], on = BITLOCKER_ACTIONS_ON): EncCheck[] {
+  if (on) return checks;
+  return checks.map((c) => {
+    const message = c.message.replace(' Showing and saving the key needs MendKit running as administrator.', ' To save it, use Windows\' BitLocker settings: Back up your recovery key.');
+    const held = c.actions.filter((a) => BITLOCKER_HELD_ACTIONS.includes(a));
+    if (!held.length) return { ...c, message };
+    const how = held.includes('add-key')
+      ? `To add one, open Terminal as administrator and type: manage-bde -protectors -add ${c.mount ?? 'C:'} -RecoveryPassword. Then save it with Back up your recovery key in Windows' BitLocker settings.`
+      : held.includes('resume')
+        ? 'Resume it in Windows\' BitLocker settings (Resume protection), or restart once if it was paused for one restart.'
+        : `In Windows' BitLocker settings, Back up your recovery key saves or prints it${held.includes('suspend') ? ', and Suspend protection pauses it before a firmware update. Check here afterwards that protection is back on' : ''}.`;
+    return { ...c, message: `${message} ${how}`, actions: [...c.actions.filter((a) => !held.includes(a)), 'open-bitlocker'] };
+  });
+}
 
 export interface EncCheck {
   id: string;
