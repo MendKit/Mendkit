@@ -91,7 +91,8 @@ async function hijackUndoSection(view, again) {
   const t = el('table');
   for (const rec of list) {
     const b = el('button', { className: 'ghost run', textContent: 'Put back' });
-    b.onclick = () => confirmFirst(b, { title: `Put back "${rec.title}"?`, lines: ['This brings back the setting exactly as it was before MendKit changed it, including anything adware had set.'], yes: 'Yes, put it back', danger: false }, () => run(async () => {
+    // What will be written comes from the record itself, so the technician sees exactly what goes back.
+    b.onclick = () => confirmFirst(b, { title: `Put back "${rec.title}"?`, lines: ['This brings back the setting exactly as it was before MendKit changed it, including anything adware had set:', ...(rec.details || [])], yes: 'Yes, put it back', danger: false }, () => run(async () => {
       showResults(await api.hijackUndo(rec.id));
     }));
     t.append(el('tr', {}, el('td', {}, el('strong', { textContent: rec.title }), el('br'), el('small', { textContent: `Changed ${new Date(rec.when).toLocaleString()}` })), el('td', { className: 'act' }, b)));

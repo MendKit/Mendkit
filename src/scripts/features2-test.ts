@@ -15,6 +15,7 @@ import * as H from '../engine/hijack';
 import * as E from '../engine/encryption';
 import * as B from '../engine/newbuild';
 import { desktopLauncher, iniValue, nmFields, parseNetworksetup, psList, trustSettingNames, winHttpFact, winProxyFact } from '../main/hijackprobe';
+import { features2ReviewTests } from './features2-review-test';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`features2: ${msg}`);
@@ -280,7 +281,7 @@ function hijackCommands(root: string, lists: H.HijackLists, tmp: string): void {
   });
   must(!problems.length, problems.join('\n'));
   const script = H.regScript([{ key: 'HKCU:\\x', name: 'ProxyEnable', t: 'DWord', from: 1, to: 0 }], 'undo');
-  must(/e=0; p=1/.test(script) && /NOT_AS_MENDKIT_LEFT_IT/.test(script) && /exit 3/.test(script), 'the registry undo does not check for the value MendKit left first');
+  must(/e=0; pt='DWord'; p=1/.test(script) && /NOT_AS_MENDKIT_LEFT_IT/.test(script) && /exit 3/.test(script), 'the registry undo does not check for the value MendKit left first');
   must(/Get-MkBlobMeaning \$c\) -cne/.test(script) && /ToUInt32\(\$cb, 4\) \+ 1/.test(script), 'connection blobs are not compared by meaning, or not written back with the next counter');
 }
 
@@ -422,6 +423,7 @@ export async function features2Tests(root: string): Promise<void> {
     wording(root);
     powershellNames(root);
     console.log('features2 screens: every change asks first, the Undo Center shows the new sections, the wording is plain OK');
+    await features2ReviewTests(root);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

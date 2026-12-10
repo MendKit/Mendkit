@@ -118,7 +118,9 @@ export async function features2Real(o: RealOptions): Promise<void> {
     else {
       try {
         write(planted);
-        const f = find(await scan(), (x) => x.id === 'hosts:redirect' && x.items.some((i) => i.includes('mendkit-hijack-test')));
+        // A name that is not a well-known site, sent to a server set by hand: offered, not ticked.
+        const f = find(await scan(), (x) => x.id === 'hosts:other' && x.items.some((i) => i.includes('mendkit-hijack-test')));
+        if (f?.ticked) fail('a hosts line for a name that is not a well-known site was ticked for removal');
         await roundTrip('hosts file', f, () => hasLine(/^# Taken out by MendKit [\d-]+: 203\.0\.113\.77 www\.mendkit-hijack-test/m), () => hasLine(/^203\.0\.113\.77 www\.mendkit-hijack-test/m) && !hasLine(/Taken out by MendKit/));
       } finally {
         write(original);
@@ -142,7 +144,7 @@ export async function features2Real(o: RealOptions): Promise<void> {
     }
 
     // 4. Windows: proxy, program redirect, Defender exclusion, browser shortcut and DNS.
-    if (process.platform === 'win32') await windowsRoundTrips(o, scan, find, roundTrip, tmp);
+    if (process.platform === 'win32') await windowsRoundTrips(o, scan, find, roundTrip, tmp, async (st) => (await eng.runSteps('f2', 'f2', 'command', [st], { elevated: o.elevated })).steps[0]);
 
     // 5. Mac: a proxy and DNS servers on the first network service.
     if (process.platform === 'darwin' && rootOk) await macRoundTrips(o, scan, find, roundTrip);
@@ -157,7 +159,7 @@ type Scan = () => Promise<H.CheckResult[]>;
 type Find = (c: H.CheckResult[], p: (f: H.Finding) => boolean) => H.Finding | undefined;
 type RoundTrip = (what: string, f: H.Finding | undefined, fixed: () => boolean, back: () => boolean) => Promise<void>;
 
-async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTrip: RoundTrip, tmp: string): Promise<void> {
+async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTrip: RoundTrip, tmp: string, runStepRaw: (s: CommandDef | ReturnType<typeof H.undoStep>) => Promise<import('../engine/types').StepResult>): Promise<void> {
   if (!o.elevated) return say('Windows fixes: skipped, MendKit is not running as administrator here');
   const get = (script: string) => ps(`$ErrorActionPreference='SilentlyContinue'; ${script}`).stdout.trim();
   const IS = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
@@ -194,6 +196,46 @@ async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTr
     await roundTrip('program redirect', f, () => dbg() === '', () => dbg() === 'C:\\mendkit-test\\notreal.exe');
   } finally {
     ps(`Remove-Item -LiteralPath '${IFEO}' -Recurse -Force -ErrorAction SilentlyContinue`);
+  }
+
+  // The same redirect written as REG_EXPAND_SZ (%windir%...), as it often is: found, fixed, and put back with its type.
+  try {
+    ps(`New-Item -Path '${IFEO}' -Force | Out-Null; New-ItemProperty -LiteralPath '${IFEO}' -Name Debugger -PropertyType ExpandString -Value '%windir%\\mendkit-test\\notreal.exe' -Force | Out-Null`);
+    const raw = () => get(`$k = Get-Item -LiteralPath '${IFEO}'; "$($k.GetValueKind('Debugger'))|$($k.GetValue('Debugger', $null, 'DoNotExpandEnvironmentNames'))"`);
+    const f = find(await scan(), (x) => x.check === 'ifeo' && x.title.startsWith('mendkit-hijack-test.exe'));
+    await roundTrip('program redirect (REG_EXPAND_SZ)', f, () => !/notreal/.test(raw()), () => raw() === 'ExpandString|%windir%\\mendkit-test\\notreal.exe');
+  } finally {
+    ps(`Remove-Item -LiteralPath '${IFEO}' -Recurse -Force -ErrorAction SilentlyContinue`);
+  }
+
+  // A registry fix that cannot write its second value puts the first one back and says so.
+  const RB = 'HKCU:\\Software\\MendKitReviewTest';
+  try {
+    ps(`New-Item -Path '${RB}' -Force | Out-Null; New-ItemProperty -LiteralPath '${RB}' -Name A -PropertyType DWord -Value 1 -Force | Out-Null`);
+    const bad: H.Finding = { id: 'x', check: 'proxy', level: 'problem', title: 'Roll-back test', message: '', items: [], admin: false, ticked: true, fix: { kind: 'reg', ops: [{ key: RB, name: 'A', t: 'DWord', from: 1, to: 0 }, { key: RB, name: 'B', t: 'DWord', from: null, to: 'not a number' }] } };
+    const st = await runStepRaw(H.fixStep('win32', bad, 0, path.join(tmp)).step);
+    const a = get(`(Get-Item -LiteralPath '${RB}').GetValue('A')`);
+    const b = get(`(Get-Item -LiteralPath '${RB}').GetValue('B')`);
+    if (st.status === 'ok' || a !== '1' || b !== '' || !/put back the ones it had already written/.test(st.friendly.message)) fail(`a registry fix that failed half-way was not rolled back: ${st.status}, A=${a}, B=${b}, ${st.friendly.message}`);
+    else say('registry fix that fails half-way: rolled back');
+  } finally {
+    ps(`Remove-Item -LiteralPath '${RB}' -Recurse -Force -ErrorAction SilentlyContinue`);
+  }
+
+  // DataBasePath set by malware as REG_SZ: put back as REG_EXPAND_SZ (REG_SZ "%SystemRoot%" would never expand).
+  const TP = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters';
+  const dbWas = get(`$k = Get-Item -LiteralPath '${TP}'; "$($k.GetValueKind('DataBasePath'))|$($k.GetValue('DataBasePath', $null, 'DoNotExpandEnvironmentNames'))"`);
+  try {
+    const tmpEtc = path.join(tmp, 'etc');
+    fs.mkdirSync(tmpEtc, { recursive: true });
+    ps(`New-ItemProperty -LiteralPath '${TP}' -Name DataBasePath -PropertyType String -Value '${tmpEtc.replace(/'/g, "''")}' -Force | Out-Null`);
+    const kind = () => get(`$k = Get-Item -LiteralPath '${TP}'; "$($k.GetValueKind('DataBasePath'))|$($k.GetValue('DataBasePath', $null, 'DoNotExpandEnvironmentNames'))"`);
+    const f = find(await scan(), (x) => x.id === 'hosts:folder');
+    await roundTrip('hosts folder (DataBasePath)', f, () => kind() === 'ExpandString|%SystemRoot%\\System32\\drivers\\etc', () => kind() === `String|${tmpEtc}`);
+  } finally {
+    const [k, v] = dbWas.split('|');
+    ps(`New-ItemProperty -LiteralPath '${TP}' -Name DataBasePath -PropertyType ${k === 'String' ? 'String' : 'ExpandString'} -Value '${(v || '%SystemRoot%\\System32\\drivers\\etc').replace(/'/g, "''")}' -Force | Out-Null`);
+    if (get(`$k = Get-Item -LiteralPath '${TP}'; "$($k.GetValueKind('DataBasePath'))|$($k.GetValue('DataBasePath', $null, 'DoNotExpandEnvironmentNames'))"`) !== dbWas) fail(`DataBasePath was not put back as it was before the test (${dbWas})`);
   }
 
   // A Defender exclusion, when Defender is here.
@@ -241,6 +283,17 @@ async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTr
     if (!f) {
       const raw = await windowsHijackRaw();
       say(`raw dns: ${JSON.stringify(raw?.dns).slice(0, 2000)}`);
+    }
+    if (f && f.fix && (f as any).fix.kind === 'win-dns') {
+      // Set by hand again after the fix: the undo leaves the new servers alone.
+      const { step, record } = H.fixStep('win32', f, 5, tmp);
+      if ((await runStepRaw(step)).status === 'ok') {
+        ps(`Set-DnsClientServerAddress -InterfaceAlias '${alias}' -ServerAddresses @('9.9.9.9') -ErrorAction Stop`);
+        const un = await runStepRaw(H.undoStep(record));
+        if (un.status === 'ok' || staticDns() !== '9.9.9.9') fail(`the DNS undo overwrote servers set after the fix: ${un.status}, now ${staticDns()}`);
+        else say('DNS undo: leaves servers set after the fix alone');
+        ps(`Set-DnsClientServerAddress -InterfaceAlias '${alias}' -ServerAddresses @('1.1.1.1','8.8.8.8') -ErrorAction Stop`);
+      }
     }
     await roundTrip(`DNS on ${alias}`, f, () => staticDns() === '', () => /^1\.1\.1\.1[ ,]8\.8\.8\.8$/.test(staticDns()));
   } finally {
