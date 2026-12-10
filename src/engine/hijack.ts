@@ -706,9 +706,10 @@ export function regScript(ops: RegOp[], direction: 'apply' | 'undo'): string {
     `$ops = @(${list.join(', ')})`,
     'function Get-MkCurrentValue($k, $n) { try { $key = Get-Item -LiteralPath $k -ErrorAction Stop; $v = $key.GetValue($n, $null, \'DoNotExpandEnvironmentNames\'); if ($null -eq $v) { return $null }; if ($v -is [byte[]]) { return [Convert]::ToBase64String($v) }; return "$v" } catch { return $null } }',
     // Windows rewrites the connection settings blobs by itself (a change counter, and the result of proxy
-    // detection after the strings, and it may switch automatic detection off), so they are compared by what
-    // they mean: proxy and script switched on or off, proxy, bypass list and script address.
-    'function Get-MkBlobMeaning($b64) { $b = [Convert]::FromBase64String($b64); if ($b.Length -lt 16) { return $b64 }; $parts = @([BitConverter]::ToUInt32($b, 8) -band 7); $at = 12; for ($i = 0; $i -lt 3; $i++) { if ($at + 4 -gt $b.Length) { break }; $n = [BitConverter]::ToUInt32($b, $at); $at += 4; if ($n -gt $b.Length - $at) { break }; $parts += [Text.Encoding]::ASCII.GetString($b, $at, $n); $at += $n }; return ($parts -join \'|\') }',
+    // detection after the strings, automatic detection switched off, the proxy address copied in while the
+    // proxy is off), so they are compared by what is in effect: whether the proxy and the configuration
+    // script are on, and the address of each one that is on.
+    'function Get-MkBlobMeaning($b64) { $b = [Convert]::FromBase64String($b64); if ($b.Length -lt 16) { return $b64 }; $f = [BitConverter]::ToUInt32($b, 8); $s = @(); $at = 12; for ($i = 0; $i -lt 3; $i++) { if ($at + 4 -gt $b.Length) { break }; $n = [BitConverter]::ToUInt32($b, $at); $at += 4; if ($n -gt $b.Length - $at) { break }; $s += [Text.Encoding]::ASCII.GetString($b, $at, $n); $at += $n }; while ($s.Count -lt 3) { $s += \'\' }; $m = "proxy=$([int](($f -band 2) -ne 0)) script=$([int](($f -band 4) -ne 0))"; if ($f -band 2) { $m += "|$($s[0])|$($s[1])" }; if ($f -band 4) { $m += "|$($s[2])" }; return $m }',
     `$off = @($ops | Where-Object { $c = Get-MkCurrentValue $_.k $_.n; if ($null -eq $_.e) { $null -ne $c } elseif ($null -eq $c) { $true } elseif ($_.t -eq 'Binary') { (Get-MkBlobMeaning $c) -cne (Get-MkBlobMeaning "$($_.e)") } else { $c -cne "$($_.e)" } })`,
     `if ($off.Count) { "${miss}: $(($off | ForEach-Object { $_.n }) -join ', ')"; exit 3 }`,
     // A blob written back carries the next change counter, so Windows takes it as the newest settings.
