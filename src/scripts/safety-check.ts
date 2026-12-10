@@ -176,7 +176,7 @@ export async function runSafetyChecks(root: string): Promise<void> {
     const cats = winSpaceCategories({ local: path.join(tmp, 'Local'), temp });
     const userTemp = cats.find((c) => c.id === 'user-temp')!.step!;
     must('action' in userTemp, 'user temp cleanup is no longer a built-in step');
-    if ('action' in userTemp) await userTemp.action(() => undefined);
+    if ('action' in userTemp) await userTemp.action(() => undefined, new AbortController().signal);
     must(!fs.existsSync(path.join(temp, 'old.tmp')) && !fs.existsSync(path.join(temp, 'old-folder')) && fs.existsSync(path.join(temp, 'installer-in-use', 'setup.msi')), 'temp cleanup deleted a file from the last day, or kept old ones');
     for (const id of ['recycle', 'dumps', 'win-old', 'component', 'hiber']) must(cats.find((c) => c.id === id)?.confirm, `Free up space item "${id}" must ask first`);
     must(cats.find((c) => c.id === 'downloads')?.step === null, 'Free up space must never delete Downloads');

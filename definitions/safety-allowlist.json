@@ -255,8 +255,14 @@
   {
    "file": "src/engine/remote.ts",
    "kind": "uninstall",
-   "lines": 5,
-   "reason": "Builds the plan for removing a remote-access program the technician ticked; the screen shows the plan and asks before it runs."
+   "lines": 8,
+   "reason": "Builds the plan for removing a remote-access program the technician ticked, and the Windows job script that runs the maker's uninstaller for it (moved here from src/main/remote-audit.ts so it can be tested). The screen shows the plan and asks before it runs; an uninstaller that passes its time limit or is cancelled is left running, never ended."
+  },
+  {
+   "file": "src/engine/remote.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Removes MendKit's own temporary job file and stop-signal file for the Windows remote-access removal script."
   },
   {
    "file": "src/engine/runner.ts",
@@ -405,13 +411,13 @@
   {
    "file": "src/main/remote-audit.ts",
    "kind": "fs-delete",
-   "lines": 3,
-   "reason": "Removes MendKit's own temporary job files, and the quarantined copy only after it has been copied back to its own place on another drive."
+   "lines": 2,
+   "reason": "Removes MendKit's own temporary scan file, and the quarantined copy only after it has been copied back to its own place on another drive."
   },
   {
    "file": "src/main/remote-audit.ts",
    "kind": "uninstall",
-   "lines": 11,
+   "lines": 8,
    "reason": "Removal of remote-access programs the technician ticked and confirmed; loose files are quarantined, not deleted."
   },
   {

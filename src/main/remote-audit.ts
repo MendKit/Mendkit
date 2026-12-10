@@ -1,10 +1,10 @@
 import { requireConfirmed } from '../engine/safety';
 import { app, ipcMain } from 'electron';
-import { execFile, spawn } from 'child_process';
+import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { exePatterns, findLoosePrograms, loadRemoteTools, matchScan, RawScan, RemoteFinding, RemoteToolDef, removalPlan } from '../engine/remote';
+import { exePatterns, findLoosePrograms, loadRemoteTools, matchScan, RawScan, RemoteFinding, RemoteToolDef, removalPlan, runRemoteAct, UNINSTALL_NOTES } from '../engine/remote';
 import { ActionStep, Engine } from '../engine/runner';
 import { CommandDef } from '../engine/types';
 import { isElevated } from './system';
@@ -31,31 +31,6 @@ Get-ChildItem "$env:SystemDrive\\Users" -Directory | ForEach-Object { foreach ($
 $roots = $roots | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 $files = @(Get-ChildItem -Path $roots -Recurse -Depth 6 -File -Force -Include $names | Select-Object -ExpandProperty FullName)
 [pscustomobject]@{ programs=@($programs); processes=@($processes); services=@($services); files=$files } | ConvertTo-Json -Depth 4 -Compress
-`;
-
-// One fixed script; what to act on arrives as data in a job file, never as script text.
-const ACT = `
-$ErrorActionPreference='Continue'
-$job = Get-Content -LiteralPath $env:MENDKIT_JOB -Raw | ConvertFrom-Json
-if ($job.action -eq 'stop') {
-  foreach ($s in $job.services) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue; "Stopped and disabled the service $s" }
-  foreach ($p in $job.pids) { $x = Get-Process -Id $p -ErrorAction SilentlyContinue; if ($x) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue; "Closed $($x.Name)" } }
-}
-if ($job.action -eq 'uninstall') {
-  foreach ($u in $job.uninstall) {
-    "Uninstalling $($u.name)"
-    if ($u.msi) { Start-Process msiexec.exe -ArgumentList '/x', $u.msi, '/qn', '/norestart' -Wait }
-    elseif ($u.quiet) { Start-Process cmd.exe -ArgumentList ('/c "' + $u.quiet + '"') -Wait -WindowStyle Hidden }
-    elseif ($u.silent) { Start-Process cmd.exe -ArgumentList ('/c "' + $u.command + ' ' + $u.silent + '"') -Wait -WindowStyle Hidden }
-    else { "Its uninstaller has opened. Follow its prompts to finish."; Start-Process cmd.exe -ArgumentList ('/c "' + $u.command + '"') -Wait }
-  }
-}
-if ($job.action -eq 'quarantine') {
-  New-Item -ItemType Directory -Force -Path $job.dir | Out-Null
-  foreach ($f in $job.files) {
-    if (Test-Path -LiteralPath $f.from) { Move-Item -LiteralPath $f.from -Destination $f.to -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $f.to) { "Set aside $($f.from)" } else { "COULD_NOT_MOVE $($f.from)" } }
-  }
-}
 `;
 
 interface Quarantined {
@@ -117,27 +92,7 @@ async function scanPosix(defs: RemoteToolDef[]): Promise<RawScan> {
   return { programs, processes, services, files };
 }
 
-function runAct(job: object, write: (t: string) => void): Promise<{ ok: boolean; note?: string }> {
-  const file = path.join(app.getPath('temp'), `mendkit-job-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
-  fs.writeFileSync(file, JSON.stringify(job));
-  return new Promise((resolve) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encode(ACT)], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MENDKIT_JOB: file } });
-    let out = '';
-    const onData = (b: Buffer) => {
-      const t = b.toString('utf8');
-      out += t;
-      write(t);
-    };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
-    child.on('error', (e) => resolve({ ok: false, note: e.message }));
-    child.on('close', (code) => {
-      fs.rmSync(file, { force: true });
-      if (/COULD_NOT_MOVE/.test(out)) resolve({ ok: false, note: 'Some files were in use and could not be set aside. Restart the computer and scan again.' });
-      else resolve(code === 0 ? { ok: true } : { ok: false, note: `Exit code ${code}` });
-    });
-  });
-}
+const runAct = (job: object, write: (t: string) => void, signal?: AbortSignal) => runRemoteAct(job, write, signal, app.getPath('temp'));
 
 export function registerRemoteAudit(engine: Engine): void {
   const defs = loadRemoteTools(path.join(app.getAppPath(), 'definitions'));
@@ -171,10 +126,12 @@ export function registerRemoteAudit(engine: Engine): void {
     for (const f of chosen) {
       const plan = removalPlan(f, defs);
       if (plan.pids.length || plan.services.length) {
-        steps.push({ id: `stop-${f.id}`, name: `${f.name}: stop it running`, admin: true, ok: 'It is no longer running, and its service will not start again.', problem: 'It could not be stopped.', action: (write) => runAct({ action: 'stop', pids: plan.pids, services: plan.services }, write) });
+        steps.push({ id: `stop-${f.id}`, name: `${f.name}: stop it running`, admin: true, ok: 'It is no longer running, and its service will not start again.', problem: 'It could not be stopped.', action: (write, signal) => runAct({ action: 'stop', pids: plan.pids, services: plan.services }, write, signal) });
       }
       if (plan.uninstall.length) {
-        steps.push({ id: `uninstall-${f.id}`, name: `${f.name}: uninstall`, admin: true, ok: 'Its uninstaller was run.', problem: 'Its uninstaller did not finish.', action: (write) => runAct({ action: 'uninstall', uninstall: plan.uninstall }, write) });
+        // The maker's uninstaller gets a time limit: one waiting for an answer in its own window would otherwise
+        // hold the whole run. When the limit passes it is left open, never ended half-way, and the result says so.
+        steps.push({ id: `uninstall-${f.id}`, name: `${f.name}: uninstall`, admin: true, ok: 'Its uninstaller was run.', problem: 'Its uninstaller did not finish.', notes: UNINSTALL_NOTES, action: (write, signal) => runAct({ action: 'uninstall', uninstall: plan.uninstall }, write, signal) });
       }
       if (plan.files.length) {
         const files = plan.files.map((from, i) => ({ from, to: path.join(dir, `${f.id}-${i}-${path.basename(from)}.quarantined`) }));
@@ -184,8 +141,8 @@ export function registerRemoteAudit(engine: Engine): void {
           admin: true,
           ok: 'The files were moved to the MendKit quarantine folder. They can be put back from the Undo Center.',
           problem: 'Some files could not be set aside.',
-          action: async (write) => {
-            const r = await runAct({ action: 'quarantine', dir, files }, write);
+          action: async (write, signal) => {
+            const r = await runAct({ action: 'quarantine', dir, files }, write, signal);
             const moved = files.filter((x) => fs.existsSync(x.to));
             if (moved.length) fs.writeFileSync(quarantineFile, JSON.stringify([...quarantined(), ...moved.map((x) => ({ id: `${stamp}-${path.basename(x.to)}`, tool: f.name, from: x.from, to: x.to, when: new Date().toISOString() }))], null, 2));
             return r;

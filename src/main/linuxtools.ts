@@ -166,9 +166,10 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
   let space: SpaceItem[] = [];
   const emptyFolder = (id: string, name: string, dir: string): ActionStep => ({
     id, name: `Delete ${name}`, admin: false, ok: `${name}: deleted.`, problem: `${name} could not be fully deleted.`,
-    action: async (write) => {
+    action: async (write, signal) => {
       let failed = 0;
       for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+        if (signal?.aborted) return { ok: false, note: 'Stopped part-way: what was deleted so far stays deleted, the rest is still there.' };
         try {
           fs.rmSync(path.join(dir, n), { recursive: true, force: true });
         } catch {
@@ -188,7 +189,7 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
     };
     add({ id: 'cache', name: 'App caches', detail: 'Temporary files apps rebuild by themselves, including thumbnails.', bytes: await du(path.join(home, '.cache')), preset: true, step: emptyFolder('space-cache', 'App caches', path.join(home, '.cache')) });
     const trash = path.join(home, '.local/share/Trash');
-    add({ id: 'trash', name: 'Trash', detail: 'Files already in the Trash.', bytes: (await du(path.join(trash, 'files'))) + (await du(path.join(trash, 'info'))), preset: false, confirm: 'Empties the Trash for good. Files in it can no longer be put back.', step: { ...emptyFolder('space-trash', 'Trash', path.join(trash, 'files')), action: async (w) => { await emptyFolder('x', 'Trash', path.join(trash, 'files')).action(w); return emptyFolder('x', 'Trash', path.join(trash, 'info')).action(w); } } });
+    add({ id: 'trash', name: 'Trash', detail: 'Files already in the Trash.', bytes: (await du(path.join(trash, 'files'))) + (await du(path.join(trash, 'info'))), preset: false, confirm: 'Empties the Trash for good. Files in it can no longer be put back.', step: { ...emptyFolder('space-trash', 'Trash', path.join(trash, 'files')), action: async (w, signal) => { const r = await emptyFolder('x', 'Trash', path.join(trash, 'files')).action(w, signal); return r.ok ? emptyFolder('x', 'Trash', path.join(trash, 'info')).action(w, signal) : r; } } });
     const pkgCache = (await has('apt-get')) ? ['/var/cache/apt/archives', 'apt-get clean'] : (await has('dnf')) ? ['/var/cache/dnf', 'dnf clean all'] : (await has('pacman')) ? ['/var/cache/pacman/pkg', 'paccache -rk1 2>/dev/null || pacman -Sc --noconfirm'] : (await has('zypper')) ? ['/var/cache/zypp', 'zypper clean --all'] : null;
     if (pkgCache) add({ id: 'pkgcache', name: 'Downloaded update files', detail: 'Copies of packages already installed. They download again if ever needed.', bytes: await du(pkgCache[0]), preset: true, step: cmd('space-pkgcache', 'Delete downloaded update files', pkgCache[1], 'Downloaded update files were deleted.', 'They could not be deleted.') });
     const jr = /(\d+(\.\d+)?)([KMGT])/.exec((await sh('journalctl --disk-usage 2>/dev/null')).out);

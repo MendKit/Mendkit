@@ -9,7 +9,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { loadCatalog } from '../engine/catalog';
-import { Engine } from '../engine/runner';
+import { Engine, friendlyFor } from '../engine/runner';
+import { REMOTE_ACT_SCRIPT, runRemoteAct, UNINSTALL_NOTES } from '../engine/remote';
 import { CommandDef } from '../engine/types';
 import { winSpaceCategories } from '../engine/wintools';
 import { forcesFromRegistry, policyConcerns, regRemoveArgs } from '../engine/browsers';
@@ -285,6 +286,52 @@ async function main() {
     console.log('old drive access: permissions saved first, and the grant taken back again (the folder is closed again)');
   } catch (e) {
     fail(`old drive access: ${(e as Error).message}`);
+  }
+
+  // Removing a remote-access program: the maker's uninstaller is waited for with everything it starts (it often
+  // hands over to a copy of itself and exits), but only up to a time limit, and Cancel stops the waiting. In both
+  // cases the uninstaller is left running, never ended half-way.
+  try {
+    parse('remote access job script', REMOTE_ACT_SCRIPT);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-un-'));
+    const fake = (name: string, seconds: number) => {
+      const done = path.join(dir, `${name}.done`);
+      const cmd = path.join(dir, `${name}.cmd`);
+      // Like an NSIS uninstaller: starts its real worker and exits at once.
+      fs.writeFileSync(cmd, `@echo off\r\nstart "" /b powershell.exe -NoProfile -Command "Start-Sleep ${seconds}; Set-Content -LiteralPath '${done}' done"\r\nexit /b 0\r\n`);
+      return { done, job: { action: 'uninstall', uninstall: [{ name, msi: '', quiet: cmd, command: cmd, silent: '' }] } };
+    };
+    const waitFor = async (f: string, s: number) => {
+      for (let i = 0; i < s && !fs.existsSync(f); i++) await new Promise((r) => setTimeout(r, 1000));
+      return fs.existsSync(f);
+    };
+    let out = '';
+    const w = (t: string) => (out += t);
+    // 1. Waited for until the worker it handed over to has finished.
+    const a = fake('Handover', 6);
+    let t0 = Date.now();
+    const ra = await runRemoteAct(a.job, w, undefined, dir, { silent: 60, interactive: 60 });
+    if (!ra.ok || !fs.existsSync(a.done) || Date.now() - t0 < 5000) throw new Error(`an uninstaller that hands over to another process was not waited for: ${JSON.stringify(ra)} after ${Date.now() - t0} ms: ${out}`);
+    // 2. A time limit: the step ends with a plain message, and the uninstaller carries on.
+    const b = fake('Slow Remote', 25);
+    out = '';
+    t0 = Date.now();
+    const rb = await runRemoteAct(b.job, w, undefined, dir, { silent: 4, interactive: 4 });
+    const sayB = friendlyFor({ id: 'u', name: 'u', description: '', exec: '', args: [], admin: true, friendly: { title: 'u', ok: '', problem: 'p', notes: UNINSTALL_NOTES } }, 'failed', out);
+    if (rb.ok || Date.now() - t0 > 20000 || !/^Slow Remote's uninstaller has not finished after 1 minute\. /.test(sayB.message) || !/taskbar/.test(sayB.message)) throw new Error(`the time limit did not end the wait with a clear message: ${JSON.stringify(rb)} ${sayB.message} after ${Date.now() - t0} ms: ${out}`);
+    if (!(await waitFor(b.done, 40))) throw new Error('the uninstaller was ended when the time limit passed');
+    // 3. Cancel: stops waiting at once, says the uninstaller was left to finish, and does not end it.
+    const c = fake('Cancelled Remote', 20);
+    out = '';
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 2000);
+    t0 = Date.now();
+    const rc = await runRemoteAct(c.job, w, ctl.signal, dir, { silent: 120, interactive: 120 });
+    if (rc.ok || Date.now() - t0 > 15000 || !/left to finish on its own/.test(rc.note ?? '')) throw new Error(`Cancel did not stop the wait plainly: ${JSON.stringify(rc)} after ${Date.now() - t0} ms: ${out}`);
+    if (!(await waitFor(c.done, 40))) throw new Error('Cancel ended the uninstaller part-way');
+    console.log('remote access removal: an uninstaller that hands over is waited for; the time limit and Cancel leave it running and say so');
+  } catch (e) {
+    fail(`remote access uninstall wait: ${(e as Error).message}`);
   }
 
   // The safety rules hold on Windows too (paths, the restore point gate, never overwriting).

@@ -112,16 +112,18 @@ $t=@(Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter) -n
       admin: false,
       ok: 'The chosen files were overwritten and deleted.',
       problem: 'Some files could not be erased.',
-      action: async (write) => {
+      action: async (write, signal) => {
         let last = 0;
         const r = await shredPaths(info.map((i) => i.path), (done) => {
           if (Date.now() - last < 1500) return;
           last = Date.now();
           write(`${total ? ((done.bytes / total) * 100).toFixed(1) : 100}%  ${done.files} files erased\n`);
-        }, () => stop);
+        }, () => stop || signal.aborted);
         for (const f of r.failed) write(`Could not erase ${f.file}: ${f.reason}\n`);
         write(`${r.erased} files (${gb(r.bytes)}) overwritten and deleted.\n`);
-        return { ok: !r.failed.length && !stop, note: r.failed.length ? `${r.erased} files were erased. ${r.failed.length} could not be erased; the full log lists them.` : `${r.erased} files (${gb(r.bytes)}) were overwritten with random data and deleted.` };
+        const halted = stop || signal.aborted;
+        if (halted) return { ok: false, note: `Stopped part-way: ${r.erased} files were erased, and the rest were not touched.` };
+        return { ok: !r.failed.length, note: r.failed.length ? `${r.erased} files were erased. ${r.failed.length} could not be erased; the full log lists them.` : `${r.erased} files (${gb(r.bytes)}) were overwritten with random data and deleted.` };
       },
     };
     const s = await engine.runSteps('secure-erase-files', 'Secure erase: files', 'command', [step], opts());
@@ -186,16 +188,16 @@ $t=@(Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter) -n
       admin: false,
       ok: 'The free space was overwritten. Files deleted earlier can no longer be recovered from it.',
       problem: 'The free space could not be overwritten.',
-      action: async (write) => {
+      action: async (write, signal) => {
         let last = 0;
         const max = Number(process.env.MENDKIT_TEST_WIPE_BYTES) || Infinity;
         const r = await wipeFreeSpace(t.dir, (w, total) => {
           if (Date.now() - last < 1500) return;
           last = Date.now();
           write(`${total ? ((w / total) * 100).toFixed(1) : 100}%  ${gb(w)} written\n`);
-        }, () => stop, undefined, max);
+        }, () => stop || signal.aborted, undefined, max);
         write(`${gb(r.written)} of free space overwritten with zeros.\n`);
-        return { ok: !stop, note: `${gb(r.written)} of free space was overwritten with zeros.` };
+        return { ok: !stop && !signal.aborted, note: `${gb(r.written)} of free space was overwritten with zeros.` };
       },
     };
     return engine.runSteps('wipe-free-space', 'Secure erase: free space', 'command', [step], opts());

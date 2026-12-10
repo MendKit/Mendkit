@@ -72,6 +72,40 @@ async function testRootShellStops(tmp: string): Promise<void> {
   console.log('root shell: Cancel and time limits stop admin steps, and the run carries on OK');
 }
 
+/** Cancel reaches built-in steps: a step that waits or loops is told, stops, and the run says what it left. */
+async function testActionCancel(tmp: string): Promise<void> {
+  const engine = new Engine({ platform: 'linux', manager: null, commands: new Map(), tools: [], recipes: [] }, tmp);
+  let ranAfter = false;
+  const waiting = {
+    id: 'wait', name: 'Wait for something', admin: false, ok: 'Done.', problem: 'Not done.',
+    action: async (_write: (t: string) => void, signal?: AbortSignal) => {
+      for (let i = 0; i < 100; i++) {
+        if (signal?.aborted) return { ok: false, note: 'The uninstaller was left running; scan again afterwards.' };
+        await sleep(100);
+      }
+      return { ok: true };
+    },
+  };
+  const after = { id: 'after', name: 'After', admin: false, ok: '', problem: '', action: async () => ((ranAfter = true), { ok: true }) };
+  const t0 = Date.now();
+  setTimeout(() => engine.cancel(), 800);
+  const sum = await engine.runActions('x', 'x', 'recipe', [waiting, after], { elevated: false });
+  const took = Date.now() - t0;
+  assert(took < 5000 && sum.steps[0].status === 'cancelled' && sum.outcome === 'cancelled' && !ranAfter, `Cancel did not reach a built-in step: ${sum.steps[0]?.status} after ${took} ms, later step ran: ${ranAfter}`);
+  // What the step left behind is told to the technician, not just "cancelled".
+  assert(/left running/.test(sum.steps[0].friendly.message) && sum.steps[0].friendly.level === 'attention', `a cancelled step did not say what it left: ${sum.steps[0].friendly.message}`);
+  // The Free up space step stops between items when cancelled.
+  const { winSpaceCategories } = require('../engine/wintools');
+  const temp = fs.mkdtempSync(path.join(tmp, 'cancel-temp-'));
+  for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(temp, `f${i}.tmp`), 'x');
+  backdate(temp, 2);
+  const ctl = new AbortController();
+  ctl.abort();
+  const r = await winSpaceCategories({ local: path.join(tmp, 'none'), temp }).find((c: { id: string }) => c.id === 'user-temp').step.action(() => undefined, ctl.signal);
+  assert(!r.ok && fs.readdirSync(temp).length === 5, `a cancelled clean-up carried on: ${JSON.stringify(r)}, ${fs.readdirSync(temp).length} left`);
+  console.log('built-in steps: Cancel reaches them, they stop and say what they left OK');
+}
+
 /** A log folder that cannot be written (full drive) must not crash the run. */
 async function testLogFailure(): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-nolog-'));
@@ -445,7 +479,7 @@ async function testTempKeepsSelf(defs: string, tmp: string): Promise<void> {
   // Temporary files from the last day are always kept, so these are made two days old: only the portable folder rule can save it.
   backdate(temp, 2);
   const step = winSpaceCategories({ local: path.join(tmp, 'no-such'), temp, keep: self }).find((c: { id: string }) => c.id === 'user-temp').step;
-  await step.action(() => undefined);
+  await step.action(() => undefined, new AbortController().signal);
   assert(fs.existsSync(path.join(self, 'resources', 'windows-startup.ps1')), 'clearing temporary files deleted the running portable MendKit');
   assert(!fs.existsSync(path.join(temp, 'junk')) && !fs.existsSync(path.join(temp, 'b.tmp')), 'temporary files were not cleared');
 
@@ -477,6 +511,7 @@ export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
     ['temp clean-up', () => testTempKeepsSelf(defs, tmp)],
     ['erase', () => testWipeGuards(tmp)],
     ['log', () => testLogFailure()],
+    ['cancel', () => testActionCancel(tmp)],
     ['backup', () => testBackupKeeps(tmp)],
     ['migration', () => testMigrateKeeps(tmp)],
     ['names', () => testOddNames(tmp)],

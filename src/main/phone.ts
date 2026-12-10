@@ -88,12 +88,14 @@ export function registerPhone(ctx: { engine: Engine; getWin: () => BrowserWindow
         ok: 'The photos and videos were copied.',
         problem: 'Some photos and videos could not be copied.',
         notes,
-        action: async (write) => {
+        action: async (write, signal) => {
           const media = listMedia(p.root, p.folders);
           const plan = copyPlan(media, folder);
           write(`Found ${media.length} photos and videos; ${plan.length} are new.\n`);
           let failed = 0;
           for (const [n, c] of plan.entries()) {
+            // Each photo is copied whole or not at all, so stopping between them leaves nothing half-copied.
+            if (signal?.aborted) return { ok: false, note: `Stopped after ${n} of ${plan.length} new photos and videos. Run it again to copy the rest.` };
             try {
               fs.mkdirSync(path.dirname(c.to), { recursive: true });
               await fs.promises.copyFile(path.join(p.root, c.from), c.to);
