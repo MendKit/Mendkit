@@ -58,7 +58,8 @@ async function walkerAndFiles(tmp: string): Promise<void> {
   const docs = path.join(tmp, 'Documents');
   const pics = path.join(tmp, 'Pictures');
   // Odd names: accents written the Mac way, emoji, quotes, percent and hash signs, a leading dash, a very long name.
-  const odd = ['Re\u0301sume\u0301.docx', 'Taxes 2024 #1 & 50%.pdf', "Ann's \"notes\".txt", '-leading dash.txt', 'emoji \u{1F600} photo.jpg', `${'long name '.repeat(20).trim()}.txt`];
+  // Windows cannot hold " in a name; the other systems can.
+  const odd = ['Re\u0301sume\u0301.docx', 'Taxes 2024 #1 & 50%.pdf', win ? "Ann's notes; (draft) [v2].txt" : "Ann's \"notes\".txt", '-leading dash.txt', 'emoji \u{1F600} photo.jpg', `${'long name '.repeat(20).trim()}.txt`];
   for (const n of odd) write(docs, n, `content of ${n}`);
   write(docs, 'Work/Report.docx', 'report');
   write(docs, 'Work/Deep/a/b/c/d/e.txt', 'deep');
@@ -514,7 +515,8 @@ export async function jobsTests(root: string): Promise<void> {
     screens(root);
     console.log('job screens: no passwords read, other accounts\' folders found, every call wired, questions before replacing or deleting, files never replaced OK');
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // Windows can keep a file that was just read open a moment longer.
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 

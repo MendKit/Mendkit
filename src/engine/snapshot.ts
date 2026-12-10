@@ -13,6 +13,9 @@ import * as zlib from 'zlib';
 export type SecurityKey = 'firewall' | 'antivirus' | 'encryption' | 'autoLogin' | 'activated' | 'gatekeeper' | 'sip';
 
 /** How each security setting is named, and which value is the safe one. */
+/** The name without its explanation in brackets, for a sentence under a title that already has it. */
+export const shortName = (key: SecurityKey): string => SECURITY[key].name.replace(/ \(.*\)$/, '');
+
 export const SECURITY: Record<SecurityKey, { name: string; good: boolean }> = {
   firewall: { name: 'The firewall', good: true },
   antivirus: { name: 'Antivirus protection', good: true },
@@ -408,10 +411,10 @@ export function compareSnapshots(before: MachineSnapshot, after: MachineSnapshot
     const b = before.security[key];
     const a = after.security[key];
     if (typeof a !== 'boolean' || typeof b !== 'boolean' || a === b) continue;
-    const sec = SECURITY[key];
-    if (a === sec.good) add({ id: `security-${key}`, level: 'good', title: sec.name, message: `${sec.name} ${key === 'autoLogin' ? 'is off now' : key === 'activated' ? 'is done now' : 'is on now'} (it was ${key === 'autoLogin' ? 'on' : key === 'activated' ? 'not activated' : 'off'} ${atFirst}).` });
+    const sec = { ...SECURITY[key], short: shortName(key) };
+    if (a === sec.good) add({ id: `security-${key}`, level: 'good', title: sec.name, message: `${sec.short} ${key === 'autoLogin' ? 'is off now' : key === 'activated' ? 'is done now' : 'is on now'} (it was ${key === 'autoLogin' ? 'on' : key === 'activated' ? 'not activated' : 'off'} ${atFirst}).` });
     else if (key === 'autoLogin') add({ id: `security-${key}`, level: 'problem', title: sec.name, message: `Automatic sign-in was turned on since ${since}, so anyone who turns the computer on gets in.${tech ? ' Turn it off unless the customer asked for it.' : ''}` });
-    else add({ id: `security-${key}`, level: 'problem', title: sec.name, message: `${sec.name} was ${key === 'activated' ? 'done' : 'on'} ${atFirst} and is ${key === 'activated' ? 'not' : 'off'} now.${tech ? ' Put it back before handing the computer back.' : owner ? ' Turn it back on, or ask whoever worked on the computer why it is off.' : ''}` });
+    else add({ id: `security-${key}`, level: 'problem', title: sec.name, message: `${sec.short} was ${key === 'activated' ? 'done' : 'on'} ${atFirst} and is ${key === 'activated' ? 'not' : 'off'} now.${tech ? ' Put it back before handing the computer back.' : owner ? ' Turn it back on, or ask whoever worked on the computer why it is off.' : ''}` });
   }
 
   if (before.driveHealthy === true && after.driveHealthy === false) add({ id: 'drive', level: 'problem', title: 'Drive health', message: `The drive was healthy ${atFirst} and reports a problem now.${tech ? " Back up the customer's files and plan a replacement." : ' Back up your files now.'}` });

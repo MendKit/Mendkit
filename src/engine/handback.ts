@@ -3,7 +3,7 @@
  * the customer takes home. The facts come from src/main/jobprobe.ts (all read-only); this file only turns
  * them into plain-language results and the report's HTML, so both can be tested anywhere.
  */
-import { Change, compareSnapshots, FileComparison, MachineSnapshot, SECURITY, SecurityKey } from './snapshot';
+import { Change, compareSnapshots, FileComparison, MachineSnapshot, SECURITY, SecurityKey, shortName } from './snapshot';
 
 export interface HandbackFacts {
   platform: string;
@@ -59,26 +59,26 @@ function securityChecks(platform: string, before: MachineSnapshot | null, after:
   for (const key of keys) {
     const now = after.security[key];
     const was = before?.security[key];
-    const s = SECURITY[key];
+    const s = { ...SECURITY[key], name: shortName(key), title: SECURITY[key].name };
     if (typeof now !== 'boolean') continue;
     if (now === s.good) {
       const text = key === 'autoLogin' ? 'Automatic sign-in is off: the computer asks for the password.' : key === 'activated' ? 'Windows is activated.' : `${s.name} is on.`;
-      add({ id: key, level: 'good', title: s.name, message: text, report: text });
+      add({ id: key, level: 'good', title: s.title, message: text, report: text });
       continue;
     }
     const changed = typeof was === 'boolean' && was === s.good;
     if (key === 'autoLogin') {
       add(changed
-        ? { id: key, level: 'problem', title: s.name, message: 'Automatic sign-in was turned on during the repair. Turn it off so the computer asks for the password again, unless the customer asked for it.', report: 'Automatic sign-in is on: the computer starts without asking for a password.' }
-        : { id: key, level: 'attention', title: s.name, message: `Automatic sign-in is on, so anyone who turns the computer on gets in${was === true ? ' (it was on at check-in too)' : ''}. Ask the customer whether they want it.`, report: `Automatic sign-in is on${was === true ? ', as it was when the computer came in' : ''}: the computer starts without asking for a password.` });
+        ? { id: key, level: 'problem', title: s.title, message: 'Automatic sign-in was turned on during the repair. Turn it off so the computer asks for the password again, unless the customer asked for it.', report: 'Automatic sign-in is on: the computer starts without asking for a password.' }
+        : { id: key, level: 'attention', title: s.title, message: `Automatic sign-in is on, so anyone who turns the computer on gets in${was === true ? ' (it was on at check-in too)' : ''}. Ask the customer whether they want it.`, report: `Automatic sign-in is on${was === true ? ', as it was when the computer came in' : ''}: the computer starts without asking for a password.` });
     } else if (key === 'encryption') {
       add(changed
-        ? { id: key, level: 'problem', title: s.name, message: 'The drive was encrypted at check-in and is not now. Turn encryption back on, and give the customer the new recovery key.', report: 'The drive was encrypted when the computer came in and is not encrypted now.' }
-        : { id: key, level: 'info', title: s.name, message: `The drive is not encrypted${was === false ? ', as at check-in' : ''}. Mention it to the customer if the computer is a laptop.`, report: 'The drive is not encrypted. Encryption protects your files if the computer is lost or stolen.' });
+        ? { id: key, level: 'problem', title: s.title, message: 'The drive was encrypted at check-in and is not now. Turn encryption back on, and give the customer the new recovery key.', report: 'The drive was encrypted when the computer came in and is not encrypted now.' }
+        : { id: key, level: 'info', title: s.title, message: `The drive is not encrypted${was === false ? ', as at check-in' : ''}. Mention it to the customer if the computer is a laptop.`, report: 'The drive is not encrypted. Encryption protects your files if the computer is lost or stolen.' });
     } else if (key === 'activated') {
-      add({ id: key, level: changed ? 'problem' : 'attention', title: s.name, message: changed ? 'Windows was activated at check-in and is not now. Activate it again (Settings, System, Activation) before handing it back; a hardware change can cause this.' : 'Windows is not activated. Check Settings, System, Activation, and tell the customer.', report: 'Windows is not activated. Settings, System, Activation shows why.' });
+      add({ id: key, level: changed ? 'problem' : 'attention', title: s.title, message: changed ? 'Windows was activated at check-in and is not now. Activate it again (Settings, System, Activation) before handing it back; a hardware change can cause this.' : 'Windows is not activated. Check Settings, System, Activation, and tell the customer.', report: 'Windows is not activated. Settings, System, Activation shows why.' });
     } else {
-      add({ id: key, level: changed ? 'problem' : 'attention', title: s.name, message: changed ? `${s.name} was on at check-in and is off now. Turn it back on before handing the computer back.` : `${s.name} is off${was === false ? ' (it was off at check-in too)' : ''}. Turn it on unless the customer has a reason to keep it off.`, report: `${s.name} is off${was === false ? ', as it was when the computer came in' : ''}.` });
+      add({ id: key, level: changed ? 'problem' : 'attention', title: s.title, message: changed ? `${s.name} was on at check-in and is off now. Turn it back on before handing the computer back.` : `${s.name} is off${was === false ? ' (it was off at check-in too)' : ''}. Turn it on unless the customer has a reason to keep it off.`, report: `${s.name} is off${was === false ? ', as it was when the computer came in' : ''}.` });
     }
   }
 }

@@ -58,7 +58,7 @@ try { $admins=@(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | For
   $admins=@(([ADSI]"WinNT://$env:COMPUTERNAME/$g,group").psbase.Invoke('Members') | ForEach-Object { [string]$_.GetType().InvokeMember('Name','GetProperty',$null,$_,$null) })
 }
 $printers=@(Get-Printer | ForEach-Object { [string]$_.Name })
-$devices=@(Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -notin 0,45 } | ForEach-Object { '{0} (code {1})' -f $_.Name, $_.ConfigManagerErrorCode })
+$devices=@(Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -notin 0,45 } | ForEach-Object { '{0} (code {1})' -f $(if ($_.Name) { $_.Name } elseif ($_.Description) { $_.Description } else { $_.PNPDeviceID }), $_.ConfigManagerErrorCode })
 $av=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct)
 $avOn=$null
 if ($av.Count) { $avOn=[bool](@($av | Where-Object { (([int]$_.productState -shr 12) -band 0xF) -eq 1 }).Count) }
