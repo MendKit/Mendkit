@@ -647,6 +647,12 @@ export function installedTools(tools: ToolDef[], manager: PackageManager, output
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /**
+ * Shell functions for the root shell's watcher: `__mk_tree PID` prints every program PID started, and the ones
+ * those started, found with pgrep or, where pgrep is not installed, from /proc.
+ */
+export const CHILD_TREE_SH = `__mk_proc() { w=$1; for s in /proc/[0-9]*/stat; do l=$(cat "$s" 2>/dev/null) || continue; r=\${l##*") "}; set -- $r; [ "$2" = "$w" ] && { s=\${s#/proc/}; echo "\${s%/stat}"; }; done; }; __mk_tree() { for p in $(pgrep -P "$1" 2>/dev/null || __mk_proc "$1"); do echo "$p"; __mk_tree "$p"; done; }`;
+
+/**
  * One root shell for the length of a run on macOS and Linux, so the user is asked for their
  * password once instead of once per step. Only catalog command lines are ever written to it.
  */
@@ -718,8 +724,7 @@ export class PrivilegedShell {
       // them), and gives them ten seconds to tidy up before ending them for good. The programs are found with
       // pgrep, or from /proc where pgrep is not installed (minimal Linux systems without procps).
       const f = shq(stop);
-      const kids = `__mk_proc() { w=$1; for s in /proc/[0-9]*/stat; do l=$(cat "$s" 2>/dev/null) || continue; r=\${l##*") "}; set -- $r; [ "$2" = "$w" ] && { s=\${s#/proc/}; echo "\${s%/stat}"; }; done; }; __mk_tree() { for p in $(pgrep -P "$1" 2>/dev/null || __mk_proc "$1"); do echo "$p"; __mk_tree "$p"; done; }`;
-      const watcher = `( ${kids}; while kill -0 $__mk 2>/dev/null; do if [ -e ${f} ]; then c=$(__mk_tree $__mk); kill -TERM $__mk 2>/dev/null; sleep 1; [ -n "$c" ] && kill -TERM $c 2>/dev/null; n=0; while kill -0 $__mk 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; [ -n "$c" ] && kill -KILL $c 2>/dev/null; kill -KILL $__mk 2>/dev/null; break; fi; sleep 1; done ) </dev/null >/dev/null 2>&1 &`;
+      const watcher = `( ${CHILD_TREE_SH}; while kill -0 $__mk 2>/dev/null; do if [ -e ${f} ]; then c=$(__mk_tree $__mk); kill -TERM $__mk 2>/dev/null; sleep 1; [ -n "$c" ] && kill -TERM $c 2>/dev/null; n=0; while kill -0 $__mk 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; [ -n "$c" ] && kill -KILL $c 2>/dev/null; kill -KILL $__mk 2>/dev/null; break; fi; sleep 1; done ) </dev/null >/dev/null 2>&1 &`;
       this.child.stdin?.write(`${line} </dev/null 2>&1 &\n__mk=$!\n${watcher}\nwait $__mk; printf '\\n${this.marker} %d\\n' $?\n`);
     }
     const re = new RegExp(`\\n?${this.marker} (\\d+)\\n`);

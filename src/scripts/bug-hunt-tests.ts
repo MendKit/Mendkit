@@ -74,6 +74,24 @@ async function testRootShellStops(tmp: string): Promise<void> {
   if (process.platform === 'linux') {
     const bin = fs.mkdtempSync(path.join(tmp, 'nopgrep-'));
     for (const t of ['sh', 'sleep', 'cat']) fs.symlinkSync(spawnSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim(), path.join(bin, t));
+    // The watcher's own search, on its own first: a program with two children, one of which has a child.
+    {
+      const { CHILD_TREE_SH } = require('../engine/runner');
+      const parent = spawn('sh', ['-c', 'sleep 30 & sh -c "sleep 31 & wait" & wait'], { stdio: 'ignore', env: { PATH: bin } });
+      await sleep(700);
+      const found = spawnSync('sh', ['-c', `${CHILD_TREE_SH}; __mk_tree ${parent.pid}`], { encoding: 'utf8', env: { PATH: bin } });
+      const list = found.stdout.split(/\s+/).filter(Boolean);
+      const ps = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n)).map((n) => {
+        try {
+          return fs.readFileSync(`/proc/${n}/stat`, 'utf8').trim();
+        } catch {
+          return '';
+        }
+      }).filter((l) => /\((sh|sleep|dash|bash)\)/.test(l));
+      for (const p of list) try { process.kill(Number(p), 'SIGKILL'); } catch { /* gone */ }
+      parent.kill('SIGKILL');
+      assert(list.length === 3, `without pgrep, the programs started by pid ${parent.pid} were not all found: ${JSON.stringify(found.stdout)} ${found.stderr} / processes: ${ps.join(' | ')}`);
+    }
     const pids = path.join(tmp, 'tree.pids');
     const tree = new Map<string, CommandDef>([['tree', cmd('tree', `sleep 61 & echo $! >> '${pids}'; sh -c "sleep 62 & echo \\$! >> '${pids}'; wait" & wait`)]]);
     const eng = new Engine({ platform: 'linux', manager: null, commands: tree, tools: [], recipes: [] }, tmp, () => spawn('sh', ['-s'], { stdio: 'pipe', env: { PATH: bin } }));
