@@ -17,7 +17,7 @@
       <span>MendKit</span>
     </div>
     <input type="search" id="globalSearch" class="text" placeholder="Search everything" aria-label="Search all of MendKit (Ctrl+K)" title="Search all of MendKit (Ctrl+K)">
-    <nav id="nav"></nav>
+    <nav id="nav" aria-label="Screens"></nav>
     <div class="rail-foot">
       <label class="switch"><input type="checkbox" id="techToggle"> Technician mode</label>
       <div id="adminBadge" class="badge"></div>
@@ -28,11 +28,12 @@
   </aside>
   <main>
     <section id="view"><p class="lead">Starting MendKit...</p></section>
-    <section id="console">
+    <section id="console" aria-label="Progress and output">
       <header>
         <span id="runStatus">Ready</span>
         <div id="bar" hidden><div id="barFill"></div></div>
         <span id="pct"></span>
+        <button id="outToggle" class="ghost" type="button" aria-controls="output">Hide output</button>
         <button id="cancelBtn" class="ghost" hidden>Cancel</button>
       </header>
       <ol id="stepList"></ol>
