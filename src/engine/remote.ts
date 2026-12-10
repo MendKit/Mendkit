@@ -86,6 +86,91 @@ export function matchScan(raw: RawScan, defs: RemoteToolDef[]): RemoteFinding[] 
   return out;
 }
 
+/** True for a file that runs as a program on macOS or Linux: executable, and a compiled program or a script. */
+function isProgramFile(file: string, st: fs.Stats): boolean {
+  if (!st.isFile() || !(st.mode & 0o111) || st.size < 4) return false;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const head = Buffer.alloc(4);
+      fs.readSync(fd, head, 0, 4, 0);
+      // An executable bit alone proves nothing (every file copied from a FAT USB stick has one): it must be an
+      // ELF program or a script with a #! line.
+      return head.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) || (head[0] === 0x23 && head[1] === 0x21);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loose copies of remote-access programs on macOS or Linux: real program files and folders only, never a
+ * person's own files that happen to carry a product's name ("TeamViewer invoices" on the Desktop).
+ * - A downloaded installer or self-contained program (.AppImage, .run, .deb, .rpm) named after a product.
+ * - A program file (ELF or #! script, executable) named after a product.
+ * - A folder named after a product directly inside a system install folder (`system`, such as /opt).
+ * - A folder named after a product in the person's own folders only when it holds a program file named after
+ *   the same product (an unpacked download, such as teamviewer/tv_bin/TeamViewer).
+ * Archives (.tar.gz) and documents are never listed: they cannot run.
+ */
+export function findLoosePrograms(defs: RemoteToolDef[], user: string[], system: string[] = [], depth = 3): string[] {
+  const fragments = defs.filter((d) => !d.builtin).flatMap((d) => d.match);
+  const named = (n: string) => {
+    const l = n.toLowerCase();
+    return fragments.filter((m) => l.includes(m));
+  };
+  const holdsProgram = (dir: string, frags: string[], left: number): boolean => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isFile() && frags.some((m) => e.name.toLowerCase().includes(m))) {
+        try {
+          if (isProgramFile(p, fs.statSync(p))) return true;
+        } catch {
+          /* gone */
+        }
+      } else if (e.isDirectory() && left > 1 && holdsProgram(p, frags, left - 1)) return true;
+    }
+    return false;
+  };
+  const out: string[] = [];
+  const visit = (dir: string, level: number, sys: boolean) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      const frags = named(e.name);
+      if (e.isDirectory()) {
+        if (frags.length && ((sys && level === 1) || holdsProgram(p, frags, depth))) out.push(p);
+        else if (level < depth) visit(p, level + 1, sys);
+      } else if (e.isFile() && frags.length) {
+        if (/\.(appimage|run|deb|rpm)$/i.test(e.name)) out.push(p);
+        else {
+          try {
+            if (isProgramFile(p, fs.statSync(p))) out.push(p);
+          } catch {
+            /* gone */
+          }
+        }
+      }
+    }
+  };
+  for (const r of user) visit(r, 1, false);
+  for (const r of system) visit(r, 1, true);
+  return out;
+}
+
 export interface RemovalPlan {
   pids: number[];
   services: string[];

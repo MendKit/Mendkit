@@ -4,7 +4,7 @@ import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { exePatterns, loadRemoteTools, matchScan, RawScan, RemoteFinding, removalPlan } from '../engine/remote';
+import { exePatterns, findLoosePrograms, loadRemoteTools, matchScan, RawScan, RemoteFinding, RemoteToolDef, removalPlan } from '../engine/remote';
 import { ActionStep, Engine } from '../engine/runner';
 import { CommandDef } from '../engine/types';
 import { isElevated } from './system';
@@ -82,7 +82,7 @@ async function scanWindows(patterns: string[]): Promise<RawScan> {
 }
 
 /** macOS and Linux: running programs and installed app names only. */
-async function scanPosix(): Promise<RawScan> {
+async function scanPosix(defs: RemoteToolDef[]): Promise<RawScan> {
   const ps = await new Promise<string>((resolve) => execFile('ps', ['-axo', 'pid=,comm='], { timeout: 20000, maxBuffer: 8 * 1024 * 1024 }, (_e, out) => resolve(String(out))));
   const processes = ps
     .split('\n')
@@ -112,9 +112,8 @@ async function scanPosix(): Promise<RawScan> {
     const [name, state] = l.trim().split(/\s+/);
     if (name) services.push({ Name: name, DisplayName: name, PathName: '', State: state, StartMode: state === 'enabled' ? 'Auto' : state });
   }
-  const files: string[] = [];
-  const roots = ['Downloads', 'Desktop', 'Applications', '.local/bin'].map((d) => path.join(os.homedir(), d)).concat(['/opt']);
-  for (const l of (await sh(`find ${roots.map((r) => `'${r}'`).join(' ')} -maxdepth 3 \\( -iname '*.AppImage' -o -iname '*.run' -o -iname '*.deb' -o -iname '*.rpm' -o -iname '*.tar.gz' -o -type d \\) 2>/dev/null`)).split('\n')) if (l) files.push(l);
+  // Loose copies: real program files and folders only, so a folder such as "TeamViewer invoices" is never taken for one.
+  const files = findLoosePrograms(defs, ['Downloads', 'Desktop', 'Applications', '.local/bin'].map((d) => path.join(os.homedir(), d)), ['/opt']);
   return { programs, processes, services, files };
 }
 
@@ -153,7 +152,7 @@ export function registerRemoteAudit(engine: Engine): void {
   let last: RemoteFinding[] = [];
 
   ipcMain.handle('remote-scan', async () => {
-    const raw = process.platform === 'win32' ? await scanWindows(exePatterns(defs)) : await scanPosix();
+    const raw = process.platform === 'win32' ? await scanWindows(exePatterns(defs)) : await scanPosix(defs);
     last = matchScan(raw, defs);
     return { findings: last, canRemove: process.platform === 'win32' || process.platform === 'linux', elevated: isElevated(), known: defs.length };
   });

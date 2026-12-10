@@ -285,6 +285,49 @@ async function testSameSizeDifferent(tmp: string): Promise<void> {
   console.log('same size, different content: restore, old drive and migration keep both, and a repeat copies nothing OK');
 }
 
+/** The Linux remote-access audit lists real program copies only, never a person's folder named after a product. */
+function testRemoteLooseCopies(defs: string, tmp: string): void {
+  if (process.platform === 'win32') return; // the search is for Mac and Linux program files
+  const { findLoosePrograms, loadRemoteTools, matchScan } = require('../engine/remote');
+  const tools = loadRemoteTools(defs);
+  const home = fs.mkdtempSync(path.join(tmp, 'home-'));
+  const opt = fs.mkdtempSync(path.join(tmp, 'opt-'));
+  const put = (p: string, content: string | Buffer, mode = 0o644) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, content);
+    fs.chmodSync(p, mode);
+  };
+  const elf = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(60)]);
+  // The person's own things: an invoices folder (its files copied from a USB stick, so marked executable),
+  // notes and an archive that only carry a product's name.
+  const invoices = path.join(home, 'Desktop', 'TeamViewer invoices');
+  put(path.join(invoices, 'invoice 2024-03.pdf'), '%PDF-1.7 invoice', 0o755);
+  put(path.join(invoices, 'teamviewer_setup.exe'), 'MZ not a Linux program', 0o755);
+  put(path.join(home, 'Desktop', 'AnyDesk notes.txt'), 'call back on Monday');
+  put(path.join(home, 'Downloads', 'RustDesk invoice.tar.gz'), 'archive');
+  put(path.join(home, 'Downloads', 'Projects', 'anydesk-report', 'summary.odt'), 'a document');
+  // Real program copies.
+  put(path.join(home, 'Downloads', 'teamviewer', 'teamviewer'), '#!/bin/sh\nexec tv_bin/TeamViewer\n', 0o755);
+  put(path.join(home, 'Downloads', 'teamviewer', 'tv_bin', 'TeamViewer'), elf, 0o755);
+  put(path.join(home, 'Downloads', 'RustDesk-1.2.3-x86_64.AppImage'), elf, 0o755);
+  put(path.join(home, 'Downloads', 'anydesk_6.3.0-1_amd64.deb'), '!<arch>\n');
+  put(path.join(home, '.local', 'bin', 'anydesk'), elf, 0o755);
+  put(path.join(opt, 'splashtop-business', 'config.json'), '{}');
+  const found: string[] = findLoosePrograms(tools, ['Downloads', 'Desktop', 'Applications', '.local/bin'].map((d) => path.join(home, d)), [opt]);
+  const rel = found.map((f) => path.relative(tmp, f)).sort();
+  for (const mine of [invoices, path.join(home, 'Desktop', 'AnyDesk notes.txt'), path.join(home, 'Downloads', 'RustDesk invoice.tar.gz'), path.join(home, 'Downloads', 'Projects', 'anydesk-report')]) {
+    assert(!found.some((f) => f === mine || f.startsWith(mine + path.sep)), `a person's own file or folder was taken for a remote access program: ${path.relative(tmp, mine)} (found ${rel.join(', ')})`);
+  }
+  for (const prog of [path.join(home, 'Downloads', 'teamviewer'), path.join(home, 'Downloads', 'RustDesk-1.2.3-x86_64.AppImage'), path.join(home, 'Downloads', 'anydesk_6.3.0-1_amd64.deb'), path.join(home, '.local', 'bin', 'anydesk'), path.join(opt, 'splashtop-business')]) {
+    assert(found.includes(prog), `a real program copy was missed: ${path.relative(tmp, prog)} (found ${rel.join(', ')})`);
+  }
+  // And through the matching the Remove button acts on: the invoices folder is in no finding's list of files.
+  const findings = matchScan({ programs: [], processes: [], services: [], files: found }, tools);
+  assert(!findings.some((f: { files: string[] }) => f.files.some((x) => x.startsWith(invoices))), 'the invoices folder would be moved to quarantine');
+  assert(findings.find((f: { id: string }) => f.id === 'teamviewer')?.files.length === 1, `TeamViewer's unpacked copy not listed: ${JSON.stringify(findings.map((f: { id: string; files: string[] }) => [f.id, f.files.length]))}`);
+  console.log('remote audit: a folder named "TeamViewer invoices" is left alone, real program copies are listed OK');
+}
+
 /** A transfer must end, not hang, when the other computer goes away while this one is waiting to send. */
 async function testChannelClose(): Promise<void> {
   const { Channel } = require('../engine/migrate');
@@ -438,6 +481,7 @@ export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
     ['migration', () => testMigrateKeeps(tmp)],
     ['names', () => testOddNames(tmp)],
     ['same size', () => testSameSizeDifferent(tmp)],
+    ['remote audit', () => testRemoteLooseCopies(defs, tmp)],
     ['channel', () => testChannelClose()],
     ['root shell', () => testRootShellStops(tmp)],
   ];
