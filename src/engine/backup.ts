@@ -2,7 +2,9 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { countApps } from './apps';
-import { ItemSpec, MigrateEvent, MigrateSummary, safeTarget, ScannedItem, scanItems, walk } from './migrate';
+import { freeTarget, hashFile, ItemSpec, localRel, MigrateEvent, MigrateSummary, nameRefused, reason, safeTarget, ScannedItem, scanItems, settle, walk, windowsRel } from './migrate';
+
+export { freeTarget, hashFile } from './migrate';
 
 /**
  * Backup to, and restore from, a folder on an external drive.
@@ -12,6 +14,9 @@ import { ItemSpec, MigrateEvent, MigrateSummary, safeTarget, ScannedItem, scanIt
  *   index.jsonl     one line per file with its size, date and SHA-256
  *   files/<item>/…  the files themselves
  * It is not encrypted. Restore checks every file against the index, so damage on the drive is caught.
+ * Files are stored under names any drive can hold (backup drives are often exFAT): a Mac's "Invoice 1:2.pdf"
+ * is stored as "Invoice 1：2.pdf", and the index keeps the real name, which a restore onto a Mac or Linux
+ * computer gives back.
  */
 
 const CHUNK = 1024 * 1024;
@@ -28,7 +33,10 @@ export interface BackupManifest {
 
 interface IndexLine {
   item: string;
+  /** The file's own name and folder under the item, as on the computer it came from. */
   rel: string;
+  /** Where it is stored under files/<item>/, when that differs from rel. */
+  stored?: string;
   size: number;
   mtime: number;
   sha256: string;
@@ -39,8 +47,12 @@ export interface JobHandle {
   cancel(): void;
 }
 
-/** Copies one file through a temporary name, returning its SHA-256. */
-async function copyHashed(src: string, dst: string, shouldStop: () => boolean, onBytes: (n: number) => void): Promise<string> {
+/**
+ * Copies one file to `dst` through a temporary name, returning its SHA-256. With `keep` set, a file that appeared
+ * at `dst` meanwhile is never replaced (the copy goes to the next free "(keep N)" name) and the place used is
+ * returned; without it (MendKit's own backup copies) the older copy is replaced.
+ */
+async function copyHashed(src: string, dst: string, shouldStop: () => boolean, onBytes: (n: number) => void, keep?: string): Promise<{ sha256: string; to: string }> {
   await fs.promises.mkdir(path.dirname(dst), { recursive: true });
   const part = `${dst}.mendkit-part`;
   const hash = crypto.createHash('sha256');
@@ -61,9 +73,11 @@ async function copyHashed(src: string, dst: string, shouldStop: () => boolean, o
     await output.close();
     output = null;
     const st = await input.stat();
-    await fs.promises.rename(part, dst);
-    await fs.promises.utimes(dst, st.mtime, st.mtime);
-    return hash.digest('hex');
+    let to = dst;
+    if (keep) to = await settle(part, dst, keep, st.size);
+    else await fs.promises.rename(part, dst);
+    await fs.promises.utimes(to, st.mtime, st.mtime);
+    return { sha256: hash.digest('hex'), to };
   } catch (err) {
     await output?.close().catch(() => undefined);
     await fs.promises.unlink(part).catch(() => undefined);
@@ -73,38 +87,8 @@ async function copyHashed(src: string, dst: string, shouldStop: () => boolean, o
   }
 }
 
-/**
- * Where an arriving file goes without ever replacing a different file: its own name if that is free (or
- * already holds a file of the same size), else "name (restored)", "name (restored 2)" and so on.
- * `exists` is true when the file at `target` is already the same size and needs no copy.
- */
-export function freeTarget(target: string, size: number, suffix: string): { target: string; exists: boolean } {
-  const sameSize = (p: string): boolean | null => {
-    try {
-      return fs.statSync(p).size === size;
-    } catch {
-      return null;
-    }
-  };
-  const first = sameSize(target);
-  if (first !== false) return { target, exists: first === true };
-  const ext = path.extname(target);
-  const stem = target.slice(0, target.length - ext.length);
-  for (let n = 1; n < 10000; n++) {
-    const alt = `${stem} (${suffix}${n === 1 ? '' : ` ${n}`})${ext}`;
-    const st = sameSize(alt);
-    if (st !== false) return { target: alt, exists: st === true };
-  }
-  throw new Error('Too many copies of this file are already here');
-}
-
-function reason(err: unknown): string {
-  const code = (err as NodeJS.ErrnoException).code;
-  if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') return 'The file is open in another program or is protected';
-  if (code === 'ENOSPC') return 'The drive is full';
-  if (code === 'EFBIG') return 'The file is too big for this drive (FAT32 drives stop at 4 GB per file)';
-  return (err as Error).message;
-}
+/** Where a file is stored in the backup, under files/<item>/. */
+const storedRel = (e: IndexLine): string => e.stored ?? e.rel;
 
 function readIndex(file: string): Map<string, IndexLine> {
   const map = new Map<string, IndexLine>();
@@ -158,6 +142,20 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
     const appsListed = countApps(opts.apps);
     const summary: MigrateSummary = { role: 'backup', peer: opts.dir, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed, cancelled: false };
     const { state, emit } = progressor(opts.onEvent, totalBytes, totalFiles);
+    // Where each file is stored in the backup, so two names that the backup drive would see as one ("A.txt" and
+    // "a.txt" on an exFAT drive, or "a:b" and "a：b") never share a place.
+    const taken = new Map<string, string>();
+    const place = (item: string, rel: string) => `${item}/${rel}`.toLowerCase();
+    for (const [key, e] of next) taken.set(place(e.item, storedRel(e)), key);
+    const freeStored = (item: string, rel: string, key: string): string => {
+      const ext = path.posix.extname(rel);
+      const stem = rel.slice(0, rel.length - ext.length);
+      for (let n = 1; ; n++) {
+        const cand = n === 1 ? rel : `${stem} (${n})${ext}`;
+        const by = taken.get(place(item, cand));
+        if (!by || by === key) return cand;
+      }
+    };
 
     outer: for (const spec of opts.items) {
       for await (const f of walk(spec)) {
@@ -167,10 +165,13 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
         seen.add(key);
         try {
           const st = await fs.promises.stat(f.abs);
-          const dst = safeTarget(path.join(opts.dir, 'files', spec.id), f.rel);
           const prev = old.get(key);
+          // Stored under a name any drive can hold; a file saved by an earlier run keeps its place.
+          const stored = localRel(prev ? storedRel(prev) : freeStored(spec.id, windowsRel(f.rel), key));
+          const dst = safeTarget(path.join(opts.dir, 'files', spec.id), stored);
           let have = false;
           try {
+            // Unchanged since the last backup (same size and modified time), and its stored copy is still there.
             have = !!prev && prev.size === st.size && prev.mtime === Math.floor(st.mtimeMs) && (await fs.promises.stat(dst)).size === st.size;
           } catch {
             have = false;
@@ -179,11 +180,12 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
             summary.skipped++;
             state.bytesDone += st.size;
           } else {
-            const sha256 = await copyHashed(f.abs, dst, () => cancelled, (n) => {
+            const { sha256 } = await copyHashed(f.abs, dst, () => cancelled, (n) => {
               state.bytesDone += n;
               emit(label);
             });
-            next.set(key, { item: spec.id, rel: f.rel, size: st.size, mtime: Math.floor(st.mtimeMs), sha256 });
+            next.set(key, { item: spec.id, rel: f.rel, ...(stored !== f.rel ? { stored } : {}), size: st.size, mtime: Math.floor(st.mtimeMs), sha256 });
+            taken.set(place(spec.id, stored), key);
             summary.copied++;
             summary.copiedBytes += st.size;
           }
@@ -261,6 +263,32 @@ export function readBackup(dir: string): BackupManifest {
   return m;
 }
 
+/**
+ * Brings one file into `root` under its relative name, never replacing anything: finds its place (freeTarget),
+ * then copies with `copy`. On Windows a name Windows cannot hold is changed first (localRel); on a Mac or Linux
+ * computer it is changed only if the drive refuses it (a FAT, exFAT or NTFS drive given ":"). `renamed` says so.
+ */
+async function arrive(
+  root: string,
+  rel: string,
+  size: number,
+  suffix: string,
+  sha256: string | (() => Promise<string | null>),
+  copy: (target: string) => Promise<{ sha256: string; to: string }>,
+): Promise<{ exists: true } | { exists: false; sha256: string; to: string; renamed: boolean }> {
+  const go = async (name: string, renamed: boolean) => {
+    const place = await freeTarget(safeTarget(root, name), size, suffix, sha256);
+    if (place.exists) return { exists: true as const };
+    return { exists: false as const, ...(await copy(place.target)), renamed };
+  };
+  try {
+    return await go(rel, localRel(rel) !== rel);
+  } catch (err) {
+    if (process.platform === 'win32' || !nameRefused(err) || windowsRel(rel) === rel) throw err;
+    return go(windowsRel(rel), true);
+  }
+}
+
 /** Copies items from a backup into this computer's folders. Existing files are never overwritten. */
 export function runRestore(opts: { dir: string; roots: Record<string, string>; itemIds: string[]; appsFile?: string; onEvent: (e: MigrateEvent) => void }): JobHandle {
   let cancelled = false;
@@ -286,25 +314,27 @@ export function runRestore(opts: { dir: string; roots: Record<string, string>; i
       try {
         const root = opts.roots[e.item];
         if (!root) throw new Error('This computer has no matching folder');
-        const src = safeTarget(path.join(opts.dir, 'files', e.item), e.rel);
-        // Never overwrite: a different file already here keeps its place, and this one goes beside it.
-        const { target, exists } = freeTarget(safeTarget(root, e.rel), e.size, 'restored');
-        if (exists) {
+        const src = safeTarget(path.join(opts.dir, 'files', e.item), storedRel(e));
+        const onBytes = (n: number) => {
+          state.bytesDone += n;
+          emit(label);
+        };
+        // Never overwrite: a different file already here keeps its place, and this one goes beside it. A file
+        // already here with the same content (SHA-256, not just the same size) is left alone.
+        const r = await arrive(root, e.rel, e.size, 'restored', e.sha256, (target) => copyHashed(src, target, () => cancelled, onBytes, 'restored'));
+        if (r.exists) {
           summary.skipped++;
           state.bytesDone += e.size;
         } else {
-          const sha256 = await copyHashed(src, target, () => cancelled, (n) => {
-            state.bytesDone += n;
-            emit(label);
-          });
-          if (sha256 !== e.sha256) {
-            await fs.promises.unlink(target).catch(() => undefined);
+          if (r.sha256 !== e.sha256) {
+            await fs.promises.unlink(r.to).catch(() => undefined);
             throw new Error('The copy on the backup drive is damaged');
           }
           const m = new Date(e.mtime);
-          await fs.promises.utimes(target, m, m);
+          await fs.promises.utimes(r.to, m, m);
           summary.copied++;
           summary.copiedBytes += e.size;
+          if (r.renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${e.item}/${path.relative(root, r.to).split(path.sep).join('/')}` });
         }
       } catch (err) {
         if (!cancelled) summary.failed.push({ file: label, reason: reason(err) });
@@ -347,22 +377,24 @@ export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record
           const root = opts.roots[spec.id];
           if (!root) throw new Error('This computer has no matching folder');
           const st = await fs.promises.stat(f.abs);
-          // Never overwrite: a different file already here keeps its place, and this one goes beside it.
-          const { target, exists } = freeTarget(safeTarget(root, f.rel), st.size, 'restored');
-          if (exists) {
+          const onBytes = (n: number) => {
+            state.bytesDone += n;
+            emit(label);
+          };
+          // Never overwrite: a different file already here keeps its place, and this one goes beside it. The old
+          // drive's file is hashed only when a file of the same size is already here.
+          const r = await arrive(root, f.rel, st.size, 'restored', () => hashFile(f.abs), (target) => copyHashed(f.abs, target, () => cancelled, onBytes, 'restored'));
+          if (r.exists) {
             summary.skipped++;
             state.bytesDone += st.size;
           } else {
-            const sha256 = await copyHashed(f.abs, target, () => cancelled, (n) => {
-              state.bytesDone += n;
-              emit(label);
-            });
-            if ((await hashFile(target)) !== sha256) {
-              await fs.promises.unlink(target).catch(() => undefined);
+            if ((await hashFile(r.to)) !== r.sha256) {
+              await fs.promises.unlink(r.to).catch(() => undefined);
               throw new Error('The copy did not match the original');
             }
             summary.copied++;
             summary.copiedBytes += st.size;
+            if (r.renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${spec.id}/${path.relative(root, r.to).split(path.sep).join('/')}` });
           }
         } catch (err) {
           if (!cancelled) summary.failed.push({ file: label, reason: reason(err) });
@@ -379,11 +411,3 @@ export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record
   })();
   return { done, cancel: () => (cancelled = true) };
 }
-
-function hashFile(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file).on('data', (d) => hash.update(d)).on('end', () => resolve(hash.digest('hex'))).on('error', reject);
-  });
-}
-

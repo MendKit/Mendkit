@@ -219,8 +219,8 @@
   {
    "file": "src/engine/migrate.ts",
    "kind": "fs-delete",
-   "lines": 2,
-   "reason": "Removes only its own unfinished \".mendkit-part\" file after a failed or dropped transfer."
+   "lines": 3,
+   "reason": "Removes only its own unfinished \".mendkit-part\" file: after a failed or dropped transfer, or when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first)."
   },
   {
    "file": "src/engine/offline.ts",

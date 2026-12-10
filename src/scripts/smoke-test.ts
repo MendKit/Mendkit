@@ -125,7 +125,7 @@ async function testMigration(tmp: string): Promise<void> {
   assert(second.copied === 0 && second.skipped === 5, `second pass: copied ${second.copied}, skipped ${second.skipped}`);
   dest.stop();
 
-  for (const bad of ['../x', 'a/../../x', '/etc/passwd', 'a\\b', 'C:/x', '']) {
+  for (const bad of ['../x', 'a/../../x', '/etc/passwd', '', 'a/b\0c']) {
     let threw = false;
     try {
       safeTarget(dst, bad);
@@ -133,6 +133,15 @@ async function testMigration(tmp: string): Promise<void> {
       threw = true;
     }
     assert(threw, `unsafe path accepted: ${bad}`);
+  }
+  // ":" and "\\" are ordinary characters in Mac and Linux names; on Windows they become look-alikes, never a drive or a folder.
+  for (const plat of ['linux', 'darwin', 'win32'] as const) {
+    const base = plat === 'win32' ? 'C:\\Users\\ann\\Documents' : '/home/ann/Documents';
+    const p = plat === 'win32' ? path.win32 : path.posix;
+    for (const odd of ['a\\b', 'C:/x', 'a\\..\\..\\x', 'Invoice 1:2.pdf']) {
+      const t = safeTarget(base, odd, plat);
+      assert(t.startsWith(base + p.sep) && p.dirname(t).startsWith(base), `${plat}: "${odd}" was placed at ${t}`);
+    }
   }
   console.log('migration: pairing, wrong-code refusal, transfer, no-overwrite, exclusions, resume, path safety OK');
 }

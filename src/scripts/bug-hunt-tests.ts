@@ -163,6 +163,128 @@ async function testMigrateKeeps(tmp: string): Promise<void> {
   console.log('migration: a repeated transfer never replaces a changed file OK');
 }
 
+/**
+ * Names Windows cannot hold (a Mac's "Invoice 1:2.pdf") are backed up, restored and moved; on Windows they arrive
+ * under a look-alike name that is listed, never over another file. The summary does not blame open programs.
+ */
+async function testOddNames(tmp: string): Promise<void> {
+  const { failureAdvice, localRel, windowsName } = require('../engine/migrate');
+  const root = fs.mkdtempSync(path.join(tmp, 'names-'));
+  const sha = (t: string) => require('crypto').createHash('sha256').update(t).digest('hex');
+  assert(windowsName('Invoice 1:2.pdf') === 'Invoice 1：2.pdf' && windowsName('a\\b?*.txt') === 'a＼b？＊.txt' && windowsName('CON.txt') === 'CON_.txt' && windowsName('notes.') === 'notes．' && windowsName('plain name.txt') === 'plain name.txt', 'names Windows cannot hold are not made safe');
+  assert(localRel('a:b/c.txt', 'linux') === 'a:b/c.txt' && localRel('a:b/c.txt', 'win32') === 'a：b/c.txt', 'a name was changed where it did not need to be');
+
+  if (process.platform !== 'win32') {
+    // A Mac or Linux computer: these are ordinary names and must be backed up, restored and sent as they are.
+    const src = path.join(root, 'src');
+    fs.mkdirSync(path.join(src, 'Notes: 2024'), { recursive: true });
+    const names = ['Invoice 1:2.pdf', 'back\\slash.txt', 'what?.txt', 'Notes: 2024/today.txt'];
+    for (const n of names) fs.writeFileSync(path.join(src, ...n.split('/')), `content of ${n}`);
+    const dir = path.join(root, 'backup');
+    const b = await runBackup({ dir, computer: 'mac', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, onEvent: () => undefined }).done;
+    assert(b.copied === 4 && !b.failed.length, `backing up names with ":" or "\\": ${b.copied} copied, failed ${JSON.stringify(b.failed)}`);
+    // Stored under names any backup drive can hold (exFAT and NTFS refuse ":"), with the real name in the index.
+    assert(fs.existsSync(path.join(dir, 'files', 'documents', 'Invoice 1：2.pdf')) && fs.existsSync(path.join(dir, 'files', 'documents', 'Notes： 2024', 'today.txt')), 'the backup stores a name an exFAT or NTFS backup drive cannot hold');
+    const out = path.join(root, 'restored');
+    const r = await runRestore({ dir, roots: { documents: out }, itemIds: ['documents'], onEvent: () => undefined }).done;
+    assert(r.copied === 4 && !r.failed.length && !r.renamed?.length, `restore: ${r.copied} copied, failed ${JSON.stringify(r.failed)}, renamed ${JSON.stringify(r.renamed)}`);
+    for (const n of names) assert(fs.readFileSync(path.join(out, ...n.split('/')), 'utf8') === `content of ${n}`, `"${n}" did not come back under its own name`);
+    const dst = path.join(root, 'received');
+    fs.mkdirSync(dst);
+    const dest = await startDestination({ name: 'new', roots: { documents: dst }, onEvent: () => undefined, port: 0, beacon: false });
+    const m = await runSource({ host: '127.0.0.1', port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, onEvent: () => undefined }).done;
+    dest.stop();
+    assert(m.copied === 4 && !m.failed.length && fs.readFileSync(path.join(dst, 'Invoice 1:2.pdf'), 'utf8') === 'content of Invoice 1:2.pdf', `migration of names with ":": ${m.copied} copied, failed ${JSON.stringify(m.failed)}`);
+    if (process.platform === 'linux') {
+      // "A.txt" and "a.txt" are two files here but one on an exFAT or NTFS backup drive: they must not share a place.
+      const cs = path.join(root, 'case');
+      fs.mkdirSync(cs);
+      fs.writeFileSync(path.join(cs, 'A.txt'), 'upper');
+      fs.writeFileSync(path.join(cs, 'a.txt'), 'lower');
+      const cdir = path.join(root, 'case-backup');
+      await runBackup({ dir: cdir, computer: 'pc', items: [{ id: 'documents', label: 'Documents', root: cs }], apps: null, onEvent: () => undefined }).done;
+      const stored = fs.readFileSync(path.join(cdir, 'index.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((e) => (e.stored ?? e.rel).toLowerCase());
+      assert(new Set(stored).size === 2, `two names that differ only in case share one place in the backup: ${stored}`);
+    }
+  }
+
+  // A backup made on a Mac, restored here. On Windows the name arrives with a look-alike, is listed, and never
+  // replaces a different file already there under that look-alike name.
+  const mac = path.join(root, 'mac-backup');
+  const text = 'the invoice from the Mac';
+  fs.mkdirSync(path.join(mac, 'files', 'documents'), { recursive: true });
+  fs.writeFileSync(path.join(mac, 'files', 'documents', 'Invoice 1：2.pdf'), text);
+  fs.writeFileSync(path.join(mac, 'manifest.json'), JSON.stringify({ mendkit: 'backup', version: 1, computer: 'mac', platform: 'darwin', createdAt: new Date().toISOString(), items: [{ id: 'documents', label: 'Documents', files: 1, bytes: text.length }], apps: null }));
+  fs.writeFileSync(path.join(mac, 'index.jsonl'), JSON.stringify({ item: 'documents', rel: 'Invoice 1:2.pdf', stored: 'Invoice 1：2.pdf', size: text.length, mtime: Date.now(), sha256: sha(text) }) + '\n');
+  const into = path.join(root, 'into');
+  fs.mkdirSync(into);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(into, 'Invoice 1：2.pdf'), 'a different file that was already here');
+  const r = await runRestore({ dir: mac, roots: { documents: into }, itemIds: ['documents'], onEvent: () => undefined }).done;
+  assert(r.copied === 1 && !r.failed.length, `restoring a name with ":": ${r.copied} copied, failed ${JSON.stringify(r.failed)}`);
+  if (process.platform === 'win32') {
+    assert(fs.readFileSync(path.join(into, 'Invoice 1：2.pdf'), 'utf8') === 'a different file that was already here', 'a renamed file replaced a file that was already there');
+    assert(fs.readFileSync(path.join(into, 'Invoice 1：2 (restored).pdf'), 'utf8') === text && r.renamed?.length === 1 && /Invoice 1：2 \(restored\)\.pdf$/.test(r.renamed[0].savedAs), `the renamed file was not kept beside it and listed: ${JSON.stringify(r.renamed)} ${fs.readdirSync(into)}`);
+  } else {
+    assert(fs.readFileSync(path.join(into, 'Invoice 1:2.pdf'), 'utf8') === text, 'a Mac name did not come back as it was');
+  }
+
+  // The summary says why files were not copied, instead of blaming open programs for every failure.
+  const named = failureAdvice([{ reason: 'This drive cannot hold a file with this name' }]);
+  assert(/name/.test(named) && !/open in another program/.test(named), `a refused name was blamed on open programs: ${named}`);
+  const mixed = failureAdvice([{ reason: 'The file is open in another program or is protected' }, { reason: 'The drive is full' }, { reason: 'The drive is full' }]);
+  assert(/1 was open in another program/.test(mixed) && /2 did not fit/.test(mixed), `mixed failures not told apart: ${mixed}`);
+  console.log('names: ":" and "\\" kept on Mac and Linux, look-alikes on Windows (listed, nothing replaced), failures explained OK');
+}
+
+/** Restore, import and migration compare content, not size: a changed file of the same size is never skipped. */
+async function testSameSizeDifferent(tmp: string): Promise<void> {
+  const { runImport } = require('../engine/backup');
+  const root = fs.mkdtempSync(path.join(tmp, 'size-'));
+  const src = path.join(root, 'src');
+  fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, 'report.txt'), 'version AAAA');
+  const ls = (d: string) => fs.readdirSync(d).sort().join(', ');
+  const check = (dir: string, suffix: string, what: string) => {
+    assert(fs.readFileSync(path.join(dir, 'report.txt'), 'utf8') === 'version BBBB', `${what}: the file already here was changed`);
+    assert(fs.existsSync(path.join(dir, `report (${suffix}).txt`)) && fs.readFileSync(path.join(dir, `report (${suffix}).txt`), 'utf8') === 'version AAAA', `${what}: a changed file of the same size was taken as already there (${ls(dir)})`);
+  };
+
+  // Restore from a backup.
+  const dir = path.join(root, 'backup');
+  await runBackup({ dir, computer: 'pc', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, onEvent: () => undefined }).done;
+  const out = path.join(root, 'restore');
+  fs.mkdirSync(out);
+  fs.writeFileSync(path.join(out, 'report.txt'), 'version BBBB'); // same size, different content
+  const r1 = await runRestore({ dir, roots: { documents: out }, itemIds: ['documents'], onEvent: () => undefined }).done;
+  check(out, 'restored', 'restore');
+  assert(r1.copied === 1 && r1.skipped === 0, `restore counted ${r1.copied} copied, ${r1.skipped} skipped`);
+  // A second restore finds the same content already there and copies nothing.
+  const r2 = await runRestore({ dir, roots: { documents: out }, itemIds: ['documents'], onEvent: () => undefined }).done;
+  assert(r2.copied === 0 && r2.skipped === 1 && ls(out) === 'report (restored).txt, report.txt', `a second restore: ${r2.copied} copied, files ${ls(out)}`);
+
+  // Copy from an old drive.
+  const imp = path.join(root, 'import');
+  fs.mkdirSync(imp);
+  fs.writeFileSync(path.join(imp, 'report.txt'), 'version BBBB');
+  await runImport({ peer: 'old drive', items: [{ id: 'documents', label: 'Documents', root: src }], roots: { documents: imp }, onEvent: () => undefined }).done;
+  check(imp, 'restored', 'old drive');
+  const i2 = await runImport({ peer: 'old drive', items: [{ id: 'documents', label: 'Documents', root: src }], roots: { documents: imp }, onEvent: () => undefined }).done;
+  assert(i2.copied === 0 && i2.skipped === 1, `a second copy from the old drive: ${i2.copied} copied`);
+
+  // Over the network.
+  const dst = path.join(root, 'received');
+  fs.mkdirSync(dst);
+  fs.writeFileSync(path.join(dst, 'report.txt'), 'version BBBB');
+  const dest = await startDestination({ name: 'new', roots: { documents: dst }, onEvent: () => undefined, port: 0, beacon: false });
+  const send = () => runSource({ host: '127.0.0.1', port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, onEvent: () => undefined }).done;
+  const m1 = await send();
+  check(dst, 'migrated', 'migration');
+  const m2 = await send();
+  dest.stop();
+  assert(m1.copied === 1 && m2.copied === 0 && m2.skipped === 1 && ls(dst) === 'report (migrated).txt, report.txt', `migration: first ${m1.copied} copied, second ${m2.copied} copied / ${m2.skipped} skipped, files ${ls(dst)}`);
+  console.log('same size, different content: restore, old drive and migration keep both, and a repeat copies nothing OK');
+}
+
 /** A transfer must end, not hang, when the other computer goes away while this one is waiting to send. */
 async function testChannelClose(): Promise<void> {
   const { Channel } = require('../engine/migrate');
@@ -314,6 +436,8 @@ export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
     ['log', () => testLogFailure()],
     ['backup', () => testBackupKeeps(tmp)],
     ['migration', () => testMigrateKeeps(tmp)],
+    ['names', () => testOddNames(tmp)],
+    ['same size', () => testSameSizeDifferent(tmp)],
     ['channel', () => testChannelClose()],
     ['root shell', () => testRootShellStops(tmp)],
   ];

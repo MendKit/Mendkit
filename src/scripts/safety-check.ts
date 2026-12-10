@@ -5,6 +5,7 @@
  * technician clearly choosing it, and every risky action needs a way back. These checks fail the build when
  * a command, a recipe or a piece of code breaks that. docs/SAFETY.md lists every action and its safety net.
  */
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -148,9 +149,13 @@ export async function runSafetyChecks(root: string): Promise<void> {
     fs.mkdirSync(dest);
     fs.writeFileSync(path.join(dest, 'a.txt'), 'mine, edited');
     fs.writeFileSync(path.join(dest, 'a (restored).txt'), 'an earlier restore, edited too');
-    const t = freeTarget(path.join(dest, 'a.txt'), 3, 'restored');
+    const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
+    const t = await freeTarget(path.join(dest, 'a.txt'), 3, 'restored', sha('old'));
     must(t.target.endsWith('a (restored 2).txt') && !t.exists, `freeTarget chose ${t.target}`);
-    must(freeTarget(path.join(dest, 'a.txt'), 12, 'restored').exists, 'a file of the same size was not treated as already there');
+    must((await freeTarget(path.join(dest, 'a.txt'), 12, 'restored', sha('mine, edited'))).exists, 'a file with the same content was not treated as already there');
+    // The same size is not the same file: only the content (SHA-256) says a file is already there.
+    must(!(await freeTarget(path.join(dest, 'a.txt'), 12, 'restored', sha('MINE, EDITED'))).exists, 'a changed file of the same size was treated as already there');
+    must(!(await freeTarget(path.join(dest, 'a.txt'), 12, 'restored')).exists, 'a file of the same size was treated as already there without comparing content');
     const src = path.join(tmp, 'src');
     fs.mkdirSync(src);
     fs.writeFileSync(path.join(src, 'a.txt'), 'old');
