@@ -281,6 +281,7 @@ function hijackCommands(root: string, lists: H.HijackLists, tmp: string): void {
   must(!problems.length, problems.join('\n'));
   const script = H.regScript([{ key: 'HKCU:\\x', name: 'ProxyEnable', t: 'DWord', from: 1, to: 0 }], 'undo');
   must(/e=0; p=1/.test(script) && /NOT_AS_MENDKIT_LEFT_IT/.test(script) && /exit 3/.test(script), 'the registry undo does not check for the value MendKit left first');
+  must(/Get-MkBlobMeaning \$c\) -cne/.test(script) && /ToUInt32\(\$cb, 4\) \+ 1/.test(script), 'connection blobs are not compared by meaning, or not written back with the next counter');
 }
 
 function encryptionJudgements(): void {
