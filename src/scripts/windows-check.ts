@@ -460,6 +460,12 @@ async function main() {
     fs.symlinkSync(v3, probe, 'junction');
     spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Remove-Item -LiteralPath '${probe.replace(/'/g, "''")}' -Recurse -Force -ErrorAction SilentlyContinue`], { encoding: 'utf8' });
     console.log(`  (Windows PowerShell's Remove-Item -Recurse on a junction ${fs.existsSync(path.join(v3, 'customer file.docx')) ? 'left the target alone' : 'DELETED the files in the target'} on this machine)`);
+    const probeDir = path.join(temp, 'probe folder');
+    const v4 = victim('probe nested');
+    fs.mkdirSync(probeDir);
+    fs.symlinkSync(v4, path.join(probeDir, 'inner'), 'junction');
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Remove-Item -LiteralPath '${probeDir.replace(/'/g, "''")}' -Recurse -Force -ErrorAction SilentlyContinue`], { encoding: 'utf8' });
+    console.log(`  (and on a folder with a junction inside it ${fs.existsSync(path.join(v4, 'customer file.docx')) ? 'left the target alone' : 'DELETED the files in the target'})`);
   } catch (e) {
     fail(`temp cleanup: ${(e as Error).message}`);
   }

@@ -23,7 +23,7 @@ const SCAN = `
 $ErrorActionPreference='SilentlyContinue'
 $names = Get-Content -LiteralPath $env:MENDKIT_IN -Raw | ConvertFrom-Json
 $keys = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
-$programs = Get-ItemProperty $keys | Where-Object DisplayName | Select-Object DisplayName, Publisher, UninstallString, QuietUninstallString, InstallLocation, PSChildName
+$programs = Get-ItemProperty $keys | Where-Object DisplayName | Select-Object DisplayName, Publisher, UninstallString, QuietUninstallString, InstallLocation, PSChildName, @{ n = 'PerUser'; e = { [string]$_.PSPath -like '*HKEY_CURRENT_USER*' } }
 $processes = Get-Process | Where-Object Path | Select-Object Name, Path, Id
 $services = Get-CimInstance Win32_Service | Select-Object Name, DisplayName, PathName, State, StartMode
 $roots = @($env:ProgramFiles, \${env:ProgramFiles(x86)}, $env:ProgramData, "$env:SystemRoot\\Temp")
@@ -132,6 +132,22 @@ export function registerRemoteAudit(engine: Engine): void {
         // The maker's uninstaller gets a time limit: one waiting for an answer in its own window would otherwise
         // hold the whole run. When the limit passes it is left open, never ended half-way, and the result says so.
         steps.push({ id: `uninstall-${f.id}`, name: `${f.name}: uninstall`, admin: true, ok: 'Its uninstaller was run.', problem: 'Its uninstaller did not finish.', notes: UNINSTALL_NOTES, action: (write, signal) => runAct({ action: 'uninstall', uninstall: plan.uninstall }, write, signal) });
+      }
+      if (plan.userUninstall.length) {
+        // Installed for one account: its uninstall line is in that account's own list, which anything running as
+        // the account can rewrite, so it is never run as administrator.
+        const names = plan.userUninstall.map((u) => u.name).join(', ');
+        steps.push({
+          id: `uninstall-user-${f.id}`, name: `${f.name}: uninstall (this account's copy)`, admin: false, ok: 'Its uninstaller was run.', problem: 'Its uninstaller did not finish.',
+          notes: [...UNINSTALL_NOTES, { pattern: 'PER_USER_NOT_AS_ADMIN', level: 'attention', message: `${names} was installed for one account only. MendKit does not run that kind of uninstaller as administrator, because any program on that account can change what it runs. Remove it in Settings, Apps, Installed apps while signed in as that person, or close MendKit, open it again without administrator rights and remove it from here.` }],
+          action: async (write, signal) => {
+            if (isElevated()) {
+              write(`PER_USER_NOT_AS_ADMIN: ${names}\n`);
+              return { ok: false, note: 'Not run as administrator' };
+            }
+            return runAct({ action: 'uninstall', uninstall: plan.userUninstall }, write, signal);
+          },
+        });
       }
       if (plan.files.length) {
         const files = plan.files.map((from, i) => ({ from, to: path.join(dir, `${f.id}-${i}-${path.basename(from)}.quarantined`) }));

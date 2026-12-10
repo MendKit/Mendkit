@@ -289,8 +289,8 @@
   {
    "file": "src/engine/remote.ts",
    "kind": "uninstall",
-   "lines": 8,
-   "reason": "Builds the plan for removing a remote-access program the technician ticked, and the Windows job script that runs the maker's uninstaller for it (moved here from src/main/remote-audit.ts so it can be tested). The screen shows the plan and asks before it runs; an uninstaller that passes its time limit or is cancelled is left running, never ended."
+   "lines": 10,
+   "reason": "Builds the plan for removing a remote-access program the technician ticked, and the Windows job script that runs the maker's uninstaller for it (moved here from src/main/remote-audit.ts so it can be tested). The screen shows the plan and asks before it runs; an uninstaller that passes its time limit or is cancelled is left running, never ended. Copies installed for one account (their uninstall line is in HKCU, which the account can rewrite) are kept apart in userUninstall and never run as administrator."
   },
   {
    "file": "src/engine/remote.ts",
@@ -451,8 +451,8 @@
   {
    "file": "src/main/remote-audit.ts",
    "kind": "uninstall",
-   "lines": 9,
-   "reason": "Removal of remote-access programs the technician ticked and confirmed; loose files are quarantined, not deleted."
+   "lines": 11,
+   "reason": "Removal of remote-access programs the technician ticked and confirmed; loose files are quarantined, not deleted. The per-account uninstall step runs only when MendKit is not elevated, with that account's own rights; elevated, it says how to finish instead."
   },
   {
    "file": "src/main/switchlinux.ts",

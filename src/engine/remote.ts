@@ -23,7 +23,8 @@ export interface RemoteToolDef {
 }
 
 export interface RawScan {
-  programs: { DisplayName?: string; Publisher?: string; UninstallString?: string; QuietUninstallString?: string; InstallLocation?: string; PSChildName?: string }[];
+  /** PerUser: read from this account's own uninstall list (HKCU), which any program running as the account can write. */
+  programs: { DisplayName?: string; Publisher?: string; UninstallString?: string; QuietUninstallString?: string; InstallLocation?: string; PSChildName?: string; PerUser?: boolean }[];
   processes: { Name?: string; Path?: string; Id?: number }[];
   services: { Name?: string; DisplayName?: string; PathName?: string; State?: string; StartMode?: string }[];
   files: string[];
@@ -34,7 +35,7 @@ export interface RemoteFinding {
   name: string;
   note?: string;
   builtin: boolean;
-  installed: { name: string; publisher: string; uninstall: string; quiet: string; msi: string; location: string }[];
+  installed: { name: string; publisher: string; uninstall: string; quiet: string; msi: string; location: string; perUser?: boolean }[];
   running: { name: string; path: string; pid: number }[];
   services: { name: string; display: string; state: string; start: string }[];
   /** Program files found outside any installed copy: downloads, portable copies, leftovers. */
@@ -73,7 +74,7 @@ export function matchScan(raw: RawScan, defs: RemoteToolDef[]): RemoteFinding[] 
       .map((p) => {
         const un = String(p.UninstallString ?? '');
         const msi = /msiexec/i.test(un) ? (/\{[0-9A-Fa-f-]{36}\}/.exec(un)?.[0] ?? (/^\{[0-9A-Fa-f-]{36}\}$/.test(String(p.PSChildName ?? '')) ? String(p.PSChildName) : '')) : '';
-        return { name: String(p.DisplayName), publisher: String(p.Publisher ?? ''), uninstall: un, quiet: String(p.QuietUninstallString ?? ''), msi, location: String(p.InstallLocation ?? '').replace(/[\\/]+$/, '') };
+        return { name: String(p.DisplayName), publisher: String(p.Publisher ?? ''), uninstall: un, quiet: String(p.QuietUninstallString ?? ''), msi, location: String(p.InstallLocation ?? '').replace(/[\\/]+$/, ''), ...(p.PerUser ? { perUser: true } : {}) };
       });
     const running = raw.processes.filter((p) => p.Path && (isExe(p.Path) || hits(lower(p.Path)))).map((p) => ({ name: String(p.Name ?? ''), path: String(p.Path), pid: Number(p.Id) }));
     const services = raw.services
@@ -176,17 +177,28 @@ export interface RemovalPlan {
   pids: number[];
   services: string[];
   uninstall: { name: string; msi: string; quiet: string; command: string; silent: string }[];
+  /**
+   * Copies installed for one account only, whose uninstall command line comes from that account's own list
+   * (HKCU). Anything running as the account can write that line, so it is never run as administrator: only
+   * from a MendKit that is not elevated, with the account's own rights.
+   */
+  userUninstall: { name: string; msi: string; quiet: string; command: string; silent: string }[];
   files: string[];
 }
 
 /** What removing one finding involves. Built-in tools are never planned for removal. */
 export function removalPlan(f: RemoteFinding, defs: RemoteToolDef[]): RemovalPlan {
-  if (f.builtin) return { pids: [], services: [], uninstall: [], files: [] };
+  if (f.builtin) return { pids: [], services: [], uninstall: [], userUninstall: [], files: [] };
   const def = defs.find((d) => d.id === f.id);
+  const job = (i: RemoteFinding['installed'][number]) => ({ name: i.name, msi: i.msi, quiet: i.quiet, command: i.uninstall, silent: def?.silent ?? '' });
+  const all = f.installed.filter((i) => i.msi || i.quiet || i.uninstall);
   return {
     pids: f.running.map((r) => r.pid).filter((n) => Number.isInteger(n) && n > 4),
     services: f.services.map((s) => s.name),
-    uninstall: f.installed.filter((i) => i.msi || i.quiet || i.uninstall).map((i) => ({ name: i.name, msi: i.msi, quiet: i.quiet, command: i.uninstall, silent: def?.silent ?? '' })),
+    // A per-account copy registered with Windows Installer is removed by its product code alone, which runs no
+    // text from the account's list, so it can go with the others.
+    uninstall: all.filter((i) => !i.perUser || i.msi).map(job),
+    userUninstall: all.filter((i) => i.perUser && !i.msi).map(job),
     files: f.files,
   };
 }

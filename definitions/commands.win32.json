@@ -2430,7 +2430,7 @@
   "admin": true,
   "safety": {
    "level": "change",
-   "warn": "Removes every firewall rule added by programs or by hand and puts back the Windows defaults. Programs ask again for network access, and shared printers or folders may need allowing again.",
+   "warn": "Removes every firewall rule added by programs or by hand and puts back the Windows defaults. Programs ask again for network access, and shared printers or folders may need allowing again. Remote Desktop stops accepting connections until it is allowed again, so do not run this over a Remote Desktop connection.",
    "undo": "The old rules are saved first in Public Documents as \"MendKit Firewall Backup\" with the date. To put them back, open Terminal as administrator and run: netsh advfirewall import \"<that file>\"",
    "backup": "The current rules are exported to a file first; nothing is reset if the export fails."
   },

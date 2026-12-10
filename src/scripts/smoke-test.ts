@@ -455,6 +455,19 @@ async function main(): Promise<void> {
   assert(removalPlan(scan[1], rdefs).uninstall[0].msi === '{12345678-1234-1234-1234-123456789ABC}', 'MSI product code not recognised');
   const qa = removalPlan(scan[3], rdefs);
   assert(scan[3].builtin && !qa.pids.length && !qa.files.length && !qa.uninstall.length, 'a built-in Windows tool was planned for removal');
+  // A copy installed for one account: its uninstall line comes from that account's own list (HKCU), which any
+  // program on the account can rewrite, so it never goes into the step that runs as administrator. One
+  // registered with Windows Installer goes by its product code alone and can.
+  const perUser = matchScan({ programs: [
+    { DisplayName: 'AnyDesk', UninstallString: 'cmd /c "C:\\Users\\Pat\\AppData\\Local\\evil.exe"', QuietUninstallString: 'C:\\Users\\Pat\\AppData\\Local\\evil.exe /S', PerUser: true },
+    { DisplayName: 'TeamViewer', UninstallString: 'MsiExec.exe /X{12345678-1234-1234-1234-123456789ABC}', PSChildName: '{12345678-1234-1234-1234-123456789ABC}', PerUser: true },
+  ], processes: [], services: [], files: [] }, rdefs);
+  const pu = removalPlan(perUser[0], rdefs);
+  assert(!pu.uninstall.length && pu.userUninstall.length === 1 && /evil/.test(pu.userUninstall[0].quiet), `a per-account uninstall line was planned to run as administrator: ${JSON.stringify(pu)}`);
+  const pm = removalPlan(perUser[1], rdefs);
+  assert(pm.uninstall.length === 1 && pm.uninstall[0].msi && !pm.userUninstall.length, 'a per-account Windows Installer copy should be removed by its product code');
+  const ra = fs.readFileSync(path.join(defs, '..', 'src', 'main', 'remote-audit.ts'), 'utf8');
+  assert(/uninstall-user-[\s\S]{0,200}admin: false[\s\S]{0,1200}if \(isElevated\(\)\) \{[\s\S]{0,120}PER_USER_NOT_AS_ADMIN[\s\S]{0,80}return \{ ok: false/.test(ra) && /PerUser'; e = \{ \[string\]\$_\.PSPath -like '\*HKEY_CURRENT_USER\*'/.test(ra), 'the per-account uninstall step must refuse to run as administrator, and the scan must mark HKCU entries');
   assert(exePatterns(rdefs).length > 50, 'exe patterns missing');
   console.log(`remote audit: ${rdefs.length} products, recognition and removal planning OK`);
 
