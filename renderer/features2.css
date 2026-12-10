@@ -9,3 +9,7 @@
 .result .toolbar { margin-top: 8px; flex-wrap: wrap; }
 .card .v.mono { font-family: var(--mono, Consolas, 'DejaVu Sans Mono', monospace); letter-spacing: 0.5px; user-select: all; }
 .hijack-check .result p.about { font-size: 12.5px; color: var(--dim, #8fa6a8); }
+/* Repair toolbox: the count of ticked repairs sits just above the button that runs them. */
+p.run-sum { margin: 22px 0 0; }
+p.run-sum + .result-foot { margin-top: 8px; }
+.result-foot .switch { color: var(--dim, #8fa6a8); }

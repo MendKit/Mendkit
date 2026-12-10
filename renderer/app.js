@@ -3303,6 +3303,34 @@ function syncButtons() {
   document.body.classList.toggle('running', state.running);
 }
 
+// Lists with a tick box (or a choice) in their first cell: a click anywhere on the row ticks it, as it would on
+// the box itself, and each box is named after its row so screen readers say what it ticks. Clicks on the row's
+// own buttons, links and fields still do only their own job.
+{
+  const view = $('#view');
+  const boxOf = (row) => row && row.querySelector(':scope > .chk > input[type="checkbox"], :scope > .chk > input[type="radio"]');
+  view.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.target.closest('button, a, input, select, textarea, label, summary, [contenteditable]')) return;
+    const row = e.target.closest('tr, .result');
+    const box = boxOf(row);
+    if (!box || box.disabled || row.classList.contains('confirm-row') || row.closest('table.pick-table')) return;
+    if (box.type === 'radio') {
+      if (box.checked) return;
+      box.checked = true;
+    } else box.checked = !box.checked;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const name = (box) => {
+    if (box.labels?.length || box.getAttribute('aria-label') || box.title) return;
+    const row = box.closest('tr, .result');
+    const title = row && row.querySelector('strong');
+    if (title) box.setAttribute('aria-label', title.textContent);
+  };
+  new MutationObserver((list) => {
+    for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) n.querySelectorAll('.chk > input').forEach(name);
+  }).observe(view, { childList: true, subtree: true });
+}
+
 /** Folds the output in the bottom panel away, or opens it again. The choice is kept for next time. */
 function setOutputHidden(hide, remember = true) {
   document.body.classList.toggle('out-hidden', hide);
@@ -3518,6 +3546,8 @@ function renderMigrate(view) {
     mig.recv = null;
     mig.peers.clear();
     setProgress(null);
+    // The bottom panel no longer says it is waiting for, or sending to, the other computer.
+    if (!state.running) $('#runStatus').textContent = 'Ready';
     show('migrate');
   };
   view.append(el('div', { className: 'toolbar' }, back));
