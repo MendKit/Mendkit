@@ -1,0 +1,8 @@
+/* Hijacked settings, Drive encryption and New build check (renderer/hijack.js, encryption.js, newbuild.js). */
+.hijack-check { margin: 14px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.hijack-check > .result:first-child .tag { margin-left: 8px; }
+.hijack-check .result.finding { margin-left: 42px; }
+.hijack-check .result.finding label { display: block; margin-top: 6px; cursor: pointer; }
+.result .toolbar { margin-top: 8px; flex-wrap: wrap; }
+.card .v.mono { font-family: Consolas, 'DejaVu Sans Mono', monospace; letter-spacing: 0.5px; user-select: all; }
+.hijack-check .result p.about { font-size: 12px; opacity: 0.85; }

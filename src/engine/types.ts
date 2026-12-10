@@ -51,6 +51,11 @@ export interface CommandDef {
   okExitCodes?: number[];
   exitNotes?: Record<string, string>;
   friendly?: FriendlyDef;
+  /**
+   * The arguments are passed exactly as written: %NAME% in them is not replaced by the environment variable.
+   * For built commands that carry values read from the computer (registry values such as %windir%\cmd.exe).
+   */
+  literalArgs?: boolean;
 }
 
 export interface RecipeStep {

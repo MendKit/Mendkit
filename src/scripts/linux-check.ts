@@ -27,6 +27,7 @@ import { linuxDownloadCommand, offlineInstallCommand, offlineSupport } from '../
 import { Engine, installedListCommands, installedTools, toolCheckCommand, toolCommand } from '../engine/runner';
 import { CommandDef, PackageManager, ToolDef } from '../engine/types';
 import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED } from './real-lib';
+import { features2Real, sudoShell } from './features2-real';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const isRoot = process.getuid?.() === 0;
@@ -214,5 +215,8 @@ async function main() {
     if (!installed(t, m)) fail(`${t.name} is not installed after installing from the offline cache`);
     checkSteps(`Remove ${t.name}`, await eng.runTool(t.id, 'remove', opts), out);
   }
+
+  // Hijacked settings, drive encryption and the new build check, with the hosts and launcher fixes run for real.
+  await features2Real({ root: path.join(defs, '..'), elevated: isRoot, privileged: sudoShell(), change: mayInstall });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));
