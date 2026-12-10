@@ -264,13 +264,14 @@ export function registerBatch5(ctx: { engine: Engine; getWin: () => BrowserWindo
         admin: false,
         ok: 'A portable copy of MendKit is on the drive.',
         problem: 'MendKit could not be copied to the drive.',
-        action: async (write) => {
+        action: async (write, signal) => {
+          const halted = () => stop || signal.aborted;
           if (!fs.existsSync(electronDist)) return { ok: false, note: 'This copy of MendKit has no runtime to take along. Run "npm install" in its folder first.' };
           const base = path.join(dir, 'MendKit');
           // Building onto the stick this copy runs from would copy every file onto itself.
           if (path.resolve(base, 'app').toLowerCase() === path.resolve(appRoot).toLowerCase()) return { ok: true, note: 'This drive already holds the portable MendKit you are running.' };
-          const r = await copyTree(appRoot, path.join(base, 'app'), skipApp, progress(write, treeSize(appRoot, skipApp)), () => stop);
-          if (stop) return { ok: false, note: 'Cancelled.' };
+          const r = await copyTree(appRoot, path.join(base, 'app'), skipApp, progress(write, treeSize(appRoot, skipApp)), halted);
+          if (halted()) return { ok: false, note: 'Cancelled.' };
           fs.writeFileSync(path.join(base, 'app', 'portable'), 'MendKit keeps its data in the MendKitData folder beside this app folder.\n');
           fs.mkdirSync(path.join(base, 'MendKitData'), { recursive: true });
           let starter: string;
@@ -309,12 +310,13 @@ export function registerBatch5(ctx: { engine: Engine; getWin: () => BrowserWindo
         admin: false,
         ok: 'The offline installers are on the drive.',
         problem: 'Some offline installers could not be copied.',
-        action: async (write) => {
+        action: async (write, signal) => {
+          const halted = () => stop || signal.aborted;
           const dest = path.join(dir, 'MendKit', 'MendKitData', 'tool-cache');
           if (path.resolve(dest).toLowerCase() === path.resolve(cs.dir).toLowerCase()) return { ok: true, note: 'The offline installers are already on this drive.' };
-          const r = await copyTree(cs.dir, dest, (_rel, name) => name.endsWith('.partial'), progress(write, cs.size), () => stop);
+          const r = await copyTree(cs.dir, dest, (_rel, name) => name.endsWith('.partial'), progress(write, cs.size), halted);
           for (const f of r.failed.slice(0, 20)) write(`Could not copy ${f}\n`);
-          return { ok: !r.failed.length && !stop, note: r.failed.length ? `${r.failed.length} files could not be copied.` : `${cs.count} offline installers (${gb(r.bytes)}) copied. The portable MendKit on the stick installs them when there is no internet.` };
+          return { ok: !r.failed.length && !halted(), note: r.failed.length ? `${r.failed.length} files could not be copied.` : `${cs.count} offline installers (${gb(r.bytes)}) copied. The portable MendKit on the stick installs them when there is no internet.` };
         },
       });
     }
@@ -326,12 +328,13 @@ export function registerBatch5(ctx: { engine: Engine; getWin: () => BrowserWindo
         admin: false,
         ok: 'The ISO files are on the drive.',
         problem: 'Some ISO files could not be copied.',
-        action: async (write) => {
+        action: async (write, signal) => {
+          const halted = () => stop || signal.aborted;
           const tick = progress(write, total);
           const failed: string[] = [];
           let skipped = 0;
           for (const f of isos) {
-            if (stop) break;
+            if (halted()) break;
             const dst = path.join(dir, path.basename(f));
             try {
               const st = fs.statSync(f);
@@ -344,7 +347,7 @@ export function registerBatch5(ctx: { engine: Engine; getWin: () => BrowserWindo
               const rs = fs.createReadStream(f, { highWaterMark: 4 * 1024 * 1024 });
               rs.on('data', (d) => {
                 tick(d.length);
-                if (stop) rs.destroy(new Error('Cancelled'));
+                if (halted()) rs.destroy(new Error('Cancelled'));
               });
               // pipeline closes both files when either side fails or the copy is cancelled, so the
               // unfinished piece can be removed (an open file cannot be deleted on Windows).
@@ -361,7 +364,7 @@ export function registerBatch5(ctx: { engine: Engine; getWin: () => BrowserWindo
             }
           }
           for (const f of failed) write(`Could not copy ${f}\n`);
-          return { ok: !failed.length && !stop, note: failed.length ? `Not copied: ${failed.join('; ')}.` : `${isos.length - skipped} copied${skipped ? `, ${skipped} already there` : ''}. If the stick has Ventoy on it, they appear in its start-up menu.` };
+          return { ok: !failed.length && !halted(), note: failed.length ? `Not copied: ${failed.join('; ')}.` : `${isos.length - skipped} copied${skipped ? `, ${skipped} already there` : ''}. If the stick has Ventoy on it, they appear in its start-up menu.` };
         },
       });
     }

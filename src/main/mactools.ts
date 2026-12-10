@@ -242,10 +242,11 @@ export function registerMacTools(ctx: { engine: Engine; getWin: () => BrowserWin
       admin: false,
       ok: s.id.startsWith('backup-') ? `${s.name}: moved to the Trash. Empty the Trash to get the space back.` : `${s.name}: deleted.`,
       problem: `${s.name} could not be deleted. If this is the Trash or a device backup, give MendKit Full Disk Access in System Settings, Privacy & Security.`,
-      action: async (write) => {
+      action: async (write, signal) => {
         const before = (await Promise.all(s.paths.map(du))).reduce((a, b) => a + b, 0);
         let failed = 0;
         for (const p of s.paths) {
+          if (signal.aborted) return { ok: false, note: 'Stopped part-way: what was deleted so far stays deleted, the rest is still there.' };
           // Backups go as a whole folder; everything else keeps its folder and loses what is inside.
           const targets = s.id.startsWith('backup-') ? [p] : (() => {
             try {

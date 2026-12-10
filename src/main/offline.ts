@@ -267,7 +267,14 @@ export function registerOffline(ctx: { engine: Engine; catalog: Catalog; getWin:
       admin: false,
       ok: `${tool!.name} was saved for offline use.`,
       problem: `${tool!.name} could not be saved.`,
-      action: async (write) => {
+      action: async (write, signal) => {
+        // The general Cancel button stops the download too, as the screen's own Cancel does.
+        const onAbort = () => {
+          stop = true;
+          if (child?.pid) spawn('taskkill.exe', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        if (signal.aborted) onAbort();
         if (stop) return { ok: false, note: 'Cancelled.' };
         const t = tool!;
         const partial = path.join(dir, `${t.id}.partial`);

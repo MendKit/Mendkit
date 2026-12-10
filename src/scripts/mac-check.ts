@@ -23,6 +23,7 @@ import { AppUpdate, appUpdateCommands, MAC_ASKPASS_SCRIPT, parseBrewOutdated, up
 import { Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
 import { CommandDef, ToolDef } from '../engine/types';
 import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED, tail } from './real-lib';
+import { features2Real, sudoShell } from './features2-real';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -436,5 +437,8 @@ async function main() {
 
   // A name that was never on the list must be refused before anything runs.
   if (appUpdateCommands('darwin', [{ id: 'formula:htop; rm -rf ~', name: 'x', current: '1', available: '2' }]).length) fail('an unsafe app id was turned into a command');
+
+  // Hijacked settings and drive encryption, with the proxy, DNS and hosts fixes run for real through sudo.
+  await features2Real({ root: path.join(__dirname, '..', '..'), elevated: false, privileged: sudoShell('/usr/bin/sudo'), change: !!process.env.CI });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

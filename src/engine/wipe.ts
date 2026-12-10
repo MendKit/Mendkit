@@ -10,15 +10,18 @@ import * as path from 'path';
 
 const CHUNK = 1024 * 1024;
 
-/** Folders MendKit refuses to erase, whatever was picked. */
-export function isProtected(target: string, extra: string[] = []): boolean {
+/**
+ * Folders MendKit refuses to erase, whatever was picked. Windows and macOS drives ignore letter case
+ * ("/users/ann" is "/Users/ann"), so the comparison does too there.
+ */
+export function isProtected(target: string, extra: string[] = [], platform: NodeJS.Platform = process.platform): boolean {
   const p = path.resolve(target);
-  const norm = (x: string) => (process.platform === 'win32' ? x.toLowerCase() : x);
+  const norm = (x: string) => (platform === 'win32' || platform === 'darwin' ? x.toLowerCase() : x);
   const np = norm(p);
   if (path.parse(p).root === p) return true; // a whole drive or /
   const home = path.resolve(os.homedir());
   const fixed = [home, path.dirname(home), ...extra];
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     const sys = process.env.SystemRoot ?? 'C:\\Windows';
     fixed.push(sys, process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', process.env.ProgramData ?? 'C:\\ProgramData', path.join(home, 'AppData'));
   } else {
@@ -29,7 +32,7 @@ export function isProtected(target: string, extra: string[] = []): boolean {
     // The folder itself, or anything that contains it, is off limits. System folders are also protected inside.
     if (np === nf || nf.startsWith(np + path.sep)) return true;
   }
-  const inside = process.platform === 'win32' ? [process.env.SystemRoot ?? 'C:\\Windows'] : ['/bin', '/boot', '/etc', '/lib', '/sbin', '/usr', '/System'];
+  const inside = platform === 'win32' ? [process.env.SystemRoot ?? 'C:\\Windows'] : ['/bin', '/boot', '/etc', '/lib', '/sbin', '/usr', '/System'];
   return inside.some((f) => np.startsWith(norm(path.resolve(f)) + path.sep));
 }
 

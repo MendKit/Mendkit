@@ -153,8 +153,18 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      # R2's free tier is 10 GB. Each release adds about 1.2 GB, so old versions go first: only the
+      # version the website offers now is kept, and after this upload the bucket holds it and the new one.
+      - name: Remove old versions from the release bucket
+        run: KEEP=1 bash .github/scripts/prune-r2.sh
       - name: Upload to the release bucket
         run: bash .github/scripts/publish-r2.sh out
+      - name: Check the bucket stays inside the free 10 GB
+        run: |
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          bytes=$(aws s3 ls "s3://$R2_BUCKET" --recursive --endpoint-url "$endpoint" | awk 'NF>=4{s+=$3} END{print s+0}')
+          echo "The release bucket now uses $(awk -v b="$bytes" 'BEGIN{printf "%.2f", b/1e9}') GB of the free 10 GB."
+          if [ "$bytes" -gt 8000000000 ]; then echo "::warning::The release bucket is over 8 GB. Check .github/scripts/prune-r2.sh."; fi
       # apt and dnf/zypper repositories, so Linux updates arrive through the normal software updater.
       # Switched on by the LINUX_REPO_GPG_KEY secret (see docs/LINUX-REPOS.md).
       - name: Linux package repositories

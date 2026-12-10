@@ -1617,16 +1617,16 @@
  {
   "id": "dnf-old-kernels",
   "name": "Remove old kernels (dnf)",
-  "description": "Keeps the running kernel and one spare, and removes older ones to free space in /boot.",
+  "description": "Keeps the running kernel and one other as a fallback, and removes older kernels to free space in /boot. No other package is removed.",
   "exec": "sh",
   "args": [
    "-c",
-   "old=$(dnf repoquery --installonly --latest-limit=-2 -q 2>/dev/null); if [ -z \"$old\" ]; then echo NOTHING_TO_REMOVE; exit 0; fi; echo \"$old\"; dnf remove -y $old"
+   "list=; [ \"$1\" = --list ] && list=1\nrun=$(uname -r)\nif command -v dpkg-query >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then pm=apt\n  vers=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-image-[0-9]*' 'linux-image-unsigned-[0-9]*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | sed -e 's/^linux-image-unsigned-//' -e 's/^linux-image-//' | sort -uV)\nelif command -v rpm >/dev/null 2>&1 && command -v dnf >/dev/null 2>&1; then pm=dnf\n  run=${run%%+*}\n  vers=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\\n' kernel-core kernel 2>/dev/null | grep -v 'not installed' | sort -uV)\nelse echo KERNELS_UNSUPPORTED; exit 0; fi\nif ! printf '%s\\n' \"$vers\" | grep -qxF \"$run\"; then echo \"KERNELS_RUNNING_UNLISTED: $run\"; exit 0; fi\nothers=$(printf '%s\\n' \"$vers\" | grep -vxF \"$run\" | grep .)\nspare=$(printf '%s\\n' \"$others\" | tail -n 1)\nold=$(printf '%s\\n' \"$others\" | grep -vxF \"${spare:-/}\" | grep .)\necho \"KERNEL_RUNNING: $run\"\n[ -n \"$spare\" ] && echo \"KERNEL_SPARE: $spare\"\nif [ -z \"$old\" ]; then echo KERNELS_NONE_OLD; exit 0; fi\necho \"KERNELS_OLD: $(echo $old)\"\n[ -n \"$list\" ] && exit 0\nif [ \"$pm\" = apt ]; then\n  pkgs=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | while read -r p; do for v in $old; do a=${v%-*}; case \"$p\" in (*-\"$v\") echo \"$p\" ;; (*-\"$a\"|*-\"$a\"-common) k=1; for x in $run $spare; do [ \"${x%-*}\" = \"$a\" ] && k=0; done; [ $k = 1 ] && echo \"$p\" ;; esac; done; done | sort -u)\n  [ -n \"$pkgs\" ] || { echo \"KERNELS_NOT_REMOVED: their packages could not be found\"; exit 1; }\n  sim=$(LC_ALL=C apt-get -s purge $pkgs 2>&1) || { echo \"$sim\"; echo \"KERNELS_NOT_REMOVED: apt would not remove them as asked (the log has its message)\"; exit 1; }\n  extra=$(printf '%s\\n' \"$sim\" | awk -v want=\"$(echo $pkgs)\" 'BEGIN { n = split(want, w, \" \"); for (i = 1; i <= n; i++) ok[w[i]] = 1 } /^(Purg|Remv) / { if (!($2 in ok)) print $2 }')\n  [ -z \"$extra\" ] || { echo \"KERNELS_NOT_REMOVED: removing them would also remove $(echo $extra)\"; exit 1; }\n  DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs || exit $?\nelse\n  pkgs=$(rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n' 2>/dev/null | while read -r n v full; do case \"$n\" in (kernel|kernel-core|kernel-modules|kernel-modules-*|kernel-devel|kernel-devel-matched|kernel-uki-*|kernel-debug|kernel-debug-*) for o in $old; do [ \"$v\" = \"$o\" ] && echo \"$full\"; done ;; esac; done | sort -u)\n  [ -n \"$pkgs\" ] || { echo \"KERNELS_NOT_REMOVED: their packages could not be found\"; exit 1; }\n  chk=$(LC_ALL=C rpm -e --test $pkgs 2>&1) || { echo \"$chk\"; echo \"KERNELS_NOT_REMOVED: other packages need them (the log names them)\"; exit 1; }\n  dnf remove -y --setopt=clean_requirements_on_remove=False $pkgs || exit $?\nfi\necho \"KERNELS_REMOVED: $(echo $old)\"\necho \"KERNELS_KEPT: $run (running)${spare:+ and $spare (spare)}\""
   ],
   "admin": true,
   "safety": {
    "level": "remove",
-   "warn": "Uninstalls older kernels. The running kernel and one spare are kept.",
+   "warn": "Uninstalls older kernels. The running kernel and one other are kept, and nothing else is removed.",
    "undo": "Cannot be undone, but the two kernels that are kept still start the computer."
   },
   "typicalMinutes": 3,
@@ -1636,9 +1636,29 @@
    "problem": "Remove old kernels (dnf) did not work.",
    "notes": [
     {
-     "pattern": "NOTHING_TO_REMOVE",
+     "pattern": "KERNELS_NOT_REMOVED: ([^\\n]+)",
+     "level": "attention",
+     "message": "Nothing was removed: $1. Remove old kernels by hand if that is intended."
+    },
+    {
+     "pattern": "KERNELS_RUNNING_UNLISTED: (\\S+)",
+     "level": "info",
+     "message": "The running kernel ($1) is not one of the installed kernel packages, so nothing was removed, to be safe."
+    },
+    {
+     "pattern": "KERNELS_UNSUPPORTED",
+     "level": "info",
+     "message": "This system looks after its own old kernels, so MendKit removed nothing."
+    },
+    {
+     "pattern": "KERNELS_NONE_OLD",
      "level": "good",
-     "message": "Only the current kernel and one spare are installed."
+     "message": "Only the running kernel and one spare are installed, so there was nothing to remove."
+    },
+    {
+     "pattern": "KERNELS_REMOVED: ([^\\n]+)[\\s\\S]*KERNELS_KEPT: ([^\\n]+)",
+     "level": "good",
+     "message": "Removed the old kernels $1. Kept $2."
     }
    ]
   },

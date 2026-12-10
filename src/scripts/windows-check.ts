@@ -4,12 +4,13 @@
  * with PowerShell's own parser, then runs the read-only Windows commands and checks their results map
  * to plain language. Usage: node dist/scripts/windows-check.js
  */
-import { spawnSync } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { loadCatalog } from '../engine/catalog';
-import { Engine } from '../engine/runner';
+import { Engine, friendlyFor } from '../engine/runner';
+import { REMOTE_ACT_SCRIPT, runRemoteAct, UNINSTALL_NOTES } from '../engine/remote';
 import { CommandDef } from '../engine/types';
 import { winSpaceCategories } from '../engine/wintools';
 import { forcesFromRegistry, policyConcerns, regRemoveArgs } from '../engine/browsers';
@@ -21,6 +22,7 @@ import { selfTempFolder, startupToggle } from '../engine/wintools';
 import { windowsElevated } from '../main/system';
 import { runSafetyChecks } from './safety-check';
 import { backdate } from './bug-hunt-tests';
+import { features2Real } from './features2-real';
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -287,6 +289,124 @@ async function main() {
     fail(`old drive access: ${(e as Error).message}`);
   }
 
+  // Ping, Wi-Fi and the speed test read numbers, not translated text. Run for real against this machine and a
+  // local test server that is slow, stalls or refuses, the way a customer's line can.
+  try {
+    const cat1 = loadCatalog(defs, 'win32');
+    const script = (id: string) => cat1.commands.get(id)!.args.slice(-1)[0];
+    const ps = (s: string) => new Promise<{ out: string; code: number | null }>((resolve) => {
+      execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', s], { windowsHide: true, timeout: 300000 }, (err, stdout, stderr) => resolve({ out: `${stdout}${stderr}`, code: err ? ((err as any).code ?? 1) : 0 }));
+    });
+    const ping = await ps(script('ping-internet').replace("$target='1.1.1.1'", "$target='127.0.0.1'"));
+    if (!/PING_LOSS: 0%/.test(ping.out) || !/PING_AVG_MS: \d+/.test(ping.out)) throw new Error(`ping of this machine: ${ping.out}`);
+    const wifi = await ps(script('wifi-signal'));
+    if (!/WIFI_SIGNAL: \d+|WIFI_API_UNAVAILABLE/.test(wifi.out) || /WIFI_API_ERROR/.test(wifi.out)) throw new Error(`the Wi-Fi API part did not run: ${wifi.out.slice(-600)}`);
+    // This machine has no Wi-Fi: netsh fails, and the step must say so rather than "details were read".
+    if (/WIFI_API_UNAVAILABLE/.test(wifi.out) && wifi.code === 0) throw new Error(`a computer without Wi-Fi is reported as fine: ${wifi.out.slice(-300)}`);
+    console.log(`ping and Wi-Fi: ping read from .NET (${/PING_AVG_MS: \d+/.exec(ping.out)?.[0]}); Wi-Fi API: ${/WIFI_\w+: .*/.exec(wifi.out)?.[0]}`);
+
+    const http = require('http');
+    const server = http.createServer((req: any, res: any) => {
+      res.on('error', () => undefined);
+      if (req.url === '/error') return res.writeHead(429).end('slow down');
+      res.writeHead(200, { 'Content-Length': 25000000 });
+      if (req.url === '/fast') return res.end(Buffer.alloc(25000000));
+      if (req.url === '/stall') return res.write(Buffer.alloc(100000));
+      const t = setInterval(() => (res.destroyed ? clearInterval(t) : res.write(Buffer.alloc(65536))), 100); // about 5 Mbps
+      req.on('close', () => clearInterval(t));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = server.address().port;
+    const speed = script('speed-test');
+    const target = "$u='https://speed.cloudflare.com/__down?bytes=25000000'; $limit=90; $stall=15";
+    if (!speed.includes(target)) throw new Error('the speed test script changed; update this check');
+    const st = cat1.commands.get('speed-test')!;
+    const run = async (url: string) => {
+      const r = await ps(speed.replace(target, `$u='${url}'; $limit=6; $stall=3`));
+      return { ...r, say: friendlyFor(st, r.code === 0 ? 'ok' : 'failed', r.out) };
+    };
+    try {
+      const slow = await run(`http://127.0.0.1:${port}/slow`);
+      if (slow.code !== 0 || slow.say.level !== 'attention' || !/Download speed is about [\d.]+ Mbps, which is slow: only \d+ MB of the 25 MB test file arrived in 6 seconds/.test(slow.say.message)) throw new Error(`slow line: ${slow.say.message} (${slow.out.trim()})`);
+      const fast = await run(`http://127.0.0.1:${port}/fast`);
+      if (fast.code !== 0 || fast.say.level !== 'info' || /slow/.test(fast.say.message)) throw new Error(`fast line: ${fast.say.message} (${fast.out.trim()})`);
+      const stall = await run(`http://127.0.0.1:${port}/stall`);
+      if (stall.code === 0 || !/stalled, twice/.test(stall.say.message)) throw new Error(`stalled download: ${stall.say.message} (${stall.out.trim()})`);
+      const refused = await run(`http://127.0.0.1:${port}/error`);
+      if (refused.code === 0 || !/turned the test away \(HTTP 429\)/.test(refused.say.message)) throw new Error(`server error: ${refused.say.message} (${refused.out.trim()})`);
+      const nobody = await run('http://127.0.0.1:1/');
+      if (nobody.code === 0 || !/could not be reached/.test(nobody.say.message)) throw new Error(`unreachable server: ${nobody.say.message} (${nobody.out.trim()})`);
+      console.log(`speed test: slow line measured (${/[\d.]+ Mbps/.exec(slow.say.message)?.[0]}), and stalled, refused and unreachable told apart`);
+    } finally {
+      server.close();
+    }
+  } catch (e) {
+    fail(`ping, Wi-Fi and speed test: ${(e as Error).message}`);
+  }
+
+  // The system file check's result comes from the CBS log (English in every Windows language). /verifyonly here,
+  // so the test machine is not repaired.
+  if (windowsElevated()) {
+    try {
+      const sfc = loadCatalog(defs, 'win32').commands.get('sfc')!;
+      const s = sfc.args.slice(-1)[0];
+      if (!s.includes(') /scannow')) throw new Error('the sfc script changed; update this check');
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', s.replace(') /scannow', ') /verifyonly')], { encoding: 'utf8', timeout: 40 * 60000 });
+      const out = `${r.stdout}${r.stderr}`.replace(/\u0000/g, '');
+      const marker = /SFC_RESULT: (\w+)/.exec(out)?.[1];
+      if (!marker || marker === 'UNKNOWN') throw new Error(`no result read from the CBS log (${marker}): ${out.slice(-1500)}`);
+      console.log(`system file check (verify only): ${marker}, read from the CBS log; ${friendlyFor(sfc, r.status === 0 ? 'ok' : 'failed', out).message}`);
+    } catch (e) {
+      fail(`system file check: ${(e as Error).message}`);
+    }
+  }
+
+  // Removing a remote-access program: the maker's uninstaller is waited for with everything it starts (it often
+  // hands over to a copy of itself and exits), but only up to a time limit, and Cancel stops the waiting. In both
+  // cases the uninstaller is left running, never ended half-way.
+  try {
+    parse('remote access job script', REMOTE_ACT_SCRIPT);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-un-'));
+    const fake = (name: string, seconds: number) => {
+      const done = path.join(dir, `${name}.done`);
+      const cmd = path.join(dir, `${name}.cmd`);
+      // Like an NSIS uninstaller: starts its real worker and exits at once.
+      fs.writeFileSync(cmd, `@echo off\r\nstart "" /b powershell.exe -NoProfile -Command "Start-Sleep ${seconds}; Set-Content -LiteralPath '${done}' done"\r\nexit /b 0\r\n`);
+      return { done, job: { action: 'uninstall', uninstall: [{ name, msi: '', quiet: cmd, command: cmd, silent: '' }] } };
+    };
+    const waitFor = async (f: string, s: number) => {
+      for (let i = 0; i < s && !fs.existsSync(f); i++) await new Promise((r) => setTimeout(r, 1000));
+      return fs.existsSync(f);
+    };
+    let out = '';
+    const w = (t: string) => (out += t);
+    // 1. Waited for until the worker it handed over to has finished.
+    const a = fake('Handover', 6);
+    let t0 = Date.now();
+    const ra = await runRemoteAct(a.job, w, undefined, dir, { silent: 60, interactive: 60 });
+    if (!ra.ok || !fs.existsSync(a.done) || Date.now() - t0 < 5000) throw new Error(`an uninstaller that hands over to another process was not waited for: ${JSON.stringify(ra)} after ${Date.now() - t0} ms: ${out}`);
+    // 2. A time limit: the step ends with a plain message, and the uninstaller carries on.
+    const b = fake('Slow Remote', 25);
+    out = '';
+    t0 = Date.now();
+    const rb = await runRemoteAct(b.job, w, undefined, dir, { silent: 4, interactive: 4 });
+    const sayB = friendlyFor({ id: 'u', name: 'u', description: '', exec: '', args: [], admin: true, friendly: { title: 'u', ok: '', problem: 'p', notes: UNINSTALL_NOTES } }, 'failed', out);
+    if (rb.ok || Date.now() - t0 > 20000 || !/^Slow Remote's uninstaller has not finished after 1 minute\. /.test(sayB.message) || !/taskbar/.test(sayB.message)) throw new Error(`the time limit did not end the wait with a clear message: ${JSON.stringify(rb)} ${sayB.message} after ${Date.now() - t0} ms: ${out}`);
+    if (!(await waitFor(b.done, 40))) throw new Error('the uninstaller was ended when the time limit passed');
+    // 3. Cancel: stops waiting at once, says the uninstaller was left to finish, and does not end it.
+    const c = fake('Cancelled Remote', 20);
+    out = '';
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 2000);
+    t0 = Date.now();
+    const rc = await runRemoteAct(c.job, w, ctl.signal, dir, { silent: 120, interactive: 120 });
+    if (rc.ok || Date.now() - t0 > 15000 || !/left to finish on its own/.test(rc.note ?? '')) throw new Error(`Cancel did not stop the wait plainly: ${JSON.stringify(rc)} after ${Date.now() - t0} ms: ${out}`);
+    if (!(await waitFor(c.done, 40))) throw new Error('Cancel ended the uninstaller part-way');
+    console.log('remote access removal: an uninstaller that hands over is waited for; the time limit and Cancel leave it running and say so');
+  } catch (e) {
+    fail(`remote access uninstall wait: ${(e as Error).message}`);
+  }
+
   // The safety rules hold on Windows too (paths, the restore point gate, never overwriting).
   try {
     await runSafetyChecks(root);
@@ -387,5 +507,8 @@ async function main() {
     }
     console.log('  app update scripts parse as PowerShell OK');
   }
+
+  // Hijacked settings, drive encryption and the new build check, with their fixes run for real.
+  await features2Real({ root, elevated: windowsElevated(), change: !!process.env.CI });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

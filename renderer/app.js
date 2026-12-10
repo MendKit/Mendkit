@@ -813,7 +813,9 @@ function showResults(r) {
   if (r.id === 'popups') {
     const bc = el('button', { className: 'ghost', textContent: 'Browser cleanup' });
     bc.onclick = () => showBrowserClean();
-    view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'Pop-ups usually come from the browser: a website allowed to show notifications, or an unwanted extension. Browser cleanup lists and removes both.' }), bc));
+    const hj = el('button', { className: 'ghost', textContent: 'Hijacked settings' });
+    hj.onclick = () => showHijack();
+    view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'Pop-ups usually come from the browser: a website allowed to show notifications, or an unwanted extension. Browser cleanup lists and removes both. If they keep coming back, Hijacked settings checks the hosts file, proxy, DNS and shortcuts adware changes.' }), bc, hj));
   }
 
   const list = el('div', { className: 'results' });
@@ -2434,6 +2436,8 @@ async function renderReinstall(view) {
 
 // ---------- Undo Center ----------
 
+/** Extra Undo Center sections added by feature files (renderer/hijack.js, renderer/encryption.js): (view, again) => Promise. */
+const UNDO_EXTRAS = [];
 async function renderUndo(view) {
   view.append(el('h1', { textContent: 'Undo Center' }), el('p', { className: 'lead', textContent: 'Everything MendKit has changed on this computer, with a way to put each thing back.' }));
   const c = await api.changes();
@@ -2499,6 +2503,8 @@ async function renderUndo(view) {
     }
     view.append(t);
   }
+  for (const extra of UNDO_EXTRAS) await extra(view, again);
+  if (state.screen !== 'undo') return;
   view.append(el('h2', { textContent: 'Repairs and cleanups' }));
   if (c.systemRestore) {
     const sr = el('button', { textContent: 'Open System Restore' });
