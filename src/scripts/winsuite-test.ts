@@ -15,6 +15,7 @@ import { dangerProblems, loadAllowlist } from '../engine/safety';
 import { decodeProductKey, describeActivation, encodeProductKey, inventoryCsv, isGenericKey, parseWlanXml, programsFromMac, programsFromTabs, programsFromUninstall, specsText, toCsv } from '../engine/sysinfo';
 import { loadToolbox, toolboxGroups, toolboxPlan, toolboxProblems } from '../engine/toolbox';
 import { installedFromScan } from '../main/debloatprobe';
+import * as ENC from '../engine/encryption';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`winsuite: ${msg}`);
@@ -23,8 +24,18 @@ const must = (cond: unknown, msg: string) => {
 /** Commands that drop the network, restart a driver or start a long install must never run in the CI's non-administrator pass. */
 const NOT_ON_A_CHECK_MACHINE = ['ip-renew', 'graphics-restart', 'apps-reregister-all', 'netfx35-on', 'vcredist-repair', 'firewall-reset', 'chkdsk-schedule', 'wmi-salvage', 'driver-restore', 'search-index-rebuild'];
 
+/** Every command the Windows suite added or changed. */
+const SUITE_COMMANDS = ['start-search-restart', 'start-reregister', 'store-reset', 'store-reregister', 'apps-reregister-all', 'secapp-reset', 'search-index-rebuild', 'wmi-check', 'wmi-salvage', 'icon-cache-rebuild', 'font-cache-rebuild', 'time-sync', 'chkdsk-schedule', 'event-errors', 'profile-check', 'activation-info', 'firewall-reset', 'ip-renew', 'graphics-restart', 'driver-restore', 'vcredist-repair', 'netfx35-on', 'office-repair', 'onedrive-reset', 'teams-cache', 'windows-update-reset'];
+
 function repairs(defs: string): void {
   const cat = loadCatalog(defs, 'win32', () => true);
+  // The engine replaces %NAME% in a command's text before it runs. None of the suite's commands may hold text
+  // that this would change, unless the command asks for its text to be left alone (literalArgs).
+  for (const id of SUITE_COMMANDS) {
+    const c = cat.commands.get(id);
+    must(c, `${id} is missing from the catalog`);
+    must(c!.literalArgs || !/%[^%]+%/.test([c!.exec, ...c!.args].join(' ')), `${id} holds %NAME% text that the engine would replace before PowerShell sees it`);
+  }
   for (const id of NOT_ON_A_CHECK_MACHINE) must(cat.commands.get(id)?.admin, `${id} must need administrator rights, so the read-only pass in windows-check never runs it`);
   const recipes = JSON.parse(fs.readFileSync(path.join(defs, 'recipes.json'), 'utf8')) as { id: string; steps: Record<string, { command: string }[]> }[];
   const symptoms = JSON.parse(fs.readFileSync(path.join(defs, 'symptoms.json'), 'utf8')) as { id: string; label: string; recipe: string }[];
@@ -86,6 +97,20 @@ async function tweaks(defs: string, tmp: string): Promise<void> {
     must(off.steps[0].status === 'ok' && !(await mgr.isOn(t)), `tweak ${t.id} did not turn off`);
   }
   must((await snapshot()) === start, 'turning every tweak on and off did not leave the registry as it was');
+  // A value that was REG_EXPAND_SZ with %windir% in it before a tweak comes back exactly, type and text,
+  // even with the variable set (the tweak engine writes through reg.exe, never through %NAME% replacement).
+  process.env.MK_WINSUITE_VAR = 'C:\\Expanded';
+  for (const t of all.filter((x) => !x.detectOnly).slice(0, 12)) {
+    const e = t.entries[0];
+    const before = { type: 'REG_EXPAND_SZ', data: '%MK_WINSUITE_VAR%\\System32\\x.exe' };
+    await reg.set(e.path, e.name, before.type, before.data);
+    await eng.runSteps('on', t.name, 'tweak', [mgr.step(t.id, true)], { elevated: true });
+    await eng.runSteps('off', t.name, 'tweak', [mgr.step(t.id, false)], { elevated: true });
+    const after = await reg.get(e.path, e.name);
+    must(after.exists && after.type === before.type && after.data === before.data, `tweak ${t.id} did not put back a REG_EXPAND_SZ value exactly: ${JSON.stringify(after)}`);
+    await (e.off === null ? reg.del(e.path, e.name) : reg.set(e.path, e.name, e.type, e.off));
+  }
+  delete process.env.MK_WINSUITE_VAR;
   must(mgr.journalIds().length === 0, 'the tweak journal is not empty after turning everything off');
 }
 
@@ -143,6 +168,7 @@ function debloat(defs: string): void {
     }
   };
   for (const n of ['Microsoft.WindowsStore', 'Microsoft.DesktopAppInstaller', 'Microsoft.MicrosoftEdge.Stable', 'Contoso.Unknown', "Microsoft.BingNews'; Remove-Item C:\\ -Recurse; '", 'Microsoft.BingNews*']) must(refuse(n), `removing ${n} must be refused`);
+  must(removeCommand({ name: 'Microsoft.BingNews', title: 'News' }, lists, true).literalArgs && reinstallCommand('News', '9WZDNCRFHVFW').literalArgs, 'app removal and reinstall commands must be run as written, without %NAME% replacement');
   must(reinstallCommand('News', '9WZDNCRFHVFW').args.join(' ') === 'install --id 9WZDNCRFHVFW --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity', 'reinstalling must use the Store ID from the msstore source');
   let bad = false;
   try {
@@ -253,6 +279,42 @@ function toolbox(root: string, defs: string): void {
   for (const f of ['debloat.js', 'sysinfo.js', 'toolbox.js']) must(!/!['"`]/.test(r(f).replace(/!\w|!=|!\(|!\[/g, '')), `${f} has an exclamation mark in its wording`);
 }
 
+/**
+ * The BitLocker actions are held for this release (ENC.BITLOCKER_ACTIONS_ON): no button for them on the
+ * screen, and every one refused by the main process. Turned on, everything is as before.
+ */
+function bitlockerHeld(root: string): void {
+  const v = (o: Partial<ENC.WinVolume>): ENC.WinVolume => ({ mount: 'C:', type: 'OperatingSystem', status: 'FullyEncrypted', protection: 'On', percent: 100, method: 'XtsAes128', lock: 'Unlocked', autoUnlock: false, protectors: [{ type: 'Tpm', id: '{A}' }, { type: 'RecoveryPassword', id: '{B}' }], ...o });
+  const facts: ENC.EncryptionFacts = { platform: 'win32', elevated: true, win: { quick: [], volumes: [v({}), v({ mount: 'D:', type: 'Data', autoUnlock: true }), v({ mount: 'E:', type: 'Data', protectors: [{ type: 'ExternalKey', id: '{C}' }] }), v({ mount: 'F:', type: 'Data', protection: 'Off', suspendCount: 0 })], backups: [], microsoftAccount: true, workAccount: false, domain: false } };
+  const checks = ENC.encryptionChecks(facts);
+  const actions = (cs: ENC.EncCheck[]) => cs.flatMap((c) => c.actions);
+  for (const a of ENC.BITLOCKER_HELD_ACTIONS) must(actions(checks).includes(a), `the sample should offer ${a} when the actions are on`);
+  must(JSON.stringify(ENC.shownChecks(checks, true)) === JSON.stringify(checks), 'with the BitLocker actions on, the screen must show the checks unchanged');
+  must(!ENC.BITLOCKER_ACTIONS_ON, 'the BitLocker actions are held for this release: BITLOCKER_ACTIONS_ON must be false');
+  const shown = ENC.shownChecks(checks);
+  for (const a of ENC.BITLOCKER_HELD_ACTIONS) must(!actions(shown).includes(a), `held BitLocker action ${a} is still offered on the screen`);
+  for (const c of shown.filter((x, i) => checks[i].actions.some((a) => ENC.BITLOCKER_HELD_ACTIONS.includes(a)))) must(c.actions.includes('open-bitlocker') && /BitLocker settings|manage-bde/.test(c.message), `${c.id} must say what to do in Windows instead`);
+  must(/manage-bde -protectors -add E: -RecoveryPassword/.test(shown.find((c) => c.id === 'vol:E::nokey')?.message ?? ''), 'a drive with no recovery key must say how to add one with Windows');
+  let threw = false;
+  try {
+    ENC.refuseHeldBitLocker();
+  } catch {
+    threw = true;
+  }
+  must(threw, 'a held BitLocker action must be refused');
+  ENC.refuseHeldBitLocker(true);
+  // Every held action refuses first thing in the main process, and the screen and the Undo Center follow the switch.
+  const main = fs.readFileSync(path.join(root, 'src', 'main', 'encryption.ts'), 'utf8');
+  for (const ch of ['encryption-keys', 'encryption-save-key', 'encryption-suspend', 'encryption-resume', 'encryption-add-key', 'encryption-remove-added-key']) {
+    const at = main.indexOf(`ipcMain.handle('${ch}'`);
+    must(at >= 0 && /^[^\n]*\n\s*refuseHeldBitLocker\(\);/.test(main.slice(at)), `${ch} must refuse first thing while the BitLocker actions are held`);
+  }
+  must(/checks: shownChecks\(encryptionChecks\(facts\)\)/.test(main) && /'encryption-added-keys', \(\) => \(BITLOCKER_ACTIONS_ON \? readAdded\(\) : \[\]\)/.test(main), 'the scan and the Undo Center must follow the BitLocker switch');
+  must(/case 'open-bitlocker'/.test(fs.readFileSync(path.join(root, 'renderer', 'encryption.js'), 'utf8')), 'the screen must offer Windows\' BitLocker settings');
+  const guide = (JSON.parse(fs.readFileSync(path.join(root, 'definitions', 'guides.json'), 'utf8')) as { id: string }[]).find((g) => g.id === 'mk-encryption');
+  must(!/click (Save the key to a file|Add a recovery key|Pause protection|Show the recovery key|Resume protection and)/i.test(JSON.stringify(guide)), 'the drive encryption guide still tells people to click a held button');
+}
+
 export async function winsuiteTests(root: string): Promise<void> {
   const defs = path.join(root, 'definitions');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-winsuite-'));
@@ -267,6 +329,8 @@ export async function winsuiteTests(root: string): Promise<void> {
     console.log('windows suite: product keys, activation, Wi-Fi profiles, installed software and specs files read and written correctly OK');
     toolbox(root, defs);
     console.log('windows suite: repair toolbox lists real commands, runs them in order with a restore point first, and asks first OK');
+    bitlockerHeld(root);
+    console.log('BitLocker actions held for this release: no buttons, refused by the main process, Windows\' own settings offered instead; read-only status unchanged OK');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

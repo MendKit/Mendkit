@@ -89,6 +89,26 @@ export async function winsuiteReal(root: string): Promise<void> {
   }
   say(`tweaks: ${tested} turned on and back off, ${reversed} (on already) off and back on, of ${tweaks.length}; registry exactly as before`);
 
+  // A value that is REG_EXPAND_SZ with %windir% in it before a tweak must come back exactly as it was: same
+  // type, %windir% not replaced. Planted on this account's file extensions setting, then put back.
+  {
+    const t = tweaks.find((x) => x.id === 'file-extensions')!;
+    const e = t.entries[0];
+    const orig = await windowsRegistry.get(e.path, e.name);
+    try {
+      await windowsRegistry.set(e.path, e.name, 'REG_EXPAND_SZ', '%windir%\\mendkit-check.exe');
+      await eng.runSteps('tweak-on', t.name, 'tweak', [mgr.step(t.id, true)], opts);
+      await eng.runSteps('tweak-off', t.name, 'tweak', [mgr.step(t.id, false)], opts);
+      const after = await windowsRegistry.get(e.path, e.name);
+      const kind = ps(`(Get-Item 'Registry::${e.path.replace(/^HKCU/, 'HKEY_CURRENT_USER')}').GetValueKind('${e.name}')`).stdout.trim();
+      if (after.type !== 'REG_EXPAND_SZ' || after.data !== '%windir%\\mendkit-check.exe' || kind !== 'ExpandString') fail(`a REG_EXPAND_SZ value was not put back exactly after a tweak: ${JSON.stringify(after)} (${kind})`);
+      else say('tweaks: a REG_EXPAND_SZ value with %windir% in it came back exactly after on and off');
+    } finally {
+      if (orig.exists) await windowsRegistry.set(e.path, e.name, orig.type!, orig.data!);
+      else await windowsRegistry.del(e.path, e.name);
+    }
+  }
+
   // 2. Repairs run for real.
   const run = async (id: string, allow: RegExp | null = null) => {
     const s = await eng.runCommands(id, id, [id], opts);

@@ -95,6 +95,8 @@ export function removeCommand(o: Pick<Offer, 'name' | 'title'>, lists: BloatList
     name: `Remove ${o.title}`,
     description: `Removes ${o.title}.`,
     ...ps(alsoNewAccounts ? `${user}; ${all}` : user),
+    // The package name is written into the script as it is; the engine must not replace %NAME% in it.
+    literalArgs: true,
     admin: alsoNewAccounts,
     safety: { level: 'remove', warn: `Removes ${o.title}${alsoNewAccounts ? ' for this account and for accounts made from now on' : ' for this account'}.`, undo: gone ? 'Cannot be undone: Microsoft no longer offers this app.' : 'Undo Center, Apps MendKit removed, Install again (from the Microsoft Store).' },
     typicalMinutes: 1,
@@ -111,6 +113,7 @@ export function reinstallCommand(title: string, store: string): CommandDef {
     description: `Installs ${title} from the Microsoft Store.`,
     exec: 'winget.exe',
     args: ['install', '--id', store, '--source', 'msstore', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'],
+    literalArgs: true,
     admin: false,
     safety: { level: 'routine' },
     typicalMinutes: 2,

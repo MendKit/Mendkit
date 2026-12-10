@@ -525,6 +525,12 @@
    "kind": "fs-delete",
    "lines": 1,
    "reason": "Deletes only its own private temporary folder of Wi-Fi profile exports, straight after reading them, so saved passwords do not stay on disk."
+  },
+  {
+   "file": "src/engine/encryption.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "Only text on the screen: while MendKit's BitLocker buttons are held, it tells the technician how to add a recovery key with Windows' own manage-bde. MendKit runs nothing here."
   }
  ],
  "handlers": {

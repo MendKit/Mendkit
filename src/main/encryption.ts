@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -5,7 +6,7 @@ import * as path from 'path';
 import { Engine } from '../engine/runner';
 import { requireConfirmed } from '../engine/safety';
 import { RunSummary } from '../engine/types';
-import { addKeyCommand, encryptionChecks, isMount, keyFileText, keyIdWatcher, removeAddedKeyCommand, resumeCommand, saveKeyRefusal, suspendCommand } from '../engine/encryption';
+import { addKeyCommand, BITLOCKER_ACTIONS_ON, encryptionChecks, isMount, keyFileText, keyIdWatcher, refuseHeldBitLocker, removeAddedKeyCommand, resumeCommand, saveKeyRefusal, shownChecks, suspendCommand } from '../engine/encryption';
 import { readEncryptionFacts, windowsDriveEncryption, windowsRecoveryKeys } from './encryptionprobe';
 import { isElevated } from './system';
 
@@ -34,10 +35,12 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
 
   ipcMain.handle('encryption-scan', async () => {
     const facts = await readEncryptionFacts({ elevated: isElevated() });
-    return { checks: encryptionChecks(facts), facts, elevated: isElevated(), platform: process.platform };
+    // While the BitLocker actions are held (BITLOCKER_ACTIONS_ON), their buttons are left out of the results.
+    return { checks: shownChecks(encryptionChecks(facts)), facts, elevated: isElevated(), platform: process.platform };
   });
 
   ipcMain.handle('encryption-keys', async (_e, mount: string) => {
+    refuseHeldBitLocker();
     needWindowsAdmin();
     if (!isMount(mount)) throw new Error('Not a drive letter');
     const keys = await windowsRecoveryKeys(mount);
@@ -46,6 +49,7 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
   });
 
   ipcMain.handle('encryption-save-key', async (_e, mount: string) => {
+    refuseHeldBitLocker();
     needWindowsAdmin();
     if (!isMount(mount)) throw new Error('Not a drive letter');
     const keys = await windowsRecoveryKeys(mount);
@@ -66,18 +70,21 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
   const runOne = (id: string, title: string, def: ReturnType<typeof suspendCommand>): Promise<RunSummary> => engine.runSteps(id, title, 'command', [def], { elevated: isElevated() });
 
   ipcMain.handle('encryption-suspend', async (_e, mount: string, confirmed?: boolean) => {
+    refuseHeldBitLocker();
     requireConfirmed(confirmed, 'Pausing BitLocker');
     if (!win || !isMount(mount)) throw new Error('Not a BitLocker drive');
     return runOne('bitlocker-suspend', `Pause BitLocker on ${mount} for one restart`, suspendCommand(mount));
   });
 
   ipcMain.handle('encryption-resume', async (_e, mount: string, confirmed?: boolean) => {
+    refuseHeldBitLocker();
     requireConfirmed(confirmed, 'Resuming BitLocker');
     if (!win || !isMount(mount)) throw new Error('Not a BitLocker drive');
     return runOne('bitlocker-resume', `Resume BitLocker on ${mount}`, resumeCommand(mount));
   });
 
   ipcMain.handle('encryption-add-key', async (_e, mount: string, confirmed?: boolean) => {
+    refuseHeldBitLocker();
     requireConfirmed(confirmed, 'Adding a recovery key');
     if (!win || !isMount(mount)) throw new Error('Not a BitLocker drive');
     // Output arrives in pieces: the ID line can be split between two of them.
@@ -97,9 +104,11 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
     return s;
   });
 
-  ipcMain.handle('encryption-added-keys', () => readAdded());
+  // Nothing to offer in the Undo Center while the BitLocker actions are held.
+  ipcMain.handle('encryption-added-keys', () => (BITLOCKER_ACTIONS_ON ? readAdded() : []));
 
   ipcMain.handle('encryption-remove-added-key', async (_e, id: string, confirmed?: boolean) => {
+    refuseHeldBitLocker();
     requireConfirmed(confirmed, 'Removing the recovery key MendKit added');
     if (!win) throw new Error('This is for Windows drives encrypted with BitLocker.');
     const rec = readAdded().find((a) => a.id === String(id));
@@ -111,6 +120,11 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
 
   ipcMain.handle('encryption-open', (_e, what: string) => {
     if (what === 'msa') return shell.openExternal('https://account.microsoft.com/devices/recoverykey');
+    // Windows' own BitLocker settings, which ask for themselves before changing anything.
+    if (what === 'bitlocker' && win) {
+      spawn('control.exe', ['/name', 'Microsoft.BitLockerDriveEncryption'], { detached: true, stdio: 'ignore' }).unref();
+      return;
+    }
     if (what === 'filevault' && process.platform === 'darwin') return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?FileVault');
     throw new Error('Unknown page');
   });
