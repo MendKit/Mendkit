@@ -10,6 +10,7 @@ import { ActionStep, Engine, toolCommand } from '../engine/runner';
 import { TweakManager, TweakPreset } from '../engine/tweaks';
 import { Catalog, CommandDef, Level, RunSummary, StepResult } from '../engine/types';
 import { detectApps } from './apps';
+import { selfProgram } from './paths';
 import { getTemps, isElevated, powershellScript } from './system';
 
 /**
@@ -32,7 +33,7 @@ const TASK = 'MendKit monthly maintenance';
 const run = (cmd: string, args: string[], timeout = 30000): Promise<{ ok: boolean; out: string }> =>
   new Promise((resolve) => execFile(cmd, args, { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}` })));
 
-export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr: TweakManager; presets: TweakPreset[]; appTable: AppDef[]; hasFlatpak: boolean; getWin: () => BrowserWindow | null; logDir: string; noteToolRun: (s: RunSummary) => void }): void {
+export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr: TweakManager; presets: TweakPreset[]; appTable: AppDef[]; hasFlatpak: boolean; unavailable: (pkg: string) => boolean; getWin: () => BrowserWindow | null; logDir: string; noteToolRun: (s: RunSummary) => void }): void {
   const { engine, catalog, tweakMgr, appTable } = ctx;
   const userData = app.getPath('userData');
   const defs = path.join(app.getAppPath(), 'definitions');
@@ -59,7 +60,7 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
     tweaks: strings(p?.tweaks),
     tweakPreset: ['standard', 'minimal'].includes(String(p?.tweakPreset)) ? String(p.tweakPreset) : '',
   });
-  const canInstall = (a: AppDef) => !!(catalog.manager && a[catalog.manager]) || (ctx.hasFlatpak && !!a.flatpak);
+  const canInstall = (a: AppDef) => !!(catalog.manager && a[catalog.manager] && !ctx.unavailable(a[catalog.manager]!)) || (ctx.hasFlatpak && !!a.flatpak);
 
   ipcMain.handle('profiles', () => ({
     profiles: all(),
@@ -97,7 +98,7 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
     const p = all().find((x) => x.id === String(id));
     if (!p) throw new Error('Unknown profile');
     const steps: (CommandDef | ActionStep)[] = [];
-    const plan = installPlan({ format: 2, platform: '', winget: null, apps: p.apps, other: [] }, appTable, catalog.manager, ctx.hasFlatpak);
+    const plan = installPlan({ format: 2, platform: '', winget: null, apps: p.apps, other: [] }, appTable, catalog.manager, ctx.hasFlatpak, ctx.unavailable);
     plan.installs.forEach((i, n) => steps.push(toolCommand({ id: `profile-app-${n}`, name: i.app.name, job: '', description: `Installs ${i.app.name}.`, license: 'free', packages: { [i.manager]: i.pkg } }, 'install', i.manager)));
     for (const tid of p.tools) {
       const t = catalog.tools.find((x) => x.id === tid);
@@ -143,7 +144,7 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
     if (process.platform === 'win32') {
       if (!on) await run('schtasks.exe', ['/Delete', '/TN', TASK, '/F']);
       else {
-        const tr = [process.execPath, ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
+        const tr = [selfProgram(), ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
         // With administrator rights the task also runs elevated, so cleanup and scan steps are not skipped.
         const r = await run('schtasks.exe', ['/Create', '/TN', TASK, '/TR', tr, '/SC', 'MONTHLY', '/D', '1', '/ST', '12:00', '/F', ...(isElevated() ? ['/RL', 'HIGHEST'] : [])]);
         if (!r.ok) throw new Error(r.out.trim() || 'The scheduled task could not be created');
@@ -154,7 +155,7 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
       if (on) {
         const x = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
         fs.mkdirSync(path.dirname(plist), { recursive: true });
-        fs.writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>com.mendkit.maintenance</string>\n<key>ProgramArguments</key><array>${[process.execPath, ...args].map((a) => `<string>${x(a)}</string>`).join('')}</array>\n<key>StartCalendarInterval</key><dict><key>Day</key><integer>1</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>\n</dict></plist>\n`);
+        fs.writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>com.mendkit.maintenance</string>\n<key>ProgramArguments</key><array>${[selfProgram(), ...args].map((a) => `<string>${x(a)}</string>`).join('')}</array>\n<key>StartCalendarInterval</key><dict><key>Day</key><integer>1</integer><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>\n</dict></plist>\n`);
         const r = await run('launchctl', ['load', '-w', plist]);
         if (!r.ok) throw new Error(r.out.trim() || 'The schedule could not be loaded');
       }
@@ -164,7 +165,7 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
       if (on) {
         fs.mkdirSync(unitDir, { recursive: true });
         const q = (s: string) => `"${s.replace(/(["\\$`])/g, '\\$1')}"`;
-        fs.writeFileSync(path.join(unitDir, 'mendkit-maintenance.service'), `[Unit]\nDescription=MendKit monthly maintenance\n\n[Service]\nType=oneshot\nExecStart=${[process.execPath, ...args].map(q).join(' ')}\n`);
+        fs.writeFileSync(path.join(unitDir, 'mendkit-maintenance.service'), `[Unit]\nDescription=MendKit monthly maintenance\n\n[Service]\nType=oneshot\nExecStart=${[selfProgram(), ...args].map(q).join(' ')}\n`);
         fs.writeFileSync(path.join(unitDir, 'mendkit-maintenance.timer'), `[Unit]\nDescription=MendKit monthly maintenance\n\n[Timer]\nOnCalendar=*-*-01 12:00:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n`);
         await run('systemctl', ['--user', 'daemon-reload']);
         const r = await run('systemctl', ['--user', 'enable', '--now', 'mendkit-maintenance.timer']);

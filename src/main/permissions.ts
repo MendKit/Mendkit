@@ -209,7 +209,9 @@ export function registerPermissions(): { needsSetup: () => Promise<boolean> } {
         },
       );
     } else {
-      const pk = (await run('sh', ['-c', 'command -v pkexec || command -v sudo'])).ok;
+      // Admin steps go through pkexec only (main.ts): sudo cannot show a password prompt to an app
+      // started from the desktop, so having sudo alone does not let repairs run.
+      const pk = (await run('sh', ['-c', 'command -v pkexec'])).ok;
       const cams = fs.existsSync('/dev') ? fs.readdirSync('/dev').filter((n) => /^video\d+$/.test(n)) : [];
       let camState: PermState = cams.length ? 'granted' : 'not-needed';
       for (const c of cams) {
@@ -223,12 +225,12 @@ export function registerPermissions(): { needsSetup: () => Promise<boolean> } {
         {
           id: 'admin',
           name: 'Password prompt for repairs',
-          why: 'System repairs run through pkexec or sudo and ask for your password once.',
+          why: 'System repairs run through the desktop\'s password prompt (pkexec, part of polkit) and ask for your password once.',
           state: pk ? 'granted' : 'denied',
           required: true,
           canAsk: false,
           canOpen: false,
-          help: 'Install polkit (pkexec) or sudo with your package manager.',
+          help: 'Install pkexec (the polkit or policykit-1 package) with your package manager, then restart MendKit.',
         },
         {
           id: 'camera',

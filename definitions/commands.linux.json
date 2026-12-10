@@ -52,6 +52,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "System version",
@@ -62,19 +63,17 @@
  {
   "id": "disk-usage",
   "name": "Disk usage",
-  "description": "Shows free and used space per file system.",
-  "exec": "df",
+  "description": "Shows free and used space on each drive. Read-only images that are always full (Snap apps, AppImages, CDs and the live system on a USB stick) are left out.",
+  "exec": "sh",
   "args": [
-   "-h",
-   "-x",
-   "tmpfs",
-   "-x",
-   "devtmpfs"
+   "-c",
+   "df -hP -x tmpfs -x devtmpfs -x squashfs -x iso9660 -x udf 2>/dev/null | grep -v ' /[^ ]*/\\.mount_[^ ]*$'"
   ],
   "admin": false,
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Storage space",
@@ -102,6 +101,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "smartctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -135,6 +135,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "systemctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -172,6 +173,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "journalctl",
   "typicalMinutes": 1,
   "friendly": {
@@ -269,6 +271,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "apt-get",
   "typicalMinutes": 1,
   "friendly": {
@@ -375,6 +378,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "dnf",
   "typicalMinutes": 2,
   "friendly": {
@@ -396,6 +400,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "dnf",
   "typicalMinutes": 2,
   "okExitCodes": [
@@ -486,6 +491,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "pacman",
   "typicalMinutes": 1,
   "friendly": {
@@ -498,22 +504,34 @@
   "id": "pacman-updates-list",
   "name": "List updates (pacman)",
   "description": "Lists packages with updates. Installs nothing.",
-  "exec": "checkupdates",
-  "args": [],
+  "exec": "sh",
+  "args": [
+   "-c",
+   "if command -v checkupdates >/dev/null 2>&1; then checkupdates; r=$?; [ \"$r\" = 2 ] && { echo NO_UPDATES; exit 0; }; exit $r; fi\necho \"checkupdates is not on this computer (it comes in the pacman-contrib package): comparing with the package lists from the last update.\"\npacman -Qu; r=$?; [ \"$r\" = 1 ] && { echo NO_UPDATES; exit 0; }; exit $r"
+  ],
   "admin": false,
+  "readOnly": true,
   "safety": {
    "level": "read"
   },
-  "requires": "checkupdates",
+  "requires": "pacman",
   "typicalMinutes": 2,
-  "okExitCodes": [
-   0,
-   2
-  ],
   "friendly": {
    "title": "System updates",
    "ok": "System updates were checked.",
-   "problem": "Updates could not be checked."
+   "problem": "Updates could not be checked.",
+   "notes": [
+    {
+     "pattern": "NO_UPDATES",
+     "level": "good",
+     "message": "The system is up to date."
+    },
+    {
+     "pattern": "^\\S+ \\S+ -> \\S+",
+     "level": "attention",
+     "message": "System updates are available."
+    }
+   ]
   }
  },
  {
@@ -594,6 +612,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "zypper",
   "typicalMinutes": 2,
   "friendly": {
@@ -824,6 +843,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "upower",
   "typicalMinutes": 1,
   "friendly": {
@@ -857,6 +877,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "clamscan",
   "heavy": true,
   "typicalMinutes": 30,
@@ -907,6 +928,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "lpstat",
   "typicalMinutes": 1,
   "friendly": {
@@ -1004,6 +1026,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "ip",
   "typicalMinutes": 1,
   "friendly": {
@@ -1027,6 +1050,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Active connection",
@@ -1095,6 +1119,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "nmcli",
   "typicalMinutes": 1,
   "friendly": {
@@ -1116,6 +1141,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "ping",
   "typicalMinutes": 1,
   "friendly": {
@@ -1160,6 +1186,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "ping",
   "typicalMinutes": 1,
   "friendly": {
@@ -1198,6 +1225,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "getent",
   "typicalMinutes": 1,
   "friendly": {
@@ -1213,12 +1241,13 @@
   "exec": "sh",
   "args": [
    "-c",
-   "b=$(curl -s -m 120 -o /dev/null -w \"%{speed_download}\" \"https://speed.cloudflare.com/__down?bytes=25000000\") || { echo SPEED_FAIL; exit 1; }; echo \"$b\" | awk '{printf \"Download speed: %.1f Mbps\\n\", $1*8/1000000}'"
+   "u=\"https://speed.cloudflare.com/__down?bytes=25000000\"\nfor n in 1 2; do\n  r=$(curl -sS -o /dev/null --connect-timeout 15 -m 90 -y 20 -Y 20000 -w \"%{http_code} %{size_download} %{speed_download}\" \"$u\"); c=$?\n  set -- $r\n  [ \"${2:-0}\" -ge 2000000 ] && break\n  [ \"$n\" = 1 ] && sleep 3\ndone\nif [ \"${2:-0}\" -ge 2000000 ] && [ \"$1\" = 200 ]; then\n  m=$(echo \"$3\" | awk '{printf \"%.1f\", $1*8/1000000}')\n  if [ \"$c\" = 0 ]; then echo \"Download speed: $m Mbps\"; else echo \"Download speed: $m Mbps, SLOW: only $(($2 / 1000000)) MB of the 25 MB test file arrived in 90 seconds\"; fi\n  exit 0\nfi\ncase \"${1:-000}\" in\n  000) echo \"SPEED_UNREACHABLE: the speed test server did not answer (curl error $c)\" ;;\n  200) echo \"SPEED_STALLED: the download started but stopped (curl error $c, $2 bytes)\" ;;\n  *) echo \"SPEED_SERVER_ERROR: HTTP $1\" ;;\nesac\nexit 1"
   ],
   "admin": false,
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "curl",
   "typicalMinutes": 1,
   "timeoutMinutes": 4,
@@ -1228,14 +1257,29 @@
    "problem": "The speed test could not run.",
    "notes": [
     {
-     "pattern": "SPEED_FAIL",
-     "level": "problem",
-     "message": "The speed test could not reach its server. Check the internet connection (run Network check), then try again."
+     "pattern": "Download speed: ([\\d.,]+) Mbps, SLOW: (.*)",
+     "level": "attention",
+     "message": "Download speed is about $1 Mbps, which is slow: $2."
     },
     {
      "pattern": "Download speed: ([\\d.,]+) Mbps",
      "level": "info",
      "message": "Download speed is about $1 Mbps."
+    },
+    {
+     "pattern": "SPEED_UNREACHABLE",
+     "level": "problem",
+     "message": "The speed test server (speed.cloudflare.com) could not be reached, so the speed was not measured. If websites open normally, a firewall, web filter or VPN is probably blocking it; if they do not, run Reach the internet and Website name lookup."
+    },
+    {
+     "pattern": "SPEED_STALLED",
+     "level": "problem",
+     "message": "The speed test download started but stalled, twice, so the speed was not measured. The connection may be dropping out: run Reach the internet to check for lost packets, then try again."
+    },
+    {
+     "pattern": "SPEED_SERVER_ERROR: HTTP (\\d+)",
+     "level": "problem",
+     "message": "The speed test server turned the test away (HTTP $1), so the speed was not measured. Try again in a few minutes."
     }
    ]
   }
@@ -1253,6 +1297,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Backup",
@@ -1285,6 +1330,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "journalctl",
   "typicalMinutes": 2,
   "friendly": {
@@ -1342,6 +1388,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "requires": "fwupdmgr",
   "typicalMinutes": 1,
   "okExitCodes": [
@@ -1526,6 +1573,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Held packages",
@@ -1637,6 +1685,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Snap updates",
@@ -1724,12 +1773,13 @@
   "exec": "sh",
   "args": [
    "-c",
-   "lspci -k 2>/dev/null | awk '/^[0-9a-f]/{if(dev && !drv) {print \"NO_DRIVER: \" dev; n++} dev=$0; drv=0} /Kernel driver in use/{drv=1} END{if(dev && !drv){print \"NO_DRIVER: \" dev; n++} print \"MISSING_COUNT: \" n+0}'\nfw=$(journalctl -k -b --no-pager 2>/dev/null | grep -iE \"firmware: failed|Direct firmware load.*failed|firmware.*not found\" | sed -E 's/.*(firmware[^ ]* [^ ]+).*/\\1/' | sort -u); [ -n \"$fw\" ] && echo \"$fw\" && echo \"FIRMWARE_MISSING\"\nlspci -nn 2>/dev/null | grep -iE \"vga|3d|network|wireless\" "
+   "lspci -k 2>/dev/null | awk '/^[0-9a-f]/{if(dev && !drv) {print \"NO_DRIVER: \" dev; n++} dev=$0; drv=0} /Kernel driver in use/{drv=1} END{if(dev && !drv){print \"NO_DRIVER: \" dev; n++} print \"MISSING_COUNT: \" n+0}'\nfw=$(journalctl -k -b --no-pager 2>/dev/null | grep -iE \"firmware: failed|Direct firmware load.*failed|firmware.*not found\" | grep -v \"regulatory\\.db\" | sed -E 's/^.*kernel: //' | sort -u); [ -n \"$fw\" ] && echo \"$fw\" && echo \"FIRMWARE_MISSING\"\nlspci -nn 2>/dev/null | grep -iE \"vga|3d|network|wireless\"; true"
   ],
   "admin": true,
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Drivers",
@@ -1777,6 +1827,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Recommended drivers",
@@ -1947,6 +1998,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Kernels",
@@ -2063,7 +2115,7 @@
   "exec": "sh",
   "args": [
    "-c",
-   "d=$(echo \"${XDG_CURRENT_DESKTOP:-}\" | tr '[:upper:]' '[:lower:]'); echo \"DESKTOP: $d ($XDG_SESSION_TYPE)\"\ncase \"$d\" in\n *cinnamon*) cinnamon-dbus-command RestartCinnamon 1 2>/dev/null || (setsid -f cinnamon --replace >/dev/null 2>&1) ;;\n *kde*) systemctl --user restart plasma-plasmashell 2>/dev/null || (kquitapp6 plasmashell 2>/dev/null || kquitapp5 plasmashell; setsid -f plasmashell >/dev/null 2>&1) ;;\n *xfce*) xfce4-panel -r; (setsid -f xfdesktop --replace >/dev/null 2>&1) ;;\n *mate*) setsid -f mate-panel --replace >/dev/null 2>&1 ;;\n *gnome*|*unity*) if [ \"$XDG_SESSION_TYPE\" = x11 ]; then busctl --user call org.gnome.Shell /org/gnome/Shell org.gnome.Shell Eval s 'Meta.restart(\"Restarting\u2026\")' >/dev/null 2>&1 || echo GNOME_WAYLAND; else echo GNOME_WAYLAND; fi ;;\n *) echo UNKNOWN_DESKTOP ;;\nesac"
+   "d=$(echo \"${XDG_CURRENT_DESKTOP:-}\" | tr '[:upper:]' '[:lower:]'); echo \"DESKTOP: $d ($XDG_SESSION_TYPE)\"\ncase \"$d\" in\n *cinnamon*) cinnamon-dbus-command RestartCinnamon 1 2>/dev/null || (setsid -f cinnamon --replace >/dev/null 2>&1) ;;\n *kde*) systemctl --user restart plasma-plasmashell 2>/dev/null || (kquitapp6 plasmashell 2>/dev/null || kquitapp5 plasmashell; setsid -f plasmashell >/dev/null 2>&1) ;;\n *xfce*) xfce4-panel -r; (setsid -f xfdesktop --replace >/dev/null 2>&1) ;;\n *mate*) setsid -f mate-panel --replace >/dev/null 2>&1 ;;\n *gnome*|*unity*) if [ \"$XDG_SESSION_TYPE\" = x11 ]; then busctl --user call org.gnome.Shell /org/gnome/Shell org.gnome.Shell Eval s 'Meta.restart(\"Restarting…\")' >/dev/null 2>&1 || echo GNOME_WAYLAND; else echo GNOME_WAYLAND; fi ;;\n *) echo UNKNOWN_DESKTOP ;;\nesac"
   ],
   "admin": false,
   "safety": {
@@ -2101,6 +2153,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Screen system",
@@ -2238,6 +2291,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Network printers",
@@ -2339,6 +2393,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Startup time",
@@ -2371,12 +2426,13 @@
   "exec": "sh",
   "args": [
    "-c",
-   "j=$(journalctl -k -b --no-pager 2>/dev/null)\nc(){ n=$(echo \"$j\" | grep -ciE \"$2\"); echo \"$1: $n\"; }\nc DRIVE_ERRORS \"I/O error|ata[0-9.]+: (exception|failed command)|blk_update_request|critical medium error|nvme.*(timeout|reset)\"\nc USB_RESETS \"usb .*reset|usb .*disconnect.*device number|over-current\"\nc THERMAL \"temperature above threshold|cpu clock throttled|thermal.*critical\"\nc MEMORY_CPU \"mce:|machine check|EDAC.*error|corrected error\"\nc GPU \"gpu hang|ring.*timeout|amdgpu.*error|nouveau.*error|i915.*error|NVRM: Xid\"\necho; echo \"$j\" | grep -iE \"I/O error|over-current|throttled|mce:|gpu hang|Xid\" | tail -15"
+   "j=$(journalctl -k -b --no-pager 2>/dev/null)\nc(){ m=$(echo \"$j\" | grep -iE \"$2\"); n=$(echo \"$m\" | grep -c .); echo \"$1: $n\"; [ \"$n\" -gt 0 ] && echo \"$m\" | tail -5 | sed 's/^/    /'; true; }\nc DRIVE_ERRORS \"I/O error|ata[0-9.]+: (exception|failed command)|blk_update_request|critical medium error|nvme.*(I/O [0-9]+.*timeout|timeout, (aborting|reset)|controller is down|reset controller|resetting controller)\"\nc USB_RESETS \"usb .*reset|usb .*disconnect.*device number|over-current\"\nc THERMAL \"temperature above threshold|cpu clock throttled|thermal.*critical\"\nc MEMORY_CPU \"mce:|machine check|EDAC.*error|corrected error\"\nc GPU \"gpu hang|ring [a-z0-9_.]+ timeout|amdgpu.*error|nouveau.*error|i915.*error|NVRM: Xid\""
   ],
   "admin": true,
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Hardware errors",
@@ -2429,6 +2485,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "Security",
@@ -2536,6 +2593,7 @@
   "safety": {
    "level": "read"
   },
+  "readOnly": true,
   "typicalMinutes": 1,
   "friendly": {
    "title": "New version",

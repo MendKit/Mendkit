@@ -195,7 +195,12 @@ export function linuxDownloadCommand(manager: string, pkg: string, folder: strin
   const p = shq(pkg);
   if (manager === 'apt') return ['sh', '-c', `mkdir -p ${f}/partial && DEBIAN_FRONTEND=noninteractive apt-get install -y --download-only --reinstall -o Dir::Cache::archives=${f} ${p} && rm -rf ${f}/partial ${f}/lock`];
   if (manager === 'dnf') return ['sh', '-c', `mkdir -p ${f} && dnf download -y --resolve --destdir ${f} ${p}`];
-  if (manager === 'pacman') return ['sh', '-c', `mkdir -p ${f} && pacman -Sw --noconfirm --cachedir ${f} ${p}`];
+  // pacman 7 downloads as its own user (alpm), which cannot write inside a home folder or onto most USB
+  // sticks ("could not open file ...part: Permission denied"). It downloads to a folder that user can
+  // reach, and the packages (not their .sig files, which pacman -U cannot open) are then copied to where
+  // they were asked for.
+  if (manager === 'pacman')
+    return ['sh', '-c', `mkdir -p ${f} && d=$(mktemp -d /var/tmp/mendkit-dl-XXXXXX) && chmod 755 "$d" && pacman -Sw --noconfirm --cachedir "$d" ${p}; r=$?; r2=0; [ $r -eq 0 ] && for x in "$d"/*.pkg.tar.*; do case "$x" in *.sig) ;; *) cp "$x" ${f}/ || r2=1 ;; esac; done; rm -rf "$d"; [ $r -eq 0 ] && exit $r2; exit $r`];
   return null;
 }
 
@@ -203,7 +208,10 @@ function linuxOfflineInstall(tool: ToolDef, entry: CacheEntry, dir: string): Com
   const f = shq(path.join(dir, entry.file));
   const script =
     entry.installerType === 'linux-apt'
-      ? `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download ${f}/*.deb`
+      ? // apt takes a package it knows from its own download folder, not from the path it was given, so with
+        // --no-download it reported "Unable to fetch some archives". Copying the saved files there first works
+        // whether or not apt's package lists know them, and leaves the cache folder (maybe a USB stick) untouched.
+        `mkdir -p /var/cache/apt/archives && cp ${f}/*.deb /var/cache/apt/archives/ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download ${f}/*.deb`
       : entry.installerType === 'linux-dnf'
         ? `dnf install -y --disablerepo='*' ${f}/*.rpm`
         : `pacman -U --noconfirm --needed ${f}/*.pkg.tar.*`;

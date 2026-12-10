@@ -225,8 +225,8 @@
   {
    "file": "src/engine/offline.ts",
    "kind": "delete-recursive",
-   "lines": 1,
-   "reason": "Removes the \"partial\" folder apt leaves inside MendKit's own offline cache folder."
+   "lines": 2,
+   "reason": "Removes the \"partial\" folder apt leaves inside MendKit's own offline cache folder, and on Arch the temporary download folder MendKit makes with mktemp (/var/tmp/mendkit-dl-XXXXXX)."
   },
   {
    "file": "src/engine/olddrive.ts",

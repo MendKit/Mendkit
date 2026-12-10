@@ -14,11 +14,20 @@ function stamp(d = new Date()): string {
   return d.toISOString().replace(/[:.]/g, '-');
 }
 
+/** Why an administrator step was skipped. Windows needs MendKit restarted as administrator; on a Mac or Linux
+ * the step asks for the password each run, so skipped there means the password was not given (or, on Linux,
+ * the system has no password prompt for programs). */
+const NEEDS_ADMIN: Record<string, string> = {
+  win32: 'Skipped. This step needs MendKit to be restarted as administrator.',
+  darwin: 'Skipped. This step needs the Mac password, and it was not entered. Run it again and type the password when MendKit asks.',
+  linux: 'Skipped. This step needs the administrator password, and it was not entered. Run it again and type the password when asked. If no password box appears, open Permissions to see what is missing.',
+};
+
 /** Turns a step's raw result into a plain-language line for the Simple mode results screen. */
 export function friendlyFor(def: CommandDef, status: StepStatus, output: string, exitCode: number | null = null): StepResult['friendly'] {
   const f = def.friendly;
   const title = f?.title ?? def.name;
-  if (status === 'needs-admin') return { level: 'skipped', title, message: 'Skipped. This step needs MendKit to be restarted as administrator.' };
+  if (status === 'needs-admin') return { level: 'skipped', title, message: NEEDS_ADMIN[process.platform] ?? NEEDS_ADMIN.win32 };
   if (status === 'cancelled') return { level: 'skipped', title, message: 'Cancelled before it finished.' };
   if (status === 'error') return { level: 'skipped', title, message: 'This step is not available on this computer.' };
   for (const n of f?.notes ?? []) {
@@ -563,7 +572,8 @@ export function toolCheckCommand(tool: ToolDef, manager: PackageManager): string
     case 'brew':
       return ['brew', 'list', ...(cask ? ['--cask'] : ['--formula']), name];
     case 'apt':
-      return ['dpkg', '-s', name];
+      // Not "dpkg -s": that also succeeds for a removed package whose settings files were left behind.
+      return ['sh', '-c', `dpkg-query -W -f='\${db:Status-Status}' '${name}' 2>/dev/null | grep -qx installed`];
     case 'pacman':
       return ['pacman', '-Q', name];
     case 'flatpak':

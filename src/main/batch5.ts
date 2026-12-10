@@ -11,6 +11,7 @@ import { onPath } from '../engine/catalog';
 import { ActionStep, Engine } from '../engine/runner';
 import { RunSummary } from '../engine/types';
 import { isElevated, powershellScript } from './system';
+import { selfProgram } from './paths';
 import { cacheSummary } from './offline';
 
 /** Portable copy, technician USB, offline detection, the reinstall assistant and scheduled jobs. */
@@ -61,7 +62,7 @@ export async function jobScheduled(j: Job): Promise<boolean> {
 export async function scheduleJob(j: Job, on: boolean): Promise<void> {
   if (!jobsSupported()) throw new Error('Scheduling is not available on this system');
   const f = jobFiles(j);
-  const argv = [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()]), ...j.args];
+  const argv = [selfProgram(), ...(app.isPackaged ? [] : [app.getAppPath()]), ...j.args];
   const [hh, mm] = j.time.split(':').map(Number);
   if (process.platform === 'win32') {
     if (!on) {

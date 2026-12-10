@@ -235,6 +235,14 @@ function testCrossSystem(defs: string, tmp: string): void {
   assert(fromMac.installs.map((i) => i.pkg).join() === 'VideoLAN.VLC,Zoom.Zoom' && fromMac.unmatched.join() === 'Final Cut Pro', 'mac to windows plan wrong');
   // Linux with only Flatpak.
   assert(installPlan({ format: 2, platform: 'win32', winget: null, apps: ['zoom'], other: [] }, table, null, true).installs[0].manager === 'flatpak', 'flatpak fallback missing');
+  // A package this distribution does not carry falls back to Flatpak, or is listed as not installable.
+  {
+    const ff = [{ id: 'firefox', name: 'Firefox', apt: 'firefox', flatpak: 'org.mozilla.firefox' }];
+    const l = { format: 2 as const, platform: 'win32', winget: null, apps: ['firefox'], other: [] };
+    assert(installPlan(l, ff, 'apt', true, (p) => p === 'firefox').installs[0].manager === 'flatpak', 'a missing apt package should fall back to Flatpak');
+    assert(installPlan(l, ff, 'apt', false, (p) => p === 'firefox').unmatched[0] === 'Firefox', 'a missing apt package with no Flatpak should be listed as not installable');
+    assert(installPlan(l, ff, 'apt', true).installs[0].manager === 'apt', 'an available apt package should be used');
+  }
 
   // A Windows-layout Firefox profile arriving beside an existing Linux-layout one.
   const ff = path.join(tmp, 'ff');
@@ -568,6 +576,28 @@ async function main(): Promise<void> {
     const nc = (JSON.parse(fs.readFileSync(path.join(defs, 'recipes.json'), 'utf8')) as any[]).find((x) => x.id === 'network-check');
     assert(Object.values(nc.steps).every((st: any) => st.some((x: any) => x.command === 'active-connection') && !st.some((x: any) => x.command === 'wifi-signal')), 'network check still tests Wi-Fi only');
     console.log('network check: tests the active connection (cable or Wi-Fi) OK');
+  }
+
+  {
+    // Results a technician must be told plainly: a slow line, a speed server that cannot be reached, a
+    // password dialog that was cancelled during a Mac app's update.
+    const { friendlyFor } = await import('../engine/runner');
+    const { appUpdateCommands } = await import('../engine/appupdates');
+    for (const plat of ['darwin', 'linux']) {
+      const st = (JSON.parse(fs.readFileSync(path.join(defs, `commands.${plat}.json`), 'utf8')) as CommandDef[]).find((c) => c.id === 'speed-test')!;
+      const say = (status: 'ok' | 'failed', out: string) => friendlyFor(st, status, out);
+      assert(say('ok', 'Download speed: 523.8 Mbps').level === 'info' && /523\.8 Mbps\.$/.test(say('ok', 'Download speed: 523.8 Mbps').message), `speed result not read on ${plat}`);
+      assert(say('ok', 'Download speed: 1.2 Mbps, SLOW: only 13 MB of the 25 MB test file arrived in 90 seconds').level === 'attention', `a slow line is not flagged on ${plat}`);
+      for (const out of ['SPEED_UNREACHABLE: the speed test server did not answer (curl error 6)', 'SPEED_STALLED: the download started but stopped (curl error 28, 524288 bytes)', 'SPEED_SERVER_ERROR: HTTP 429']) {
+        const f = say('failed', out);
+        assert(f.level === 'problem' && f.message !== st.friendly?.problem && /speed test (server|download)/.test(f.message), `speed test failure "${out}" not explained on ${plat}: ${f.message}`);
+      }
+    }
+    const up = appUpdateCommands('darwin', [{ id: 'cask:zoom', name: 'zoom', current: '6.1', available: '6.2' }])[0];
+    const cancelled = friendlyFor(up, 'failed', "==> Upgrading zoom\nError: Failure while executing; `/usr/bin/sudo -A -E -- /usr/sbin/installer -pkg Zoom.pkg -target /` exited with 1. Here's the output:\nsudo: no password was provided\nsudo: a password is required\n");
+    assert(cancelled.level === 'attention' && /password was not entered/.test(cancelled.message), `a cancelled password is not explained: ${cancelled.message}`);
+    assert(/typed wrong/.test(friendlyFor(up, 'failed', 'sudo: 3 incorrect password attempts').message), 'a wrong password is not explained');
+    console.log('plain results: slow line, unreachable speed server, cancelled Mac password OK');
   }
 
   {
