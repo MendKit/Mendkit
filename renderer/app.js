@@ -86,6 +86,7 @@ function show(id) {
   renderNav();
   const view = $('#view');
   view.replaceChildren();
+  view.scrollTop = 0;
   const cur = SCREENS.find((x) => x.id === state.screen);
   if (cur.soon) {
     view.append(el('h1', { textContent: cur.name }), el('div', { className: 'placeholder', textContent: cur.soon }));
@@ -303,7 +304,7 @@ async function renderSearch(view) {
 
 function renderDashboard(view) {
   const i = state.info;
-  view.append(el('h1', { textContent: 'Dashboard' }), el('p', { className: 'lead', textContent: 'A quick look at this computer.' }));
+  view.append(el('h1', { textContent: 'Dashboard' }), el('p', { className: 'lead', textContent: state.mode === 'simple' ? 'Choose what is wrong, or let MendKit check and clean up the whole computer.' : 'A quick look at this computer.' }));
   if (i.platform === 'win32') {
     const slot = el('div');
     view.append(slot);
@@ -372,7 +373,14 @@ function renderDashboard(view) {
     c.classList.add('last');
     cards.append(c);
   });
-  view.append(cards);
+  // Simple mode puts the fixes first and this computer's details after them; Technician mode the other way round.
+  const simple = state.mode === 'simple';
+  const facts = el('div', { className: 'dash-facts' });
+  const fixes = el('div', { className: 'dash-fixes' });
+  const later = el('div', { className: 'dash-later' });
+  view.append(...(simple ? [fixes, facts, later] : [facts, fixes, later]));
+  if (simple) facts.append(el('h2', { textContent: 'This computer' }));
+  facts.append(cards);
   const specsBtn = el('button', { className: 'ghost', textContent: 'View all specs and temperatures' });
   const specsBox = el('div', { id: 'specs', hidden: true });
   specsBtn.onclick = () => {
@@ -382,10 +390,10 @@ function renderDashboard(view) {
   };
   const helpBtn = el('button', { className: 'ghost', textContent: 'Get help' });
   helpBtn.onclick = () => showHelp();
-  view.append(el('div', { className: 'specs-bar toolbar' }, specsBtn, helpBtn), specsBox);
-  if (i.platform === 'win32' && !i.elevated) view.append(adminNotice());
+  facts.append(el('div', { className: 'specs-bar toolbar' }, specsBtn, helpBtn), specsBox);
+  if (i.platform === 'win32' && !i.elevated) (simple ? fixes : facts).append(adminNotice());
   const healthSlot = el('div');
-  view.append(healthSlot);
+  facts.append(healthSlot);
   api.healthHistory().then((h) => {
     if (healthSlot.isConnected) renderHealthHistory(healthSlot, h);
   }).catch(() => {});
@@ -394,7 +402,7 @@ function renderDashboard(view) {
   if (std) {
     const btn = el('button', { className: 'big run', textContent: 'Fix my computer' });
     btn.onclick = () => showPreview(std.id);
-    view.append(
+    fixes.append(
       el('div', { className: 'hero' },
         el('div', {}, el('strong', { textContent: std.name }), el('p', { textContent: `${std.description} About ${std.typicalMinutes} minutes. You can keep using the computer while it runs.` })),
         btn),
@@ -408,14 +416,14 @@ function renderDashboard(view) {
       b.onclick = () => showPreview(s.recipe, s.label);
       grid.append(b);
     }
-    view.append(el('h2', { textContent: 'What is the problem?' }), grid);
+    fixes.append(el('h2', { textContent: 'What is the problem?' }), grid);
   }
   const adv = el('button', { className: 'ghost run', textContent: 'Check this computer' });
   adv.onclick = () => run(async () => showResults(await api.advisor()));
-  view.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Is this computer worth fixing?' }), el('p', { textContent: 'Looks at memory, drive type, age, battery and Windows 11 readiness, and gives a keep, upgrade or replace verdict. Changes nothing.' })), adv));
+  later.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Is this computer worth fixing?' }), el('p', { textContent: 'Looks at memory, drive type, age, battery and Windows 11 readiness, and gives a keep, upgrade or replace verdict. Changes nothing.' })), adv));
   const audit = el('button', { className: 'ghost', textContent: 'Check for remote access' });
   audit.onclick = () => showRemoteAudit();
-  view.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Did someone connect to this computer?' }), el('p', { textContent: 'Scans for remote-control programs, which phone and pop-up scammers ask people to install. Shows what it finds first; nothing is removed unless you choose it.' })), audit));
+  later.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Did someone connect to this computer?' }), el('p', { textContent: 'Scans for remote-control programs, which phone and pop-up scammers ask people to install. Shows what it finds first; nothing is removed unless you choose it.' })), audit));
   const viaSymptom = new Set(state.symptoms.map((s) => s.recipe));
   const quick = el('div', { className: 'cards' });
   for (const r of state.catalog.recipes.filter((x) => x.id !== 'standard-service' && x.simpleMode && !viaSymptom.has(x.id))) {
@@ -423,7 +431,7 @@ function renderDashboard(view) {
     b.onclick = () => showPreview(r.id);
     quick.append(el('div', { className: 'card' }, el('div', { className: 'v', textContent: r.name }), el('p', { className: 'lead', textContent: r.description }), b));
   }
-  view.append(el('h2', { textContent: 'Other fixes' }), quick);
+  later.append(el('h2', { textContent: 'Other fixes' }), quick);
   syncButtons();
 }
 
@@ -623,8 +631,10 @@ async function renderReports(view) {
     const f = await api.historyExport();
     if (f) migSafeStatus(`Job history saved to ${f}`);
   };
+  if (state.screen !== 'reports') return;
   view.append(el('h1', { textContent: 'Reports' }), el('p', { className: 'lead', textContent: `Every run on this computer is saved with its full output.${who || m.serial ? ` This computer: ${who || 'unknown model'}${m.serial ? `, serial ${m.serial}` : ''}.` : ''}` }), el('div', { className: 'toolbar' }, open, exp));
   const list = await api.reports();
+  if (state.screen !== 'reports' || !view.isConnected) return;
   if (!list.length) return view.append(el('div', { className: 'placeholder', textContent: 'Nothing has been run yet. Every repair, check and install you run is listed here with its results.' }));
   const t = el('table');
   t.append(el('tr', {}, el('th', { textContent: 'When' }), el('th', { textContent: 'Job' }), el('th', { textContent: 'Result' }), el('th')));
@@ -641,7 +651,7 @@ async function renderReports(view) {
     }
     const res = state.mode === 'simple' ? HEADLINES[r.overall || 'attention'] : `${r.outcome}, ${ok} of ${r.steps.length} steps OK${r.needsRestart ? ', restart needed' : ''}`;
     t.append(el('tr', {},
-      el('td', { textContent: new Date(r.startedAt).toLocaleString() }),
+      el('td', { className: 'nowrap dim', textContent: new Date(r.startedAt).toLocaleString() }),
       el('td', { textContent: r.title }),
       el('td', { textContent: res, className: (r.overall ? r.overall === 'good' : r.outcome === 'completed' && ok === r.steps.length) ? 'good' : 'warn' }),
       acts));
@@ -793,6 +803,7 @@ async function showLog(r) {
 function showResults(r) {
   const view = $('#view');
   view.replaceChildren();
+  view.scrollTop = 0;
   const overall = r.overall || 'attention';
   const steps = r.steps.map((s) => ({ ...s, friendly: s.friendly || { level: s.status === 'ok' ? 'good' : 'problem', title: s.name, message: s.note || s.status } }));
   const count = (lvl) => steps.filter((s) => s.friendly.level === lvl).length;
@@ -801,10 +812,13 @@ function showResults(r) {
   if (count('attention')) parts.push(`${count('attention')} to look at`);
   if (count('problem')) parts.push(`${count('problem')} with a problem`);
   if (count('skipped')) parts.push(`${count('skipped')} skipped`);
+  // A good verdict can still list something to look at (the advisor's "keep" with little free space); say both.
+  const toLook = count('attention') + count('problem');
+  const headline = overall === 'good' && toLook ? `Good overall: ${toLook} thing${toLook === 1 ? '' : 's'} to look at` : HEADLINES[overall];
   view.append(
     el('div', { className: 'result-head ' + overall },
       el('div', { className: 'icon big ' + overall, textContent: ICONS[overall] }),
-      el('div', {}, el('h1', { textContent: HEADLINES[overall] }), el('p', { className: 'lead', textContent: `${r.title}, ${new Date(r.startedAt).toLocaleString()}. ${steps.length} check${steps.length === 1 ? '' : 's'}: ${parts.join(', ')}.` }))),
+      el('div', {}, el('h1', { textContent: headline }), el('p', { className: 'lead', textContent: `${r.title}${/[.?!]$/.test(r.title) ? '' : '.'} ${new Date(r.startedAt).toLocaleString()}. ${steps.length} check${steps.length === 1 ? '' : 's'}: ${parts.join(', ')}.` }))),
   );
   if (r.outcome === 'stopped') view.append(el('div', { className: 'notice' }, el('span', { textContent: 'MendKit stopped early to stay safe. Nothing after the failed step was run.' })));
   if (r.outcome === 'cancelled') view.append(el('div', { className: 'notice' }, el('span', { textContent: 'This run was cancelled before it finished.' })));
@@ -2090,8 +2104,10 @@ async function showLinuxUpgrade() {
 function macFrame(title, lead) {
   const view = $('#view');
   view.replaceChildren();
+  view.scrollTop = 0;
+  // Back returns to the screen the tool was opened from (Repair, the Dashboard or the search results).
   const back = el('button', { className: 'ghost', textContent: 'Back' });
-  back.onclick = () => show('repair');
+  back.onclick = () => show(state.screen);
   const status = el('p', { className: 'lead mig-status', role: 'status' });
   const holder = el('div');
   const bar = el('div', { className: 'toolbar' });
@@ -2852,7 +2868,8 @@ async function renderSetup(view, editing) {
       });
       bar.append(del);
     }
-    view.append(el('div', { className: 'card up' }, el('strong', { textContent: p.name }), ...(p.builtin ? [el('span', { className: 'tag', textContent: 'built in' })] : []), el('p', { className: 'lead', textContent: [p.description, ...parts].filter(Boolean).join(' ') }), bar));
+    // Name and tag on one line, then what it is for, then what it installs and changes, one line each.
+    view.append(el('div', { className: 'card up' }, el('div', { className: 'card-title' }, el('strong', { textContent: p.name }), ...(p.builtin ? [el('span', { className: 'tag', textContent: 'built in' })] : [])), ...(p.description ? [el('p', { className: 'lead', textContent: p.description })] : []), ...(parts.length ? [el('ul', { className: 'card-facts' }, ...parts.map((t) => el('li', { textContent: t })))] : []), bar));
   }
   syncButtons();
 }
@@ -3104,7 +3121,7 @@ async function renderTools(view) {
   const ticked = () => [...rows.values()].filter((r) => r.box.checked).map((r) => r.tool.id);
   const picked = () => [...rows.values()].filter((r) => r.box.checked && !(state.toolStatus || []).includes(r.tool.id)).map((r) => r.tool.id);
 
-  const save = el('button', { className: 'run', textContent: 'Save selected for offline use' });
+  const save = el('button', { className: 'ghost run', textContent: 'Save selected for offline use' });
   const unsave = el('button', { className: 'ghost', textContent: 'Remove selected from the cache' });
   const saveNote = el('span', { className: 'dim' });
   const count = () => {
@@ -3252,6 +3269,7 @@ async function renderTools(view) {
 function syncButtons() {
   document.querySelectorAll('button.run').forEach((b) => (b.disabled = state.running));
   $('#cancelBtn').hidden = !state.running;
+  document.body.classList.toggle('running', state.running);
 }
 
 /** Folds the output in the bottom panel away, or opens it again. The choice is kept for next time. */
@@ -3287,6 +3305,7 @@ async function run(start, cancel) {
   }
   state.running = true;
   state.cancel = cancel || null;
+  $('#console').classList.remove('failed');
   syncButtons();
   $('#output').textContent = '';
   outChars = 0;
@@ -3294,7 +3313,9 @@ async function run(start, cancel) {
   try {
     await start();
   } catch (err) {
+    // The job could not start or stopped with an error: the panel turns red so the message is not missed.
     $('#runStatus').textContent = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    $('#console').classList.add('failed');
   }
   state.running = false;
   state.cancel = null;
@@ -3416,6 +3437,13 @@ const mig = { role: null, recv: null, peers: new Map(), paint: null, status: nul
 
 function migSafeStatus(text) {
   $('#runStatus').textContent = text;
+  // A short message in the bottom panel lights it for a moment, so it is noticed far from the button.
+  const c = $('#console');
+  c.classList.remove('failed', 'told');
+  void c.offsetWidth;
+  c.classList.add('told');
+  clearTimeout(migSafeStatus.timer);
+  migSafeStatus.timer = setTimeout(() => c.classList.remove('told'), 1800);
 }
 function migStatus(text) {
   $('#runStatus').textContent = text;

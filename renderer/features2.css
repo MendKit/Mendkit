@@ -2,7 +2,10 @@
 .hijack-check { margin: 14px 0 0; display: flex; flex-direction: column; gap: 6px; }
 .hijack-check > .result:first-child .tag { margin-left: 8px; }
 .hijack-check .result.finding { margin-left: 42px; }
-.hijack-check .result.finding label { display: block; margin-top: 6px; cursor: pointer; }
+.hijack-check .result.finding label.fix-pick { display: inline-flex; align-items: center; gap: 9px; margin-top: 10px; padding: 6px 12px 6px 10px; border: 1px solid var(--control, #567579); border-radius: 7px; background: var(--bg, #0b1416); color: var(--text, #e3eeee); cursor: pointer; }
+.hijack-check .result.finding label.fix-pick:hover { border-color: var(--teal, #2fb5a6); }
+.hijack-check .result.finding label.fix-pick:has(input:checked) { border-color: var(--teal, #2fb5a6); background: color-mix(in srgb, var(--teal, #2fb5a6) 10%, var(--bg, #0b1416)); }
+.hijack-check .result.finding label.fix-pick input { width: 17px; height: 17px; margin: 0; }
 .result .toolbar { margin-top: 8px; flex-wrap: wrap; }
-.card .v.mono { font-family: Consolas, 'DejaVu Sans Mono', monospace; letter-spacing: 0.5px; user-select: all; }
-.hijack-check .result p.about { font-size: 12px; opacity: 0.85; }
+.card .v.mono { font-family: var(--mono, Consolas, 'DejaVu Sans Mono', monospace); letter-spacing: 0.5px; user-select: all; }
+.hijack-check .result p.about { font-size: 12.5px; color: var(--dim, #8fa6a8); }

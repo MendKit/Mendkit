@@ -15,6 +15,8 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+/* Anything marked hidden stays hidden, whatever display a class gives it (buttons are inline-flex). */
+[hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; overflow: hidden; background: var(--bg); color: var(--text); font: var(--fs)/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
 
@@ -33,6 +35,7 @@ button.big { font-size: var(--fs-md); padding: 11px 24px; min-height: 46px; bord
 .brand span { color: var(--text); }
 /* The menu scrolls on its own, so the mode switch and badges stay in view in a small window. */
 #nav { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 2px 4px; scrollbar-width: thin; }
+#nav > * { flex: none; }
 #nav a, #nav .nav-item { display: block; width: 100%; min-height: 0; padding: 7px 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--dim); text-align: left; text-decoration: none; cursor: pointer; font-weight: 500; line-height: 1.35; }
 #nav a:hover, #nav .nav-item:hover:not(:disabled) { background: var(--panel2); color: var(--text); }
 #nav a.active, #nav .nav-item.active { background: var(--panel2); color: var(--teal); font-weight: 600; box-shadow: inset 3px 0 0 var(--teal); }
@@ -195,7 +198,7 @@ pre.report-text { background: var(--panel); border: 1px solid var(--line); borde
 
 input.search { width: 280px; }
 /* A list's search box, and the buttons beside it, stay at the top while the list scrolls. */
-#view > .toolbar:has(> input.search) { position: sticky; top: calc(-1 * var(--vpt)); z-index: 3; max-width: none; margin: 0 calc(-1 * var(--vpx)) 12px; padding: 8px var(--vpx); background: rgba(11, 20, 22, 0.94); }
+#view > .toolbar:has(> input.search) { position: sticky; top: calc(-1 * var(--vpt)); z-index: 3; max-width: none; margin: 0 calc(-1 * var(--vpx)) 12px; padding: 8px var(--vpx); background: var(--bg); border-bottom: 1px solid var(--line); }
 #view h2[id] { scroll-margin-top: 64px; }
 .toolbar .jump { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .toolbar .jump::before { content: "Jump to"; color: var(--dim); font-size: var(--fs-sm); margin: 0 2px 0 6px; }
@@ -353,6 +356,32 @@ textarea.text { resize: vertical; }
 /* The question asked before anything that changes settings or deletes something. */
 .confirm-box { align-items: flex-start; --ng: "?"; }
 .confirm-box::before { margin-top: 1px; }
+/* Read first, then decide: the question's text takes the whole width and its buttons sit under it. */
+.confirm-box > span { flex: 1 1 calc(100% - 40px); }
+.confirm-box > button:first-of-type { margin-left: 34px; }
+.confirm-box strong:first-child { font-size: var(--fs-md); }
 .confirm-box p { margin: 6px 0 0; color: var(--text, inherit); }
 .confirm-box p.dim { color: var(--dim); }
 tr.confirm-row td { padding-top: 0; border-top: 0; }
+
+/* A card's title with its tags on the same line, and short facts listed under its description. */
+.card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; margin-bottom: 4px; }
+.card-title > strong { font-size: 15px; }
+.card > .lead + .card-facts { margin-top: -10px; }
+ul.card-facts { list-style: none; margin: 0 0 12px; padding: 0; color: var(--dim); font-size: var(--fs-sm); }
+ul.card-facts li { padding: 1px 0; }
+
+/* The run panel when a job could not start or ended with an error. */
+#console.failed header { background: color-mix(in srgb, var(--problem) 14%, #070d0e); }
+#console.failed #runStatus { color: var(--text); }
+#console.failed #runStatus::before { content: "\2715"; display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 8px; border-radius: 50%; background: var(--problem); color: #081210; font-size: 11px; font-weight: 800; vertical-align: -3px; }
+/* While a job runs, its line in the panel says so. */
+body.running #runStatus { color: var(--text); }
+#console header { transition: background-color .3s; }
+#console.told header { background: color-mix(in srgb, var(--teal) 16%, #070d0e); }
+#console.told #runStatus { color: var(--text); }
+
+/* Dashboard sections: the first block under the title sits close to it. */
+.dash-fixes > .hero:first-child, .dash-fixes > .notice:first-child { margin-top: 4px; }
+.dash-fixes:empty, .dash-later:empty { display: none; }
+body.simple .dash-facts > h2:first-child { margin-top: 32px; }

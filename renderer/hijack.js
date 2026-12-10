@@ -49,14 +49,13 @@ function paintHijack(f, r) {
       if (fd.admin && r.platform === 'win32' && !r.elevated && fd.fix) body.append(el('span', { className: 'tag', textContent: 'needs administrator' }));
       body.append(el('p', { textContent: fd.message }));
       if (fd.items.length) body.append(el('ul', { className: 'found' }, ...fd.items.slice(0, 30).map((t) => el('li', { textContent: t })), ...(fd.items.length > 30 ? [el('li', { textContent: `and ${fd.items.length - 30} more` })] : [])));
-      const chk = el('div', { className: 'chk' });
       if (fd.fix) {
+        // The tick box sits with the words saying what it will do, under the finding it belongs to.
         const tick = el('input', { type: 'checkbox', checked: fd.ticked, id: `hj-${picks.length}` });
         picks.push({ id: fd.id, box: tick, title: fd.title, label: fd.fixLabel });
-        chk.append(tick);
-        body.append(el('label', { className: 'dim', htmlFor: tick.id, textContent: fd.fixLabel || 'Put this back' }));
+        body.append(el('label', { className: 'fix-pick', htmlFor: tick.id }, tick, el('span', { textContent: fd.fixLabel || 'Put this back' })));
       }
-      box.append(el('div', { className: `result ${fd.level} finding` }, chk, body));
+      box.append(el('div', { className: `result ${fd.level} finding` }, body));
     }
     f.holder.append(box);
   }
