@@ -218,6 +218,9 @@ function encryption(): void {
   must(/Get-BitLockerVolume -ErrorAction Stop \| Where-Object/.test(rm) && /KEY_DRIVE_MISSING'; exit 3/.test(rm) && /-MountPoint \$v\.MountPoint/.test(rm) && /'RecoveryPassword'/.test(rm), 'removing the added key looks only at the drive letter it had, or could remove another kind of protector');
   const ls = JSON.stringify({ blockdevices: [{ name: 'nvme0n1p3', path: '/dev/nvme0n1p3', type: 'part', fstype: 'crypto_LUKS', children: [{ name: 'luks-1', path: '/dev/mapper/luks-1', type: 'crypt', fstype: 'btrfs', mountpoints: ['/home', '/'] }] }] });
   must(E.luksFromLsblk(ls)[0].mount === '/', 'a btrfs system drive on LUKS was not recognised');
+  const vol = (o: Partial<E.WinVolume>): E.WinVolume => ({ mount: 'E:', type: 'Data', status: 'FullyEncrypted', protection: 'Off', percent: 100, method: 'XtsAes128', lock: 'Unlocked', autoUnlock: false, protectors: [{ type: 'RecoveryPassword', id: '{B}' }], suspendCount: 1, ...o });
+  const titles = E.encryptionChecks({ platform: 'win32', elevated: true, win: { quick: [], volumes: [vol({}), vol({ mount: 'F:', protectors: [] })], backups: [], microsoftAccount: false, workAccount: false, domain: false } }).map((c) => c.title);
+  must(!titles.some((t) => /::/.test(t)), `a drive title reads "E::": ${titles}`);
   const probe = fs.readFileSync(path.join(__dirname, '..', 'main', 'encryptionprobe.js'), 'utf8');
   must(/MOUNTPOINTS/.test(probe), 'the probe asks lsblk for one mount point only');
 }
@@ -228,7 +231,8 @@ function newBuild(): void {
   const facts = (memory: B.MemoryStick[], o: Partial<B.BuildFacts> = {}): B.BuildFacts => ({ platform: 'win32', laptop: false, memory, slots: 4, gpus: [], disks: [], devices: [], firmware: null, secureBoot: null, tpm: null, virtualization: null, activated: null, links: [], ...o });
   const ch = (m: B.MemoryStick[]) => B.buildChecks(facts(m)).find((c) => c.id === 'memory-channels');
   must(ch([stick('Controller0-ChannelA-DIMM1'), stick('Controller1-ChannelA-DIMM1')])?.level !== 'attention', 'two DDR5 sticks on an Intel board, correctly in A2 and B2, are called single channel');
-  must(ch([stick('Controller0-ChannelA-DIMM0'), stick('Controller0-ChannelA-DIMM1')])?.level === 'attention', 'two DDR5 sticks on one Intel memory controller are not flagged');
+  const one = ch([stick('Controller0-ChannelA-DIMM0'), stick('Controller0-ChannelA-DIMM1')]);
+  must(one?.level === 'attention' && !/0A/.test(one.title), `two DDR5 sticks on one Intel memory controller are not flagged in plain words: ${one?.title}`);
   must(ch([stick('DIMM 1', 'P0 CHANNEL A'), stick('DIMM 1', 'P0 CHANNEL B')])?.level !== 'attention' && B.channelOf('DIMM_A2') === 'A', 'AMD and older channel names broke');
   must(/NdisPhysicalMedium -eq 14/.test(WIN_BUILD) && !/NdisPhysicalMedium -ne 9/.test(WIN_BUILD), 'Bluetooth, mobile broadband or VPN adapters are judged as wired links');
   const lin = B.buildChecks(facts([], { platform: 'linux', gpus: [{ name: 'NVIDIA GA104', driver: '', vendor: '', error: 0, active: null, basic: true }] })).find((c) => c.id === 'graphics-driver');

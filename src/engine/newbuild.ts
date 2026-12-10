@@ -135,7 +135,7 @@ export function buildChecks(f: BuildFacts, now = new Date()): BuildCheck[] {
     const chans = sticks.map((s) => channelOf(s.slot, s.bank));
     const slots = f.slots ?? 0;
     if (sticks.length === 2 && slots >= 4 && chans[0] && chans[0] === chans[1] && desktop)
-      add({ id: 'memory-channels', level: 'attention', title: `Both memory sticks are on channel ${chans[0]}`, message: 'Two sticks on one channel run at half the bandwidth. Move one to the other channel; the board manual names the slots to use for two sticks (usually the second and fourth slot from the processor, often labelled A2 and B2).', items });
+      add({ id: 'memory-channels', level: 'attention', title: /^[A-H]$/.test(chans[0]) ? `Both memory sticks are on channel ${chans[0]}` : 'Both memory sticks are on the same memory channel', message: 'Two sticks on one channel run at half the bandwidth. Move one to the other channel; the board manual names the slots to use for two sticks (usually the second and fourth slot from the processor, often labelled A2 and B2).', items });
     else if (sticks.length === 1 && slots >= 2)
       add({ id: 'memory-channels', level: 'info', title: 'One memory stick', message: `It works, but a second matching stick (in the slot the board manual names) doubles the memory bandwidth, which helps games and the built-in graphics. ${slots} slots in total.` });
     else if (new Set(sticks.map((s) => `${s.sizeGb}|${s.part}`)).size > 1)

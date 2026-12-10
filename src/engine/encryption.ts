@@ -107,7 +107,7 @@ function windowsChecks(f: EncryptionFacts): EncCheck[] {
       continue;
     }
     if (clearKey(v)) {
-      out.push({ id: `vol:${v.mount}`, level: 'info', title: `${name}: encryption is waiting to be switched on`, message: 'The drive is encrypted but not locked yet (device encryption waits for someone to sign in with a Microsoft account). Files can still be read if the drive is moved, and no recovery key is needed.', mount: v.mount, actions: [] });
+      out.push({ id: `vol:${v.mount}`, level: 'info', title: `Encryption on ${name} is waiting to be switched on`, message: 'The drive is encrypted but not locked yet (device encryption waits for someone to sign in with a Microsoft account). Files can still be read if the drive is moved, and no recovery key is needed.', mount: v.mount, actions: [] });
       continue;
     }
     if (/EncryptionInProgress|DecryptionInProgress/i.test(v.status)) {
@@ -121,7 +121,7 @@ function windowsChecks(f: EncryptionFacts): EncCheck[] {
     const paused = /Off/i.test(v.protection);
     if (paused) {
       const n = v.suspendCount;
-      out.push({ id: `vol:${v.mount}:paused`, level: 'attention', title: `${name}: protection is paused`, message: `The drive is encrypted but unlocks without checking${n ? `, for ${n} more restart${n === 1 ? '' : 's'}` : n === 0 ? ' until protection is resumed' : ''}. That is right during a firmware update. Resume protection before the computer goes back to the customer.`, mount: v.mount, actions: ['resume', 'show-key', 'save-key'] });
+      out.push({ id: `vol:${v.mount}:paused`, level: 'attention', title: `Protection is paused on ${name}`, message: `The drive is encrypted but unlocks without checking${n ? `, for ${n} more restart${n === 1 ? '' : 's'}` : n === 0 ? ' until protection is resumed' : ''}. That is right during a firmware update. Resume protection before the computer goes back to the customer.`, mount: v.mount, actions: ['resume', 'show-key', 'save-key'] });
     } else {
       out.push({
         id: `vol:${v.mount}:key`,
