@@ -714,10 +714,12 @@ export class PrivilegedShell {
       this.child.stdin?.write(`${line} </dev/null 2>&1; printf '\\n${this.marker} %d\\n' $?\n`);
     } else {
       // The command runs in the background of the root shell with a watcher beside it. When the stop file
-      // appears, the watcher asks the command to stop, then the programs it started, and gives them ten
-      // seconds to tidy up before ending them for good.
+      // appears, the watcher asks the command to stop, then every program it started (and those started by
+      // them), and gives them ten seconds to tidy up before ending them for good. The programs are found with
+      // pgrep, or from /proc where pgrep is not installed (minimal Linux systems without procps).
       const f = shq(stop);
-      const watcher = `( while kill -0 $__mk 2>/dev/null; do if [ -e ${f} ]; then c=$(pgrep -P $__mk 2>/dev/null); kill -TERM $__mk 2>/dev/null; sleep 1; [ -n "$c" ] && kill -TERM $c 2>/dev/null; n=0; while kill -0 $__mk 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; [ -n "$c" ] && kill -KILL $c 2>/dev/null; kill -KILL $__mk 2>/dev/null; break; fi; sleep 1; done ) </dev/null >/dev/null 2>&1 &`;
+      const kids = `__mk_proc() { w=$1; for s in /proc/[0-9]*/stat; do l=$(cat "$s" 2>/dev/null) || continue; r=\${l##*") "}; set -- $r; [ "$2" = "$w" ] && { s=\${s#/proc/}; echo "\${s%/stat}"; }; done; }; __mk_tree() { for p in $(pgrep -P "$1" 2>/dev/null || __mk_proc "$1"); do echo "$p"; __mk_tree "$p"; done; }`;
+      const watcher = `( ${kids}; while kill -0 $__mk 2>/dev/null; do if [ -e ${f} ]; then c=$(__mk_tree $__mk); kill -TERM $__mk 2>/dev/null; sleep 1; [ -n "$c" ] && kill -TERM $c 2>/dev/null; n=0; while kill -0 $__mk 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; [ -n "$c" ] && kill -KILL $c 2>/dev/null; kill -KILL $__mk 2>/dev/null; break; fi; sleep 1; done ) </dev/null >/dev/null 2>&1 &`;
       this.child.stdin?.write(`${line} </dev/null 2>&1 &\n__mk=$!\n${watcher}\nwait $__mk; printf '\\n${this.marker} %d\\n' $?\n`);
     }
     const re = new RegExp(`\\n?${this.marker} (\\d+)\\n`);

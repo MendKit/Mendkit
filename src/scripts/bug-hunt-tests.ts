@@ -69,6 +69,34 @@ async function testRootShellStops(tmp: string): Promise<void> {
     assert(!left, `the cancelled step's program is still running as root (pid ${left})`);
     console.log('root shell: a step owned by root is stopped by Cancel OK');
   }
+  // Without pgrep (minimal Linux systems have no procps), Cancel still stops the programs a step started, and the
+  // ones those started in turn.
+  if (process.platform === 'linux') {
+    const bin = fs.mkdtempSync(path.join(tmp, 'nopgrep-'));
+    for (const t of ['sh', 'sleep', 'cat']) fs.symlinkSync(spawnSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim(), path.join(bin, t));
+    const pids = path.join(tmp, 'tree.pids');
+    const tree = new Map<string, CommandDef>([['tree', cmd('tree', `sleep 61 & echo $! >> '${pids}'; sh -c "sleep 62 & echo \\$! >> '${pids}'; wait" & wait`)]]);
+    const eng = new Engine({ platform: 'linux', manager: null, commands: tree, tools: [], recipes: [] }, tmp, () => spawn('sh', ['-s'], { stdio: 'pipe', env: { PATH: bin } }));
+    setTimeout(() => eng.cancel(), 1500);
+    const r = await eng.runCommand('tree', { elevated: false });
+    const started = fs.readFileSync(pids, 'utf8').split(/\s+/).filter(Boolean).map(Number);
+    let alive: number[] = [];
+    for (let i = 0; i < 15; i++) {
+      alive = started.filter((p) => {
+        try {
+          process.kill(p, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (!alive.length) break;
+      await sleep(1000);
+    }
+    for (const p of alive) process.kill(p, 'SIGKILL');
+    assert(r.steps[0].status === 'cancelled' && started.length === 2 && !alive.length, `without pgrep, Cancel left the step's programs running: ${alive.join(', ')} of ${started.join(', ')} (${r.steps[0].status})`);
+    console.log('root shell: without pgrep, Cancel stops the programs a step started and theirs OK');
+  }
   console.log('root shell: Cancel and time limits stop admin steps, and the run carries on OK');
 }
 
@@ -492,6 +520,28 @@ function testParsers(defs: string): void {
   ].join('\r\n');
   const ids = parseWingetUpgrade(out).map((x: { id: string }) => x.id).join(',');
   assert(ids === '7zip.7zip,SweetScape.010Editor,RaMMicHaeL.7+TT,Zoom.Zoom', `winget list with numbered names read as ${ids}`);
+  // Wide characters take two columns in winget's table: "360 安全卫士" (a name that starts with a number and a
+  // space, like the "3 upgrades available" line) used to end the list there, hiding it and every app after it.
+  const wide = [
+    'Name                    Id                      Version   Available Source',
+    '--------------------------------------------------------------------------',
+    '7-Zip 24.08 (x64)       7zip.7zip               24.08     24.09     winget',
+    '360 安全卫士            360.360safe             13.0.0    14.0.0    winget',
+    'Zoom Workplace          Zoom.Zoom               6.1.0     6.2.3     winget',
+    '3 upgrades available.',
+  ].join('\r\n');
+  const wideIds = parseWingetUpgrade(wide).map((x: { id: string }) => x.id).join(',');
+  assert(wideIds === '7zip.7zip,360.360safe,Zoom.Zoom', `a name with wide characters cut the list short: ${wideIds}`);
+  // A Chinese Windows: the titles are wide too.
+  const zh = [
+    '名称                    ID                      版本      可用      源',
+    '--------------------------------------------------------------------------',
+    '企业微信                Tencent.WeWork          4.1.0     4.1.2     winget',
+    'Zoom Workplace          Zoom.Zoom               6.1.0     6.2.3     winget',
+    '2 升级可用。',
+  ].join('\r\n');
+  const zhList = parseWingetUpgrade(zh);
+  assert(zhList.map((x: { id: string; name: string; available: string }) => `${x.name}|${x.id}|${x.available}`).join(',') === '企业微信|Tencent.WeWork|4.1.2,Zoom Workplace|Zoom.Zoom|6.2.3', `Chinese winget table read as ${JSON.stringify(zhList)}`);
   // Footers in other languages still end the list (French has five words).
   const fr = ['Nom        ID            Version  Disponible  Source', '----------------------------------------------------', 'Zoom       Zoom.Zoom     6.1.0    6.2.3       winget', '1 mises à niveau disponibles.'].join('\r\n');
   assert(parseWingetUpgrade(fr).length === 1, `a translated footer was read as an app: ${JSON.stringify(parseWingetUpgrade(fr))}`);
@@ -637,7 +687,12 @@ async function testWipeGuards(tmp: string): Promise<void> {
   fs.mkdirSync(path.join(dir, 'mendkit-wipe-notes')); // not one of ours: left alone
   await wipe.wipeFreeSpace(dir, () => undefined, () => false, 0, 1024 * 1024);
   assert(!fs.existsSync(stale) && fs.existsSync(path.join(dir, 'mendkit-wipe-notes')), 'leftover fill files from an interrupted erase were not removed');
-  console.log('erase: a swapped drive is refused, leftover fill files are removed OK');
+  // A Mac's drive ignores letter case: "/users/ann" or "/SYSTEM/Library" are the protected folders themselves.
+  if (process.platform !== 'win32') {
+    for (const p of ['/users', '/USERS', '/system/library/CoreServices', '/library', '/applications', path.join(os.homedir().toUpperCase())]) assert(wipe.isProtected(p, [], 'darwin'), `on a Mac, "${p}" could be picked for erasing`);
+    assert(!wipe.isProtected('/Volumes/USB/old photos', [], 'darwin'), 'an ordinary folder on a USB drive is refused on a Mac');
+  }
+  console.log('erase: a swapped drive is refused, leftover fill files are removed, protected Mac folders in any letter case OK');
 }
 
 export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
