@@ -411,7 +411,7 @@ function registerIpc(): void {
   registerUpdater({ getWin: () => win, busy: () => engine.isBusy() || job !== null });
   registerOffline({ engine, catalog, getWin: () => win });
   registerBatch5({ engine, getWin: () => win, portable });
-  registerFeatures2({ engine, getWin: () => win });
+  registerFeatures2({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' });
   const receivedApps = (): AppList | null => {
     try {
       return normalizeAppList(JSON.parse(fs.readFileSync(appsFile, 'utf8')), appTable);

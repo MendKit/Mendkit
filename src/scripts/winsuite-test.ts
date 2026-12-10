@@ -10,6 +10,11 @@ import { loadCatalog } from '../engine/catalog';
 import { Engine } from '../engine/runner';
 import { Catalog } from '../engine/types';
 import { loadTweaks, memoryRegistry, TweakManager } from '../engine/tweaks';
+import { globMatch, InstalledPackage, isProtected, loadBloatLists, offers, reinstallCommand, removeCommand, safeName } from '../engine/debloat';
+import { dangerProblems, loadAllowlist } from '../engine/safety';
+import { decodeProductKey, describeActivation, encodeProductKey, inventoryCsv, isGenericKey, parseWlanXml, programsFromMac, programsFromTabs, programsFromUninstall, specsText, toCsv } from '../engine/sysinfo';
+import { loadToolbox, toolboxGroups, toolboxPlan, toolboxProblems } from '../engine/toolbox';
+import { installedFromScan } from '../main/debloatprobe';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`winsuite: ${msg}`);
@@ -84,6 +89,166 @@ async function tweaks(defs: string, tmp: string): Promise<void> {
   must(mgr.journalIds().length === 0, 'the tweak journal is not empty after turning everything off');
 }
 
+function debloat(defs: string): void {
+  const lists = loadBloatLists(defs);
+  const allow = loadAllowlist(defs).commands;
+  // Never offered, whatever the scan says: the Store, App Installer, Edge, security, runtimes and Windows' own parts.
+  for (const n of ['Microsoft.WindowsStore', 'Microsoft.DesktopAppInstaller', 'Microsoft.MicrosoftEdge.Stable', 'Microsoft.MicrosoftEdgeDevToolsClient', 'Microsoft.SecHealthUI', 'Microsoft.VCLibs.140.00', 'Microsoft.UI.Xaml.2.8', 'Microsoft.NET.Native.Runtime.2.2', 'Microsoft.WindowsAppRuntime.1.5', 'Microsoft.HEIFImageExtension', 'Microsoft.VP9VideoExtensions', 'Microsoft.AAD.BrokerPlugin', 'MicrosoftWindows.Client.WebExperience', 'Microsoft.Windows.ShellExperienceHost', 'Microsoft.WindowsTerminal', 'Microsoft.Windows.Photos'])
+    must(isProtected(n, lists), `${n} must be protected`);
+  for (const a of lists.apps) {
+    must(a.name && !/!/.test(a.name) && a.name.length < 60, `bloatware entry ${a.match} needs a plain name`);
+    must(!lists.protected.some((p) => globMatch(p, a.match) || globMatch(a.match, p)), `bloatware entry ${a.match} overlaps a protected app`);
+    must(!a.store || /^[0-9A-Z]{12}$/.test(a.store), `bloatware entry ${a.match} has a Store ID that is not 12 letters and digits: ${a.store}`);
+    must(safeName(a.match.replace(/\*/g, 'x')), `bloatware entry ${a.match} has characters that cannot be used safely`);
+    if (!a.match.includes('*')) {
+      const cmd = removeCommand({ name: a.match, title: a.name }, lists, true);
+      must(cmd.safety?.level === 'remove' && cmd.admin, `${a.match}: removing it must be marked remove, and for new accounts need administrator`);
+      must(!removeCommand({ name: a.match, title: a.name }, lists, false).admin, `${a.match}: removing it for this account only must not need administrator`);
+      const d = dangerProblems(cmd, allow);
+      must(!d.length, `${a.match}: ${d.join('; ')}`);
+    }
+  }
+  const ticked = lists.apps.filter((a) => a.junk).map((a) => a.match);
+  for (const keep of ['Microsoft.WindowsCalculator', 'Microsoft.WindowsCamera', 'Microsoft.WindowsAlarms', 'Microsoft.MicrosoftOfficeHub', 'Microsoft.OutlookForWindows', 'Microsoft.YourPhone', 'MicrosoftCorporationII.QuickAssist', 'MSTeams', 'MicrosoftTeams', 'Facebook.Facebook', 'BytedanceU.TikTok', 'Disney.37853FC22B2CE', 'SpotifyAB.SpotifyMusic', '5319275A.WhatsAppDesktop'])
+    must(!ticked.some((m) => globMatch(m, keep)), `${keep} is useful to many people (or installed on purpose) and must not be ticked by default`);
+  for (const junk of ['Microsoft.BingNews', 'king.com.CandyCrushSaga', 'Microsoft.Getstarted', 'Microsoft.MixedReality.Portal'])
+    must(ticked.some((m) => globMatch(m, junk)), `${junk} should be ticked as not wanted`);
+
+  // What the scan gives: PowerShell 5.1 can wrap a list as {value, Count}; system and non-removable apps are never offered.
+  const scan = installedFromScan({
+    user: { value: [
+      { name: 'Microsoft.BingNews', full: 'Microsoft.BingNews_1_x64', system: false, nonRemovable: false },
+      { name: 'Microsoft.WindowsStore', full: 'Microsoft.WindowsStore_1_x64', system: false, nonRemovable: false },
+      { name: 'Microsoft.ZuneMusic', full: 'Microsoft.ZuneMusic_1_x64', system: true, nonRemovable: false },
+      { name: 'Microsoft.GetHelp', full: 'Microsoft.GetHelp_1_x64', system: false, nonRemovable: true },
+      { name: 'Contoso.Unknown', full: 'Contoso.Unknown_1_x64', system: false, nonRemovable: false },
+      { name: "Bad'Name", full: 'x', system: false, nonRemovable: false },
+    ], Count: 6 },
+    provisioned: 'king.com.CandyCrushSaga',
+  });
+  must(scan.length === 7 && scan.find((p) => p.name === 'king.com.CandyCrushSaga')?.provisioned, 'the scan reading lost an app or the apps set up for new accounts');
+  const off = offers(scan, lists).map((o) => o.name);
+  must(off.includes('Microsoft.BingNews') && off.includes('king.com.CandyCrushSaga'), `listed junk apps must be offered: ${off}`);
+  for (const n of ['Microsoft.WindowsStore', 'Microsoft.ZuneMusic', 'Microsoft.GetHelp', 'Contoso.Unknown', "Bad'Name"]) must(!off.includes(n), `${n} must never be offered`);
+  const refuse = (name: string) => {
+    try {
+      removeCommand({ name, title: name }, lists, false);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  for (const n of ['Microsoft.WindowsStore', 'Microsoft.DesktopAppInstaller', 'Microsoft.MicrosoftEdge.Stable', 'Contoso.Unknown', "Microsoft.BingNews'; Remove-Item C:\\ -Recurse; '", 'Microsoft.BingNews*']) must(refuse(n), `removing ${n} must be refused`);
+  must(reinstallCommand('News', '9WZDNCRFHVFW').args.join(' ') === 'install --id 9WZDNCRFHVFW --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity', 'reinstalling must use the Store ID from the msstore source');
+  let bad = false;
+  try {
+    reinstallCommand('x', 'Contoso.App; calc');
+  } catch {
+    bad = true;
+  }
+  must(bad, 'a reinstall with something that is not a Store ID must be refused');
+}
+
+function sysinfo(): void {
+  // Product keys: decoding is the exact inverse of encoding, for old-style keys and keys with N in every place.
+  const KEY_CHARS = 'BCDFGHJKMPQRTVWXY2346789';
+  const samples = ['VK7JG-NPHTM-C97JM-9MPGT-3V66T', 'YTMG3-N6DKC-DKB77-7M9GH-8HVX7', 'W269N-WFGWX-YVC9B-4J6C9-T83GF', 'BBBBB-BBBBB-BBBBB-BBBBB-BBBBB', 'QRTVW-XY234-6789B-CDFGH-JKMPQ'];
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 24; i++) {
+    const body = Array.from({ length: 24 }, () => KEY_CHARS[Math.floor(rnd() * 24)]).join('');
+    const k = body.slice(0, i) + 'N' + body.slice(i);
+    samples.push(k.match(/.{5}/g)!.join('-'));
+  }
+  for (const k of samples) must(decodeProductKey(encodeProductKey(k)) === k, `product key ${k} did not decode back to itself (got ${decodeProductKey(encodeProductKey(k))})`);
+  must(decodeProductKey(Buffer.alloc(20)) === null, 'a short DigitalProductId must give no key');
+  must(isGenericKey('vk7jg-nphtm-c97jm-9mpgt-3v66t') && !isGenericKey('QRTVW-XY234-6789B-CDFGH-JKMPQ'), 'generic Windows keys must be recognised, and only those');
+
+  // Activation in plain words.
+  const a = describeActivation({ product: 'Windows 10 Pro', build: '22631', status: 1, channel: 'Retail', partial: '3V66T', firmware: true });
+  must(a.product === 'Windows 11 Pro' && a.activated && a.level === 'good' && a.keyEnds === '3V66T', `Windows 11 activation read wrong: ${JSON.stringify(a)}`);
+  must(describeActivation({ product: 'Windows 10 Home', build: '19045', status: 1, channel: 'OEM:DM' }).product === 'Windows 10 Home', 'Windows 10 must stay Windows 10');
+  const kms = describeActivation({ product: 'Windows 10 Pro', build: '22631', status: 1, channel: 'Volume:GVLK' });
+  must(kms.level === 'attention' && /unofficial activation tool/.test(kms.note), 'activation from a licence server must be pointed out');
+  must(describeActivation({ status: 0, channel: 'Retail' }).level === 'problem', 'not activated must be a problem');
+  const none = describeActivation({ status: null });
+  must(!none.activated && /No Windows product key/.test(none.note), 'no key installed must say so');
+  for (const x of [a, kms, none]) must(!/!/.test(x.note + x.status + x.licence), 'activation wording must not shout');
+
+  // Wi-Fi profiles exported by netsh.
+  const xml = (name: string, auth: string, key: string | null, prot = false) => `<?xml version="1.0"?><WLANProfile><name>${name}</name><SSIDConfig><SSID><name>${name}</name></SSID></SSIDConfig><MSM><security><authEncryption><authentication>${auth}</authentication></authEncryption>${key === null ? '' : `<sharedKey><keyType>passPhrase</keyType><protected>${prot}</protected><keyMaterial>${key}</keyMaterial></sharedKey>`}</security></MSM></WLANProfile>`;
+  const home = parseWlanXml(xml('Home &amp; Garden', 'WPA2PSK', 'p&lt;ss&amp;word'));
+  must(home?.name === 'Home & Garden' && home.password === 'p<ss&word' && home.security === 'WPA2-Personal', `a Wi-Fi profile with its password was read wrong: ${JSON.stringify(home)}`);
+  const locked = parseWlanXml(xml('Office', 'WPA3SAE', '01000000D08C9DDF0115D1118C7A00C04FC297EB', true));
+  must(locked?.hasPassword && locked.password === null, 'an encrypted Wi-Fi key must not be shown as the password');
+  const cafe = parseWlanXml(xml('Cafe', 'open', null));
+  must(cafe && !cafe.hasPassword && cafe.password === null && /Open/.test(cafe.security), 'an open network has no password');
+  must(parseWlanXml('<WLANProfile></WLANProfile>') === null, 'a profile with no name must be skipped');
+
+  // Installed software: updates, system parts and duplicates left out; spreadsheet-safe file.
+  const list = programsFromUninstall([
+    { name: 'Mozilla Firefox (x64 en-GB)', version: '120.0', publisher: 'Mozilla', date: '20240105', size: 240000 },
+    { name: 'Mozilla Firefox (x64 en-GB)', version: '120.0', publisher: 'Mozilla' },
+    { name: 'Security Update for Microsoft Office (KB1234567)', version: '1' },
+    { name: 'Some driver part', system: 1 },
+    { name: 'Office part', parent: 'Office16' },
+    { name: 'Hotfix thing', release: 'Hotfix' },
+    { name: '=HYPERLINK("http://x")', version: '1', publisher: 'Evil, "Inc"' },
+    { name: '' },
+  ]);
+  must(list.length === 2 && list[0].installed === '2024-01-05' && list[0].sizeMb === 234, `the Uninstall list was filtered wrong: ${JSON.stringify(list)}`);
+  const csv = inventoryCsv(list, 'PC-1', new Date(2024, 0, 2));
+  must(csv.startsWith('\ufeff') && csv.includes(`"'=HYPERLINK(""http://x"")"`) && csv.includes('"Evil, ""Inc"""') && csv.includes('\r\nName,Version,Publisher,Installed,Size (MB),Source\r\n'), `the inventory file is not spreadsheet-safe: ${csv}`);
+  must(toCsv([['-1+2', '@x', 'plain']]).includes("'-1+2,'@x,plain"), 'cells that start like a formula must be made plain text');
+  must(programsFromTabs('bash\t5.2\nzlib1g\t1.2\n\n', 'apt').length === 2, 'package lists must be read line by line');
+  const mac = programsFromMac(JSON.stringify({ SPApplicationsDataType: [{ _name: 'Safari', version: '17.1', obtained_from: 'apple', lastModified: '2024-01-02T03:04:05Z' }, { _name: 'Zoom', version: '5', obtained_from: 'identified_developer', signed_by: ['Developer ID Application: Zoom'] }] }));
+  must(mac.length === 2 && mac[0].publisher === 'Apple' && mac[0].installed === '2024-01-02', `the Mac app list was read wrong: ${JSON.stringify(mac)}`);
+  must(programsFromMac('not json').length === 0, 'a broken Mac app list must give an empty list');
+  const txt = specsText('PC-1', [{ title: 'Processor', rows: [{ k: 'Model', v: 'Intel' }, { k: 'Cores', v: '4' }] }], new Date());
+  must(txt.includes('Processor\r\n---------\r\nModel  Intel\r\nCores  4'), `the specs file is laid out wrong: ${txt}`);
+}
+
+function toolbox(root: string, defs: string): void {
+  const tb = loadToolbox(defs);
+  const ids = Object.fromEntries((['win32', 'darwin', 'linux'] as const).map((p) => [p, new Set((JSON.parse(fs.readFileSync(path.join(defs, `commands.${p}.json`), 'utf8')) as { id: string }[]).map((c) => c.id))])) as Record<'win32' | 'darwin' | 'linux', Set<string>>;
+  const probs = toolboxProblems(tb, ids);
+  must(!probs.length, `toolbox: ${probs.join('; ')}`);
+  const win = loadCatalog(defs, 'win32', () => true);
+  const groups = toolboxGroups(tb, win);
+  const listed = groups.flatMap((g) => g.items.map((i) => i.id));
+  // The new Windows repairs are all in the toolbox, and the network ones come last.
+  for (const id of ['start-reregister', 'store-reregister', 'wmi-salvage', 'icon-cache-rebuild', 'firewall-reset', 'windows-update-reset', 'sfc', 'dism-restore', 'office-repair', 'teams-cache', 'driver-restore']) must(listed.includes(id), `${id} should be in the repair toolbox`);
+  must(groups[groups.length - 1].id === 'network', 'the network repairs must run last, because the connection drops');
+  const plan = toolboxPlan(tb, win, ['ip-reset', 'sfc', 'temp-cleanup']);
+  must(plan.steps.map((s) => s.id).join() === 'temp-cleanup,sfc,ip-reset' && plan.risky && plan.net === 'restore-point', `the toolbox runs in the wrong order or without a restore point: ${plan.steps.map((s) => s.id)}`);
+  const safe = toolboxPlan(tb, win, ['wmi-check', 'sfc']);
+  must(!safe.risky && safe.net === null, 'repairs that change nothing need no question and no restore point');
+  for (const bad of [['format-c'], ['restore-point'], []]) {
+    let threw = false;
+    try {
+      toolboxPlan(tb, win, bad);
+    } catch {
+      threw = true;
+    }
+    must(threw, `the toolbox must refuse ${JSON.stringify(bad)}`);
+  }
+  // On Linux, commands for another package manager are left out of the catalog, and so out of the toolbox.
+  const lin = loadCatalog(defs, 'linux', (bin) => bin !== 'dnf' && bin !== 'pacman' && bin !== 'zypper' && bin !== 'pacman-key' && bin !== 'paccache');
+  const linIds = toolboxGroups(tb, lin).flatMap((g) => g.items.map((i) => i.id));
+  must(linIds.includes('apt-configure') && !linIds.includes('dnf-check'), 'the Linux toolbox must only show this system\'s package manager');
+
+  // The screens ask before anything that changes the computer, and never show a password or key outside the screen.
+  const r = (f: string) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8');
+  const tbx = r('toolbox.js');
+  must(/if \(!risky\.length\) return start\(\);\s*confirmFirst\(go,/.test(tbx), 'the toolbox must ask before running repairs that change something');
+  const db = r('debloat.js');
+  must(db.indexOf('confirmFirst(go') > 0 && db.indexOf('confirmFirst(go') < db.indexOf('api.debloatRemove('), 'removing apps must ask first');
+  const si = r('sysinfo.js');
+  must(!/console\.|migSafeStatus\([^)]*(value|password|key)/i.test(si), 'the System information screen must not send a password or key anywhere but the screen');
+  for (const f of ['sysinfo.ts', 'sysinfoprobe.ts']) must(!/console\.|appendFileSync|engine\.run[^(]*\([^)]*(password|key)/i.test(fs.readFileSync(path.join(root, 'src', 'main', f), 'utf8')), `src/main/${f} must not log a password or product key`);
+  for (const f of ['debloat.js', 'sysinfo.js', 'toolbox.js']) must(!/!['"`]/.test(r(f).replace(/!\w|!=|!\(|!\[/g, '')), `${f} has an exclamation mark in its wording`);
+}
+
 export async function winsuiteTests(root: string): Promise<void> {
   const defs = path.join(root, 'definitions');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-winsuite-'));
@@ -92,6 +257,12 @@ export async function winsuiteTests(root: string): Promise<void> {
     console.log('windows suite: repairs, recipes and symptoms connected; network-dropping repairs never run by a check pass OK');
     await tweaks(defs, tmp);
     console.log('windows suite: every tweak on and off leaves the registry exactly as it was; no security or update service touched OK');
+    debloat(defs);
+    console.log('windows suite: app removal never offers the Store, App Installer, Edge, security or system apps, and every removal can be undone OK');
+    sysinfo();
+    console.log('windows suite: product keys, activation, Wi-Fi profiles, installed software and specs files read and written correctly OK');
+    toolbox(root, defs);
+    console.log('windows suite: repair toolbox lists real commands, runs them in order with a restore point first, and asks first OK');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
