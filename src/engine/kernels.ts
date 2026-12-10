@@ -34,14 +34,15 @@ export const OLD_KERNELS_SCRIPT = [
   '[ -n "$list" ] && exit 0',
   'if [ "$pm" = apt ]; then',
   // The packages of exactly those versions, and the shared headers or tools of a version no kept kernel uses.
-  "  pkgs=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | while read -r p; do for v in $old; do a=${v%-*}; case \"$p\" in *-\"$v\") echo \"$p\" ;; *-\"$a\"|*-\"$a\"-common) k=1; for x in $run $spare; do [ \"${x%-*}\" = \"$a\" ] && k=0; done; [ $k = 1 ] && echo \"$p\" ;; esac; done; done | sort -u)",
+  // (Case patterns are written "(pattern)": an older bash ends a $(...) at a bare "pattern)".)
+  "  pkgs=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | while read -r p; do for v in $old; do a=${v%-*}; case \"$p\" in (*-\"$v\") echo \"$p\" ;; (*-\"$a\"|*-\"$a\"-common) k=1; for x in $run $spare; do [ \"${x%-*}\" = \"$a\" ] && k=0; done; [ $k = 1 ] && echo \"$p\" ;; esac; done; done | sort -u)",
   '  [ -n "$pkgs" ] || { echo "KERNELS_NOT_REMOVED: their packages could not be found"; exit 1; }',
   '  sim=$(LC_ALL=C apt-get -s purge $pkgs 2>&1) || { echo "$sim"; echo "KERNELS_NOT_REMOVED: apt would not remove them as asked (the log has its message)"; exit 1; }',
   "  extra=$(printf '%s\\n' \"$sim\" | awk -v want=\"$(echo $pkgs)\" 'BEGIN { n = split(want, w, \" \"); for (i = 1; i <= n; i++) ok[w[i]] = 1 } /^(Purg|Remv) / { if (!($2 in ok)) print $2 }')",
   '  [ -z "$extra" ] || { echo "KERNELS_NOT_REMOVED: removing them would also remove $(echo $extra)"; exit 1; }',
   '  DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs || exit $?',
   'else',
-  "  pkgs=$(rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n' 2>/dev/null | while read -r n v full; do case \"$n\" in kernel|kernel-core|kernel-modules|kernel-modules-*|kernel-devel|kernel-devel-matched|kernel-uki-*|kernel-debug|kernel-debug-*) for o in $old; do [ \"$v\" = \"$o\" ] && echo \"$full\"; done ;; esac; done | sort -u)",
+  "  pkgs=$(rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n' 2>/dev/null | while read -r n v full; do case \"$n\" in (kernel|kernel-core|kernel-modules|kernel-modules-*|kernel-devel|kernel-devel-matched|kernel-uki-*|kernel-debug|kernel-debug-*) for o in $old; do [ \"$v\" = \"$o\" ] && echo \"$full\"; done ;; esac; done | sort -u)",
   '  [ -n "$pkgs" ] || { echo "KERNELS_NOT_REMOVED: their packages could not be found"; exit 1; }',
   '  chk=$(LC_ALL=C rpm -e --test $pkgs 2>&1) || { echo "$chk"; echo "KERNELS_NOT_REMOVED: other packages need them (the log names them)"; exit 1; }',
   '  dnf remove -y --setopt=clean_requirements_on_remove=False $pkgs || exit $?',
