@@ -109,6 +109,14 @@ async function staleHosts(lists: H.HijackLists, tmp: string, runOne: (s: Command
   // After the scan, the customer adds a line at the top: line 2 is now their printer.
   const edited = '192.168.1.9 printer\n127.0.0.1 localhost\n203.0.113.7 www.paypal.com\n';
   fs.writeFileSync(hosts, edited);
+  // Written in place: the same file (owner, permissions, Windows hidden and system marks), cut to the new length.
+  const inPlace = path.join(tmp, 'in-place');
+  fs.writeFileSync(inPlace, 'a much longer text than the next one\n');
+  fs.chmodSync(inPlace, 0o640);
+  const ino = fs.statSync(inPlace).ino;
+  H.writeInPlace(inPlace, Buffer.from('short\n'));
+  must(fs.readFileSync(inPlace, 'utf8') === 'short\n' && fs.statSync(inPlace).ino === ino && (fs.statSync(inPlace).mode & 0o777) === 0o640, 'the hosts file is not written in place');
+  must(!/writeFileSync\(file, fs\.readFileSync\(put\)\)/.test(fs.readFileSync(path.join(__dirname, '..', 'engine', 'hijack.js'), 'utf8')), 'the Windows hosts step creates the file again (refused when it is hidden or system)');
   for (const platform of ['win32', 'linux']) {
     const r = await runOne(H.fixStep(platform, finding, 9, tmp).step);
     must(r.status !== 'ok' && /no longer what MendKit saw/.test(r.friendly.message) && fs.readFileSync(hosts, 'utf8') === edited, `${platform}: a hosts fix from an old scan changed the file: ${fs.readFileSync(hosts, 'utf8')}`);

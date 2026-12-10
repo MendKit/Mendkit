@@ -790,6 +790,22 @@ export function regScript(ops: RegOp[], direction: 'apply' | 'undo'): string {
 
 const stamp = (d = new Date()) => d.toISOString().replace(/[:.]/g, '-');
 
+/**
+ * Replaces a file's content in place: the file is opened as it is and cut to the new length, never created
+ * again. Windows refuses to create over a file marked hidden or system (adware marks the hosts file so), and
+ * writing in place keeps its attributes, owner and permissions.
+ */
+export function writeInPlace(file: string, data: Buffer): void {
+  const fd = fs.openSync(file, 'r+');
+  try {
+    fs.ftruncateSync(fd, 0);
+    let at = 0;
+    while (at < data.length) at += fs.writeSync(fd, data, at, data.length - at, at);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Hosts file: write the new text only while the file is still exactly what was scanned. */
 function hostsSteps(platform: string, file: string, backup: string, wrote: string, direction: 'apply' | 'undo', id: string, name: string, admin: boolean): CommandDef | ActionStep {
   const [expect, put] = direction === 'apply' ? [backup, wrote] : [wrote, backup];
@@ -810,7 +826,7 @@ function hostsSteps(platform: string, file: string, backup: string, wrote: strin
         const ro = (fs.statSync(file).mode & 0o200) === 0;
         if (ro) fs.chmodSync(file, 0o666);
         try {
-          fs.writeFileSync(file, fs.readFileSync(put));
+          writeInPlace(file, fs.readFileSync(put));
         } finally {
           if (ro) fs.chmodSync(file, 0o444);
         }
