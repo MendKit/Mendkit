@@ -167,9 +167,13 @@
   "id": "sfc",
   "name": "System File Checker",
   "description": "Checks Windows system files and replaces damaged ones.",
-  "exec": "sfc.exe",
+  "exec": "powershell.exe",
   "args": [
-   "/scannow"
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'\n$log=Join-Path $env:windir 'Logs\\CBS\\CBS.log'; $start=0\nif (Test-Path -LiteralPath $log) { $start=(Get-Item -LiteralPath $log).Length }\n& (Join-Path $env:windir 'System32\\sfc.exe') /scannow\n$code=$LASTEXITCODE\nStart-Sleep -Seconds 3\n$new=''\ntry { $fs=[IO.File]::Open($log, 'Open', 'Read', 'ReadWrite'); if ($fs.Length -lt $start) { $start=0 }; [void]$fs.Seek($start, 'Begin'); $new=(New-Object IO.StreamReader($fs)).ReadToEnd(); $fs.Close() } catch { }\n$sr=@($new -split \"`n\" | Where-Object { $_ -match '\\[SR\\]' })\n$sr | Select-Object -Last 12\nif ($sr -match 'Cannot repair member file|Could not reproject corrupted file|source file in store is also corrupted') { 'SFC_RESULT: UNREPAIRABLE' }\nelseif ($sr -match 'Repairing corrupted file|Repaired file|Repairing [1-9][0-9]* components') { 'SFC_RESULT: REPAIRED' }\nelseif ($sr -match 'Verify complete') { 'SFC_RESULT: CLEAN' }\nelse { 'SFC_RESULT: UNKNOWN' }\nexit $code"
   ],
   "admin": true,
   "safety": {
@@ -182,6 +186,21 @@
    "ok": "System files were checked.",
    "problem": "The system file check could not finish.",
    "notes": [
+    {
+     "pattern": "SFC_RESULT: UNREPAIRABLE",
+     "level": "problem",
+     "message": "Some damaged system files could not be repaired. Run Standard service (its DISM step fetches clean copies), restart, then check again. If it repeats, a technician should take a look."
+    },
+    {
+     "pattern": "SFC_RESULT: REPAIRED",
+     "level": "good",
+     "message": "Some damaged system files were found and repaired."
+    },
+    {
+     "pattern": "SFC_RESULT: CLEAN",
+     "level": "good",
+     "message": "All Windows system files are intact."
+    },
     {
      "pattern": "system repair pending which requires reboot",
      "level": "attention",
@@ -216,6 +235,11 @@
      "pattern": "unable to fix",
      "level": "problem",
      "message": "Some damaged system files could not be repaired. A technician should take a look."
+    },
+    {
+     "pattern": "SFC_RESULT: UNKNOWN",
+     "level": "attention",
+     "message": "The system file check ended, but its result could not be read. Restart the computer and run it again; the technician log has Windows' own message."
     }
    ]
   }
@@ -884,12 +908,22 @@
      "message": "Connected by network cable ($1)."
     },
     {
-     "pattern": "Signal\\s*:\\s*([1-4]?\\d)%",
+     "pattern": "WIFI_SIGNAL: ([1-4]?\\d)\\b",
      "level": "attention",
      "message": "Connected by Wi-Fi, but the signal is weak ($1%). Move closer to the router or remove obstacles."
     },
     {
-     "pattern": "Signal\\s*:\\s*(\\d+)%",
+     "pattern": "WIFI_SIGNAL: (\\d+)",
+     "level": "good",
+     "message": "Connected by Wi-Fi with a signal of $1%."
+    },
+    {
+     "pattern": "\\n[ \\t]*(?![^:\\n]*SSID)[^:\\n]+:(?=[^\\n%]*%)[ \\t]*%?[ \\t]*([1-4]?\\d)[ \\t]*%?[ \\t]*\\r?(?:\\n|$)",
+     "level": "attention",
+     "message": "Connected by Wi-Fi, but the signal is weak ($1%). Move closer to the router or remove obstacles."
+    },
+    {
+     "pattern": "\\n[ \\t]*(?![^:\\n]*SSID)[^:\\n]+:(?=[^\\n%]*%)[ \\t]*%?[ \\t]*(\\d{1,3})[ \\t]*%?[ \\t]*\\r?(?:\\n|$)",
      "level": "good",
      "message": "Connected by Wi-Fi with a signal of $1%."
     },
@@ -911,18 +945,20 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $r=Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1; if (-not $r) { 'CONN_NONE'; exit 0 }; $a=Get-NetAdapter -InterfaceIndex $r.ifIndex; if (-not $a) { 'CONN_OTHER ' + $r.InterfaceAlias; exit 0 }; if ($a.PhysicalMediaType -match '802\\.11|Wireless') { 'CONN_WIFI ' + $a.Name; netsh wlan show interfaces } elseif ($a.PhysicalMediaType -match '802\\.3') { 'CONN_WIRED ' + $a.Name + ' LINK ' + $a.LinkSpeed } else { 'CONN_OTHER ' + $a.Name + ' (' + $a.InterfaceDescription + ')' }"
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $r=Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1; if (-not $r) { 'CONN_NONE'; exit 0 }; $a=Get-NetAdapter -InterfaceIndex $r.ifIndex; if (-not $a) { 'CONN_OTHER ' + $r.InterfaceAlias; exit 0 }; if ($a.PhysicalMediaType -match '802\\.11|Wireless') { 'CONN_WIFI ' + $a.Name; netsh wlan show interfaces | Out-String\ntry {\nAdd-Type -Namespace MendKit -Name Wlan -MemberDefinition @'\n[DllImport(\"wlanapi.dll\")] public static extern int WlanOpenHandle(int clientVersion, IntPtr reserved, out int negotiated, out IntPtr handle);\n[DllImport(\"wlanapi.dll\")] public static extern int WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);\n[DllImport(\"wlanapi.dll\")] public static extern int WlanQueryInterface(IntPtr handle, ref Guid iface, int opCode, IntPtr reserved, out int size, out IntPtr data, IntPtr valueType);\n[DllImport(\"wlanapi.dll\")] public static extern void WlanFreeMemory(IntPtr memory);\n[DllImport(\"wlanapi.dll\")] public static extern int WlanCloseHandle(IntPtr handle, IntPtr reserved);\n'@\n$h=[IntPtr]::Zero; $nv=0; $e=[MendKit.Wlan]::WlanOpenHandle(2, [IntPtr]::Zero, [ref]$nv, [ref]$h)\nif ($e -ne 0) { \"WIFI_API_UNAVAILABLE: $e\" } else {\n  $list=[IntPtr]::Zero\n  if ([MendKit.Wlan]::WlanEnumInterfaces($h, [IntPtr]::Zero, [ref]$list) -eq 0) {\n    $n=[Runtime.InteropServices.Marshal]::ReadInt32($list, 0)\n    for ($i=0; $i -lt $n; $i++) {\n      $item=[IntPtr]($list.ToInt64() + 8 + $i*532)\n      if ([Runtime.InteropServices.Marshal]::ReadInt32($item, 528) -ne 1) { continue }\n      $gb=New-Object byte[] 16; [Runtime.InteropServices.Marshal]::Copy($item, $gb, 0, 16); $g=New-Object Guid (,$gb)\n      $size=0; $data=[IntPtr]::Zero\n      if ([MendKit.Wlan]::WlanQueryInterface($h, [ref]$g, 7, [IntPtr]::Zero, [ref]$size, [ref]$data, [IntPtr]::Zero) -eq 0) {\n        $q=[Runtime.InteropServices.Marshal]::ReadInt32($data, 576); if ($q -ge 0 -and $q -le 100) { \"WIFI_SIGNAL: $q\" }\n        [MendKit.Wlan]::WlanFreeMemory($data)\n      }\n    }\n    [MendKit.Wlan]::WlanFreeMemory($list)\n  }\n  [void][MendKit.Wlan]::WlanCloseHandle($h, [IntPtr]::Zero)\n}\n} catch [System.DllNotFoundException] { \"WIFI_API_UNAVAILABLE: no wlanapi.dll\" } catch { \"WIFI_API_ERROR: $($_.Exception.Message)\" }\n} elseif ($a.PhysicalMediaType -match '802\\.3') { 'CONN_WIRED ' + $a.Name + ' LINK ' + $a.LinkSpeed } else { 'CONN_OTHER ' + $a.Name + ' (' + $a.InterfaceDescription + ')' }"
   ]
  },
  {
   "id": "wifi-signal",
   "name": "Wi-Fi signal",
   "description": "Shows the Wi-Fi network, signal strength and channel.",
-  "exec": "netsh.exe",
+  "exec": "powershell.exe",
   "args": [
-   "wlan",
-   "show",
-   "interfaces"
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'\n[Console]::OutputEncoding=[Text.Encoding]::UTF8\nnetsh wlan show interfaces | Out-String\ntry {\nAdd-Type -Namespace MendKit -Name Wlan -MemberDefinition @'\n[DllImport(\"wlanapi.dll\")] public static extern int WlanOpenHandle(int clientVersion, IntPtr reserved, out int negotiated, out IntPtr handle);\n[DllImport(\"wlanapi.dll\")] public static extern int WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);\n[DllImport(\"wlanapi.dll\")] public static extern int WlanQueryInterface(IntPtr handle, ref Guid iface, int opCode, IntPtr reserved, out int size, out IntPtr data, IntPtr valueType);\n[DllImport(\"wlanapi.dll\")] public static extern void WlanFreeMemory(IntPtr memory);\n[DllImport(\"wlanapi.dll\")] public static extern int WlanCloseHandle(IntPtr handle, IntPtr reserved);\n'@\n$h=[IntPtr]::Zero; $nv=0; $e=[MendKit.Wlan]::WlanOpenHandle(2, [IntPtr]::Zero, [ref]$nv, [ref]$h)\nif ($e -ne 0) { \"WIFI_API_UNAVAILABLE: $e\" } else {\n  $list=[IntPtr]::Zero\n  if ([MendKit.Wlan]::WlanEnumInterfaces($h, [IntPtr]::Zero, [ref]$list) -eq 0) {\n    $n=[Runtime.InteropServices.Marshal]::ReadInt32($list, 0)\n    for ($i=0; $i -lt $n; $i++) {\n      $item=[IntPtr]($list.ToInt64() + 8 + $i*532)\n      if ([Runtime.InteropServices.Marshal]::ReadInt32($item, 528) -ne 1) { continue }\n      $gb=New-Object byte[] 16; [Runtime.InteropServices.Marshal]::Copy($item, $gb, 0, 16); $g=New-Object Guid (,$gb)\n      $size=0; $data=[IntPtr]::Zero\n      if ([MendKit.Wlan]::WlanQueryInterface($h, [ref]$g, 7, [IntPtr]::Zero, [ref]$size, [ref]$data, [IntPtr]::Zero) -eq 0) {\n        $q=[Runtime.InteropServices.Marshal]::ReadInt32($data, 576); if ($q -ge 0 -and $q -le 100) { \"WIFI_SIGNAL: $q\" }\n        [MendKit.Wlan]::WlanFreeMemory($data)\n      }\n    }\n    [MendKit.Wlan]::WlanFreeMemory($list)\n  }\n  [void][MendKit.Wlan]::WlanCloseHandle($h, [IntPtr]::Zero)\n}\n} catch [System.DllNotFoundException] { \"WIFI_API_UNAVAILABLE: no wlanapi.dll\" } catch { \"WIFI_API_ERROR: $($_.Exception.Message)\" }"
   ],
   "admin": false,
   "safety": {
@@ -935,12 +971,22 @@
    "problem": "This computer has no Wi-Fi, or it is turned off.",
    "notes": [
     {
-     "pattern": "Signal\\s*:\\s*([1-4]?\\d)%",
+     "pattern": "WIFI_SIGNAL: ([1-4]?\\d)\\b",
      "level": "attention",
      "message": "Wi-Fi signal is weak ($1%). Move closer to the router or remove obstacles."
     },
     {
-     "pattern": "Signal\\s*:\\s*(\\d+)%",
+     "pattern": "WIFI_SIGNAL: (\\d+)",
+     "level": "good",
+     "message": "Wi-Fi signal is $1%."
+    },
+    {
+     "pattern": "\\n[ \\t]*(?![^:\\n]*SSID)[^:\\n]+:(?=[^\\n%]*%)[ \\t]*%?[ \\t]*([1-4]?\\d)[ \\t]*%?[ \\t]*\\r?(?:\\n|$)",
+     "level": "attention",
+     "message": "Wi-Fi signal is weak ($1%). Move closer to the router or remove obstacles."
+    },
+    {
+     "pattern": "\\n[ \\t]*(?![^:\\n]*SSID)[^:\\n]+:(?=[^\\n%]*%)[ \\t]*%?[ \\t]*(\\d{1,3})[ \\t]*%?[ \\t]*\\r?(?:\\n|$)",
      "level": "good",
      "message": "Wi-Fi signal is $1%."
     }
@@ -957,7 +1003,7 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $g=(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).NextHop; if (-not $g) { 'NO_ROUTER'; exit 1 }; ping -n 4 $g"
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'\n$g=(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).NextHop\nif (-not $g) { 'NO_ROUTER'; exit 1 }\n$target=$g\n$p=New-Object System.Net.NetworkInformation.Ping; $sent=4; $ok=0; $ms=@()\nfor ($i=0; $i -lt $sent; $i++) { try { $r=$p.Send($target, 2000); if ($r.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) { $ok++; $ms+=$r.RoundtripTime } } catch { }; if ($i -lt $sent-1) { Start-Sleep -Milliseconds 500 } }\n$loss=[int][Math]::Round(100*($sent-$ok)/$sent)\n\"PING_TARGET: $target\"; \"PING_REPLIES: $ok of $sent\"; \"PING_LOSS: $loss%\"\nif ($ok) { 'PING_AVG_MS: ' + [int](($ms | Measure-Object -Average).Average) }\nif ($ok -eq 0) { exit 1 }"
   ],
   "admin": false,
   "safety": {
@@ -966,7 +1012,7 @@
   "typicalMinutes": 1,
   "friendly": {
    "title": "Router",
-   "ok": "The router answers normally.",
+   "ok": "The router was tested.",
    "problem": "The router did not answer.",
    "notes": [
     {
@@ -975,19 +1021,24 @@
      "message": "This computer has not been given a router address. Restart the router, then try again."
     },
     {
-     "pattern": "100(\\.0)?% (packet )?loss",
+     "pattern": "PING_LOSS: 100%",
      "level": "problem",
      "message": "The router did not answer."
     },
     {
-     "pattern": "\\b0(\\.0)?% (packet )?loss",
+     "pattern": "PING_LOSS: 0%[\\s\\S]*PING_AVG_MS: (\\d+)",
+     "level": "good",
+     "message": "The router answers normally (about $1 ms)."
+    },
+    {
+     "pattern": "PING_LOSS: 0%",
      "level": "good",
      "message": "The router answers normally."
     },
     {
-     "pattern": "% (packet )?loss",
+     "pattern": "PING_LOSS: (\\d+)%",
      "level": "attention",
-     "message": "Some replies from The router were lost, which points to a weak or unstable connection."
+     "message": "$1% of the test messages to the router were lost, which points to a weak or unstable connection."
     }
    ]
   }
@@ -996,11 +1047,13 @@
   "id": "ping-internet",
   "name": "Reach the internet",
   "description": "Sends four test messages to a well-known internet address.",
-  "exec": "ping.exe",
+  "exec": "powershell.exe",
   "args": [
-   "-n",
-   "4",
-   "1.1.1.1"
+   "-NoProfile",
+   "-ExecutionPolicy",
+   "Bypass",
+   "-Command",
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'\n$target='1.1.1.1'\n$p=New-Object System.Net.NetworkInformation.Ping; $sent=4; $ok=0; $ms=@()\nfor ($i=0; $i -lt $sent; $i++) { try { $r=$p.Send($target, 2000); if ($r.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) { $ok++; $ms+=$r.RoundtripTime } } catch { }; if ($i -lt $sent-1) { Start-Sleep -Milliseconds 500 } }\n$loss=[int][Math]::Round(100*($sent-$ok)/$sent)\n\"PING_TARGET: $target\"; \"PING_REPLIES: $ok of $sent\"; \"PING_LOSS: $loss%\"\nif ($ok) { 'PING_AVG_MS: ' + [int](($ms | Measure-Object -Average).Average) }\nif ($ok -eq 0) { exit 1 }"
   ],
   "admin": false,
   "safety": {
@@ -1009,23 +1062,28 @@
   "typicalMinutes": 1,
   "friendly": {
    "title": "Internet connection",
-   "ok": "The internet answers normally.",
+   "ok": "The internet connection was tested.",
    "problem": "The internet did not answer. If the router test passed, the fault is with the router or the internet provider.",
    "notes": [
     {
-     "pattern": "100(\\.0)?% (packet )?loss",
+     "pattern": "PING_LOSS: 100%",
      "level": "problem",
      "message": "The internet did not answer."
     },
     {
-     "pattern": "\\b0(\\.0)?% (packet )?loss",
+     "pattern": "PING_LOSS: 0%[\\s\\S]*PING_AVG_MS: (\\d+)",
+     "level": "good",
+     "message": "The internet answers normally (about $1 ms)."
+    },
+    {
+     "pattern": "PING_LOSS: 0%",
      "level": "good",
      "message": "The internet answers normally."
     },
     {
-     "pattern": "% (packet )?loss",
+     "pattern": "PING_LOSS: (\\d+)%",
      "level": "attention",
-     "message": "Some replies from The internet were lost, which points to a weak or unstable connection."
+     "message": "$1% of the test messages to the internet were lost, which points to a weak or unstable connection."
     }
    ]
   }
@@ -1063,7 +1121,7 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $sw=[Diagnostics.Stopwatch]::StartNew(); try { $r=Invoke-WebRequest -UseBasicParsing -Uri 'https://speed.cloudflare.com/__down?bytes=25000000' -TimeoutSec 120 } catch { 'SPEED_FAIL'; exit 1 }; $s=$sw.Elapsed.TotalSeconds; 'Download speed: {0:N1} Mbps' -f (25000000*8/1000000/$s)"
+   "$ProgressPreference='SilentlyContinue'\n[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12\n$u='https://speed.cloudflare.com/__down?bytes=25000000'; $limit=90; $stall=15\nfunction Measure-Once {\n  $res=@{ code=0; bytes=0; secs=0.0; cut=''; err='' }\n  $sw=[Diagnostics.Stopwatch]::StartNew()\n  try {\n    $q=[Net.HttpWebRequest]::Create($u); $q.Timeout=15000; $q.ReadWriteTimeout=$stall*1000; $q.UserAgent='MendKit'\n    try { $r=$q.GetResponse() } catch { $e=$_.Exception; while ($e -and -not ($e -is [Net.WebException])) { $e=$e.InnerException }; if ($e -and $e.Response) { $res.code=[int]$e.Response.StatusCode } else { $res.err=if ($e) { [string]$e.Status } else { $_.Exception.Message } }; $res.secs=$sw.Elapsed.TotalSeconds; return $res }\n    $res.code=[int]$r.StatusCode; $s=$r.GetResponseStream(); $buf=New-Object byte[] 65536\n    while ($true) {\n      try { $n=$s.Read($buf, 0, $buf.Length) } catch { $res.cut='stalled'; break }\n      if ($n -le 0) { break }\n      $res.bytes+=$n\n      if ($sw.Elapsed.TotalSeconds -ge $limit) { $res.cut='time'; break }\n    }\n    try { $r.Close() } catch { }\n  } catch { $res.err=$_.Exception.Message }\n  $res.secs=$sw.Elapsed.TotalSeconds\n  return $res\n}\n$a=Measure-Once\nif ($a.bytes -lt 2000000) { Start-Sleep -Seconds 3; $a=Measure-Once }\n$inv=[Globalization.CultureInfo]::InvariantCulture\nif ($a.code -eq 200 -and $a.bytes -ge 2000000) {\n  $m=([double]$a.bytes*8/1000000/[Math]::Max($a.secs, 0.001)).ToString('0.0', $inv)\n  $mb=[int][Math]::Floor($a.bytes/1000000)\n  if ($a.cut -eq 'time') { \"Download speed: $m Mbps, SLOW: only $mb MB of the 25 MB test file arrived in $limit seconds\" }\n  elseif ($a.cut -eq 'stalled') { \"Download speed: $m Mbps, SLOW: the download stalled after $mb MB of the 25 MB test file\" }\n  else { \"Download speed: $m Mbps\" }\n  exit 0\n}\nif ($a.code -eq 0) { \"SPEED_UNREACHABLE: the speed test server did not answer ($($a.err))\" }\nelseif ($a.code -eq 200) { \"SPEED_STALLED: the download started but stopped ($($a.bytes) bytes)\" }\nelse { \"SPEED_SERVER_ERROR: HTTP $($a.code)\" }\nexit 1"
   ],
   "admin": false,
   "safety": {
@@ -1077,17 +1135,33 @@
    "problem": "The speed test could not run.",
    "notes": [
     {
-     "pattern": "SPEED_FAIL",
-     "level": "problem",
-     "message": "The speed test could not reach its server. Check the internet connection (run Network check), then try again."
+     "pattern": "Download speed: ([\\d.,]+) Mbps, SLOW: (.*)",
+     "level": "attention",
+     "message": "Download speed is about $1 Mbps, which is slow: $2."
     },
     {
      "pattern": "Download speed: ([\\d.,]+) Mbps",
      "level": "info",
      "message": "Download speed is about $1 Mbps."
+    },
+    {
+     "pattern": "SPEED_UNREACHABLE",
+     "level": "problem",
+     "message": "The speed test server (speed.cloudflare.com) could not be reached, so the speed was not measured. If websites open normally, a firewall, web filter or VPN is probably blocking it; if they do not, run Reach the internet and Website name lookup."
+    },
+    {
+     "pattern": "SPEED_STALLED",
+     "level": "problem",
+     "message": "The speed test download started but stalled, twice, so the speed was not measured. The connection may be dropping out: run Reach the internet to check for lost packets, then try again."
+    },
+    {
+     "pattern": "SPEED_SERVER_ERROR: HTTP (\\d+)",
+     "level": "problem",
+     "message": "The speed test server turned the test away (HTTP $1), so the speed was not measured. Try again in a few minutes."
     }
    ]
-  }
+  },
+  "readOnly": true
  },
  {
   "id": "backup-check",

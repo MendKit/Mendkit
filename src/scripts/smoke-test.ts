@@ -592,11 +592,12 @@ async function main(): Promise<void> {
     // password dialog that was cancelled during a Mac app's update.
     const { friendlyFor } = await import('../engine/runner');
     const { appUpdateCommands } = await import('../engine/appupdates');
-    for (const plat of ['darwin', 'linux']) {
+    for (const plat of ['darwin', 'linux', 'win32']) {
       const st = (JSON.parse(fs.readFileSync(path.join(defs, `commands.${plat}.json`), 'utf8')) as CommandDef[]).find((c) => c.id === 'speed-test')!;
       const say = (status: 'ok' | 'failed', out: string) => friendlyFor(st, status, out);
       assert(say('ok', 'Download speed: 523.8 Mbps').level === 'info' && /523\.8 Mbps\.$/.test(say('ok', 'Download speed: 523.8 Mbps').message), `speed result not read on ${plat}`);
       assert(say('ok', 'Download speed: 1.2 Mbps, SLOW: only 13 MB of the 25 MB test file arrived in 90 seconds').level === 'attention', `a slow line is not flagged on ${plat}`);
+      assert(/slow: the download stalled after 4 MB/.test(say('ok', 'Download speed: 3.1 Mbps, SLOW: the download stalled after 4 MB of the 25 MB test file').message), `a line that stalled after part of the file is not reported with its speed on ${plat}`);
       for (const out of ['SPEED_UNREACHABLE: the speed test server did not answer (curl error 6)', 'SPEED_STALLED: the download started but stopped (curl error 28, 524288 bytes)', 'SPEED_SERVER_ERROR: HTTP 429']) {
         const f = say('failed', out);
         assert(f.level === 'problem' && f.message !== st.friendly?.problem && /speed test (server|download)/.test(f.message), `speed test failure "${out}" not explained on ${plat}: ${f.message}`);

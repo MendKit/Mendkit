@@ -531,6 +531,56 @@ function testParsers(defs: string): void {
   console.log('parsers: winget names starting with a number, Linux browser names, crash trend wording, undo list, script output OK');
 }
 
+/**
+ * Windows in other languages: ping loss, Wi-Fi signal and the system file check are read from numbers and
+ * markers, not from English text. Samples are what German, French, Spanish and Turkish Windows print.
+ */
+function testWindowsLanguages(defs: string): void {
+  const { friendlyFor } = require('../engine/runner');
+  const win = loadCatalog(defs, 'win32', () => true);
+  const say = (id: string, out: string, status = 'ok') => friendlyFor(win.commands.get(id)!, status, out);
+
+  // Ping: German ping.exe said "Verloren = 1 (25% Verlust)" and exit code 0, which read as "answers normally".
+  for (const id of ['ping-internet', 'ping-router']) {
+    const c = win.commands.get(id)!;
+    assert(!/ping(\.exe)? /i.test(c.args.join(' ')) && /System\.Net\.NetworkInformation\.Ping/.test(c.args.join(' ')), `${id} still reads ping.exe's translated text`);
+    assert(!(c.friendly?.notes ?? []).some((n) => /loss|lost|Verlust|perte/i.test(n.pattern.replace(/PING_LOSS/g, ''))), `${id} still looks for English words`);
+    const german = 'Ping wird ausgeführt für 1.1.1.1 mit 32 Bytes Daten:\r\nAntwort von 1.1.1.1: Bytes=32 Zeit=12ms TTL=57\r\nZeitüberschreitung der Anforderung.\r\n\r\nPing-Statistik für 1.1.1.1:\r\n    Pakete: Gesendet = 4, Empfangen = 3, Verloren = 1\r\n    (25% Verlust),\r\n';
+    assert(!/normally/.test(say(id, german).message), `${id}: German ping.exe text with lost replies reads as answering normally: ${say(id, german).message}`);
+    const lossy = say(id, 'PING_TARGET: 1.1.1.1\nPING_REPLIES: 3 of 4\nPING_LOSS: 25%\nPING_AVG_MS: 14\n');
+    assert(lossy.level === 'attention' && /25% of the test messages/.test(lossy.message), `${id}: 25% loss: ${lossy.level} ${lossy.message}`);
+    assert(say(id, 'PING_TARGET: x\nPING_REPLIES: 0 of 4\nPING_LOSS: 100%\n', 'failed').level === 'problem', `${id}: no replies not a problem`);
+    const fine = say(id, 'PING_TARGET: x\nPING_REPLIES: 4 of 4\nPING_LOSS: 0%\nPING_AVG_MS: 9\n');
+    assert(fine.level === 'good' && /normally \(about 9 ms\)/.test(fine.message), `${id}: no loss: ${fine.message}`);
+  }
+
+  // Wi-Fi signal: the number from Windows' Wi-Fi API, or failing that netsh's percentage in any language.
+  const netsh = (label: string, value: string, ssid = 'Home') => `\r\nEs gibt 1 Schnittstelle auf dem System:\r\n\r\n    Name                   : WLAN\r\n    SSID                   : ${ssid}\r\n    Kanal                  : 44\r\n    ${label} : ${value}\r\n    Profil                 : ${ssid}\r\n`;
+  for (const id of ['wifi-signal', 'active-connection']) {
+    const pre = id === 'active-connection' ? 'CONN_WIFI WLAN\n' : '';
+    const weak = (out: string) => say(id, pre + out);
+    assert(weak('WIFI_SIGNAL: 35\n').level === 'attention' && /35%/.test(weak('WIFI_SIGNAL: 35\n').message), `${id}: weak signal from the Wi-Fi API not flagged`);
+    assert(say(id, `${pre}WIFI_SIGNAL: 100\n`).level === 'good' && /100%/.test(say(id, `${pre}WIFI_SIGNAL: 100\n`).message), `${id}: full signal misread`);
+    for (const [lang, label, value, n] of [['German', 'Signal                ', '35%', 35], ['French', 'Signal                ', '35 %', 35], ['Turkish', 'Sinyal                ', '%35', 35], ['Spanish', 'Señal                 ', '88%', 88], ['Russian', 'Сигнал                ', '88%', 88], ['English', 'Signal                ', '72%', 72]] as const) {
+      const f = say(id, pre + netsh(label, value));
+      assert(f.level === (n < 50 ? 'attention' : 'good') && f.message.includes(`${n}%`), `${id}: ${lang} netsh signal "${value}" read as ${f.level}: ${f.message}`);
+    }
+    // A network whose name looks like a percentage is not taken for the signal.
+    assert(say(id, pre + netsh('Señal                 ', '88%', '50%')).message.includes('88%'), `${id}: a network named "50%" was read as the signal`);
+  }
+
+  // System file check: the CBS log's markers decide, whatever language sfc printed in.
+  const sfcGerman = 'Systemsuche wird gestartet. Dieser Vorgang kann einige Zeit dauern.\r\nDer Windows-Ressourcenschutz hat beschädigte Dateien gefunden und diese erfolgreich repariert.\r\n';
+  assert(/repaired/.test(say('sfc', `${sfcGerman}SFC_RESULT: REPAIRED\n`).message) && say('sfc', `${sfcGerman}SFC_RESULT: REPAIRED\n`).level === 'good', 'German sfc with repairs not read');
+  assert(say('sfc', 'Der Windows-Ressourcenschutz hat beschädigte Dateien gefunden, konnte aber einige nicht reparieren.\r\nSFC_RESULT: UNREPAIRABLE\n').level === 'problem', 'German sfc with unrepairable files not a problem');
+  assert(say('sfc', 'Le Programme de protection des ressources Windows n’a trouvé aucune violation d’intégrité.\r\nSFC_RESULT: CLEAN\n').message === 'All Windows system files are intact.', 'French clean sfc not read');
+  const unknown = say('sfc', 'Der Windows-Ressourcenschutz konnte den angeforderten Vorgang nicht ausführen.\r\nSFC_RESULT: UNKNOWN\n');
+  assert(unknown.level === 'attention' && !/intact|completed/i.test(unknown.message), `an unreadable sfc result was reported as fine: ${unknown.message}`);
+  // English text still gives its more exact advice (a restart waiting).
+  assert(/restart/i.test(say('sfc', 'There is a system repair pending which requires reboot to complete.\r\nSFC_RESULT: UNKNOWN\n', 'failed').message), 'English pending-restart advice lost');
+  console.log('Windows in other languages: ping loss, Wi-Fi signal and system file check read from numbers and markers OK');
+}
+
 /** Sets a folder and everything inside it to `days` days old. */
 export function backdate(p: string, days: number): void {
   const when = new Date(Date.now() - days * 86400000);
@@ -593,6 +643,7 @@ async function testWipeGuards(tmp: string): Promise<void> {
 export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
   const tests: [string, () => void | Promise<void>][] = [
     ['parsers', () => testParsers(defs)],
+    ['windows languages', () => testWindowsLanguages(defs)],
     ['temp clean-up', () => testTempKeepsSelf(defs, tmp)],
     ['erase', () => testWipeGuards(tmp)],
     ['log', () => testLogFailure()],
