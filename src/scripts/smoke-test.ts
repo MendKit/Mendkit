@@ -25,6 +25,7 @@ import { compareSpeed, speedScore } from '../engine/speed';
 import { bugHuntTests } from './bug-hunt-tests';
 import { testFailures } from './failures-test';
 import { runSafetyChecks } from './safety-check';
+import { features2Tests } from './features2-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -125,7 +126,7 @@ async function testMigration(tmp: string): Promise<void> {
   assert(second.copied === 0 && second.skipped === 5, `second pass: copied ${second.copied}, skipped ${second.skipped}`);
   dest.stop();
 
-  for (const bad of ['../x', 'a/../../x', '/etc/passwd', 'a\\b', 'C:/x', '']) {
+  for (const bad of ['../x', 'a/../../x', '/etc/passwd', '', 'a/b\0c']) {
     let threw = false;
     try {
       safeTarget(dst, bad);
@@ -133,6 +134,15 @@ async function testMigration(tmp: string): Promise<void> {
       threw = true;
     }
     assert(threw, `unsafe path accepted: ${bad}`);
+  }
+  // ":" and "\\" are ordinary characters in Mac and Linux names; on Windows they become look-alikes, never a drive or a folder.
+  for (const plat of ['linux', 'darwin', 'win32'] as const) {
+    const base = plat === 'win32' ? 'C:\\Users\\ann\\Documents' : '/home/ann/Documents';
+    const p = plat === 'win32' ? path.win32 : path.posix;
+    for (const odd of ['a\\b', 'C:/x', 'a\\..\\..\\x', 'Invoice 1:2.pdf']) {
+      const t = safeTarget(base, odd, plat);
+      assert(t.startsWith(base + p.sep) && p.dirname(t).startsWith(base), `${plat}: "${odd}" was placed at ${t}`);
+    }
   }
   console.log('migration: pairing, wrong-code refusal, transfer, no-overwrite, exclusions, resume, path safety OK');
 }
@@ -583,11 +593,12 @@ async function main(): Promise<void> {
     // password dialog that was cancelled during a Mac app's update.
     const { friendlyFor } = await import('../engine/runner');
     const { appUpdateCommands } = await import('../engine/appupdates');
-    for (const plat of ['darwin', 'linux']) {
+    for (const plat of ['darwin', 'linux', 'win32']) {
       const st = (JSON.parse(fs.readFileSync(path.join(defs, `commands.${plat}.json`), 'utf8')) as CommandDef[]).find((c) => c.id === 'speed-test')!;
       const say = (status: 'ok' | 'failed', out: string) => friendlyFor(st, status, out);
       assert(say('ok', 'Download speed: 523.8 Mbps').level === 'info' && /523\.8 Mbps\.$/.test(say('ok', 'Download speed: 523.8 Mbps').message), `speed result not read on ${plat}`);
       assert(say('ok', 'Download speed: 1.2 Mbps, SLOW: only 13 MB of the 25 MB test file arrived in 90 seconds').level === 'attention', `a slow line is not flagged on ${plat}`);
+      assert(/slow: the download stalled after 4 MB/.test(say('ok', 'Download speed: 3.1 Mbps, SLOW: the download stalled after 4 MB of the 25 MB test file').message), `a line that stalled after part of the file is not reported with its speed on ${plat}`);
       for (const out of ['SPEED_UNREACHABLE: the speed test server did not answer (curl error 6)', 'SPEED_STALLED: the download started but stopped (curl error 28, 524288 bytes)', 'SPEED_SERVER_ERROR: HTTP 429']) {
         const f = say('failed', out);
         assert(f.level === 'problem' && f.message !== st.friendly?.problem && /speed test (server|download)/.test(f.message), `speed test failure "${out}" not explained on ${plat}: ${f.message}`);
@@ -955,6 +966,7 @@ async function main(): Promise<void> {
     console.log('app updates: lists from winget and Homebrew read, chosen apps update one at a time OK');
   }
   await bugHuntTests(path.join(__dirname, '..', '..', 'definitions'), fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-bugs-')));
+  await features2Tests(path.join(__dirname, '..', '..'));
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

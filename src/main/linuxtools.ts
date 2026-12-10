@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { eolState, linuxEol, parseOsRelease } from '../engine/eol';
+import { OLD_KERNELS_NOTES, OLD_KERNELS_SCRIPT, parseKernelPlan } from '../engine/kernels';
 import { ActionStep, Engine } from '../engine/runner';
 import { CommandDef, RunSummary } from '../engine/types';
 import { isElevated } from './system';
@@ -166,9 +167,10 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
   let space: SpaceItem[] = [];
   const emptyFolder = (id: string, name: string, dir: string): ActionStep => ({
     id, name: `Delete ${name}`, admin: false, ok: `${name}: deleted.`, problem: `${name} could not be fully deleted.`,
-    action: async (write) => {
+    action: async (write, signal) => {
       let failed = 0;
       for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+        if (signal?.aborted) return { ok: false, note: 'Stopped part-way: what was deleted so far stays deleted, the rest is still there.' };
         try {
           fs.rmSync(path.join(dir, n), { recursive: true, force: true });
         } catch {
@@ -188,7 +190,7 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
     };
     add({ id: 'cache', name: 'App caches', detail: 'Temporary files apps rebuild by themselves, including thumbnails.', bytes: await du(path.join(home, '.cache')), preset: true, step: emptyFolder('space-cache', 'App caches', path.join(home, '.cache')) });
     const trash = path.join(home, '.local/share/Trash');
-    add({ id: 'trash', name: 'Trash', detail: 'Files already in the Trash.', bytes: (await du(path.join(trash, 'files'))) + (await du(path.join(trash, 'info'))), preset: false, confirm: 'Empties the Trash for good. Files in it can no longer be put back.', step: { ...emptyFolder('space-trash', 'Trash', path.join(trash, 'files')), action: async (w) => { await emptyFolder('x', 'Trash', path.join(trash, 'files')).action(w); return emptyFolder('x', 'Trash', path.join(trash, 'info')).action(w); } } });
+    add({ id: 'trash', name: 'Trash', detail: 'Files already in the Trash.', bytes: (await du(path.join(trash, 'files'))) + (await du(path.join(trash, 'info'))), preset: false, confirm: 'Empties the Trash for good. Files in it can no longer be put back.', step: { ...emptyFolder('space-trash', 'Trash', path.join(trash, 'files')), action: async (w, signal) => { const r = await emptyFolder('x', 'Trash', path.join(trash, 'files')).action(w, signal); return r.ok ? emptyFolder('x', 'Trash', path.join(trash, 'info')).action(w, signal) : r; } } });
     const pkgCache = (await has('apt-get')) ? ['/var/cache/apt/archives', 'apt-get clean'] : (await has('dnf')) ? ['/var/cache/dnf', 'dnf clean all'] : (await has('pacman')) ? ['/var/cache/pacman/pkg', 'paccache -rk1 2>/dev/null || pacman -Sc --noconfirm'] : (await has('zypper')) ? ['/var/cache/zypp', 'zypper clean --all'] : null;
     if (pkgCache) add({ id: 'pkgcache', name: 'Downloaded update files', detail: 'Copies of packages already installed. They download again if ever needed.', bytes: await du(pkgCache[0]), preset: true, step: cmd('space-pkgcache', 'Delete downloaded update files', pkgCache[1], 'Downloaded update files were deleted.', 'They could not be deleted.') });
     const jr = /(\d+(\.\d+)?)([KMGT])/.exec((await sh('journalctl --disk-usage 2>/dev/null')).out);
@@ -200,13 +202,16 @@ export function registerLinuxTools(ctx: { engine: Engine }): void {
       for (const f of disabled) b += fs.existsSync(`/var/lib/snapd/snaps/${f}`) ? fs.statSync(`/var/lib/snapd/snaps/${f}`).size : 0;
       add({ id: 'snaps', name: 'Old Snap versions', detail: `${disabled.length} old copies of Snap apps.`, bytes: b, preset: true, step: cmd('space-snaps', 'Remove old Snap versions', "snap set system refresh.retain=2; LANG=C snap list --all | awk '/disabled/{print $1, $3}' | while read n r; do snap remove \"$n\" --revision=\"$r\"; done", 'Old Snap versions were removed.', 'They could not be removed.', true, 3) });
     }
-    const running = (await sh('uname -r')).out.trim();
-    if (await has('dpkg')) {
-      const old = (await sh(`dpkg -l 'linux-image-[0-9]*' | awk '/^ii/{print $2}' | grep -v ${q(running)}`)).out.split('\n').filter(Boolean);
-      if (old.length > 1) add({ id: 'kernels', name: 'Old kernels', detail: `${old.length} older kernels. The running one and the newest spare are kept.`, bytes: null, preset: false, confirm: 'Uninstalls the older kernels, along with any other packages the system marks as no longer needed.', step: cmd('space-kernels', 'Remove old kernels', 'DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y', 'Old kernels were removed.', 'They could not be removed.', true, 3) });
-    } else if (await has('dnf')) {
-      const old = (await sh('dnf repoquery --installonly --latest-limit=-2 -q 2>/dev/null')).out.split('\n').filter(Boolean);
-      if (old.length) add({ id: 'kernels', name: 'Old kernels', detail: `${old.length} older kernel packages. The running one and one spare are kept.`, bytes: null, preset: false, confirm: 'Uninstalls the older kernels. The running one and one spare are kept.', step: cmd('space-kernels', 'Remove old kernels', 'dnf remove -y $(dnf repoquery --installonly --latest-limit=-2 -q)', 'Old kernels were removed.', 'They could not be removed.', true, 3) });
+    // Old kernels: only kernel packages, never the running kernel, and always one other kept as a fallback. The
+    // same script lists them here (no password needed) and removes them later, checking again as it runs.
+    const kp = parseKernelPlan((await sh(`sh -c ${q(OLD_KERNELS_SCRIPT)} mendkit --list`)).out);
+    if (kp.old.length) {
+      const keep = `The running kernel (${kp.running})${kp.spare ? ` and ${kp.spare} as a spare` : ''}`;
+      add({
+        id: 'kernels', name: 'Old kernels', detail: `${kp.old.length} older kernel${kp.old.length === 1 ? '' : 's'}: ${kp.old.join(', ')}. ${keep} ${kp.spare ? 'are' : 'is'} kept.`, bytes: null, preset: false,
+        confirm: `Uninstalls the older kernel${kp.old.length === 1 ? '' : 's'} ${kp.old.join(', ')}. ${keep} ${kp.spare ? 'are' : 'is'} kept, and no other package is removed.`,
+        step: { id: 'space-kernels', name: 'Remove old kernels', description: '', exec: 'sh', args: ['-c', OLD_KERNELS_SCRIPT], admin: true, typicalMinutes: 3, friendly: { title: 'Remove old kernels', ok: 'Old kernels were removed.', problem: 'They could not be removed.', notes: OLD_KERNELS_NOTES } },
+      });
     }
     if (await has('flatpak')) add({ id: 'flatpak', name: 'Unused Flatpak parts', detail: 'Runtimes no app uses any more.', bytes: null, preset: true, step: cmd('space-flatpak', 'Remove unused Flatpak parts', 'flatpak uninstall --unused -y --noninteractive; true', 'Unused Flatpak parts were removed.', 'They could not be removed.', true, 3) });
     if (await has('docker')) {

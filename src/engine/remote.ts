@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -86,6 +87,91 @@ export function matchScan(raw: RawScan, defs: RemoteToolDef[]): RemoteFinding[] 
   return out;
 }
 
+/** True for a file that runs as a program on macOS or Linux: executable, and a compiled program or a script. */
+function isProgramFile(file: string, st: fs.Stats): boolean {
+  if (!st.isFile() || !(st.mode & 0o111) || st.size < 4) return false;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const head = Buffer.alloc(4);
+      fs.readSync(fd, head, 0, 4, 0);
+      // An executable bit alone proves nothing (every file copied from a FAT USB stick has one): it must be an
+      // ELF program or a script with a #! line.
+      return head.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) || (head[0] === 0x23 && head[1] === 0x21);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loose copies of remote-access programs on macOS or Linux: real program files and folders only, never a
+ * person's own files that happen to carry a product's name ("TeamViewer invoices" on the Desktop).
+ * - A downloaded installer or self-contained program (.AppImage, .run, .deb, .rpm) named after a product.
+ * - A program file (ELF or #! script, executable) named after a product.
+ * - A folder named after a product directly inside a system install folder (`system`, such as /opt).
+ * - A folder named after a product in the person's own folders only when it holds a program file named after
+ *   the same product (an unpacked download, such as teamviewer/tv_bin/TeamViewer).
+ * Archives (.tar.gz) and documents are never listed: they cannot run.
+ */
+export function findLoosePrograms(defs: RemoteToolDef[], user: string[], system: string[] = [], depth = 3): string[] {
+  const fragments = defs.filter((d) => !d.builtin).flatMap((d) => d.match);
+  const named = (n: string) => {
+    const l = n.toLowerCase();
+    return fragments.filter((m) => l.includes(m));
+  };
+  const holdsProgram = (dir: string, frags: string[], left: number): boolean => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isFile() && frags.some((m) => e.name.toLowerCase().includes(m))) {
+        try {
+          if (isProgramFile(p, fs.statSync(p))) return true;
+        } catch {
+          /* gone */
+        }
+      } else if (e.isDirectory() && left > 1 && holdsProgram(p, frags, left - 1)) return true;
+    }
+    return false;
+  };
+  const out: string[] = [];
+  const visit = (dir: string, level: number, sys: boolean) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      const frags = named(e.name);
+      if (e.isDirectory()) {
+        if (frags.length && ((sys && level === 1) || holdsProgram(p, frags, depth))) out.push(p);
+        else if (level < depth) visit(p, level + 1, sys);
+      } else if (e.isFile() && frags.length) {
+        if (/\.(appimage|run|deb|rpm)$/i.test(e.name)) out.push(p);
+        else {
+          try {
+            if (isProgramFile(p, fs.statSync(p))) out.push(p);
+          } catch {
+            /* gone */
+          }
+        }
+      }
+    }
+  };
+  for (const r of user) visit(r, 1, false);
+  for (const r of system) visit(r, 1, true);
+  return out;
+}
+
 export interface RemovalPlan {
   pids: number[];
   services: string[];
@@ -103,4 +189,113 @@ export function removalPlan(f: RemoteFinding, defs: RemoteToolDef[]): RemovalPla
     uninstall: f.installed.filter((i) => i.msi || i.quiet || i.uninstall).map((i) => ({ name: i.name, msi: i.msi, quiet: i.quiet, command: i.uninstall, silent: def?.silent ?? '' })),
     files: f.files,
   };
+}
+
+/** How long to wait for one maker's uninstaller, in seconds: silent ones, and ones that open a window to answer. */
+export const UNINSTALL_WAIT = { silent: 5 * 60, interactive: 15 * 60 };
+
+/**
+ * Windows: stops, uninstalls or sets aside a remote-access program. One fixed script; what to act on arrives as
+ * data in a job file, never as script text.
+ * Each uninstaller is waited for together with everything it starts (an uninstaller often hands over to a copy
+ * of itself and exits), within a time limit. When the limit passes, or Cancel is pressed (the stop file
+ * appears), the uninstaller is left running, never ended part-way, and the output says which one.
+ */
+export const REMOTE_ACT_SCRIPT = `
+$ErrorActionPreference='Continue'
+$job = Get-Content -LiteralPath $env:MENDKIT_JOB -Raw | ConvertFrom-Json
+function Stopping { $job.stop -and (Test-Path -LiteralPath $job.stop) }
+function Start-Waited($file, $argList, $hidden, $seconds) {
+  # Start-Process -Wait waits for the process and everything it starts; it runs beside this script so the
+  # time limit and the stop file can be checked while it waits.
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddCommand('Start-Process').AddParameter('FilePath', $file).AddParameter('ArgumentList', $argList).AddParameter('Wait')
+  if ($hidden) { [void]$ps.AddParameter('WindowStyle', 'Hidden') }
+  $h = $ps.BeginInvoke()
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while (-not $h.AsyncWaitHandle.WaitOne(1000)) {
+    if (Stopping) { return 'stopped' }
+    if ($sw.Elapsed.TotalSeconds -ge $seconds) { return 'timeout' }
+  }
+  try { [void]$ps.EndInvoke($h) } catch { "Could not start it: $($_.Exception.Message)" }
+  return 'done'
+}
+if ($job.action -eq 'stop') {
+  foreach ($s in $job.services) { if (Stopping) { 'STOPPED_EARLY'; break }; Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue; "Stopped and disabled the service $s" }
+  foreach ($p in $job.pids) { if (Stopping) { 'STOPPED_EARLY'; break }; $x = Get-Process -Id $p -ErrorAction SilentlyContinue; if ($x) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue; "Closed $($x.Name)" } }
+}
+if ($job.action -eq 'uninstall') {
+  foreach ($u in $job.uninstall) {
+    if (Stopping) { "UNINSTALL_NOT_STARTED $($u.name)"; continue }
+    "Uninstalling $($u.name)"
+    $limit = [int]$job.waitSilent
+    if ($u.msi) { $r = Start-Waited 'msiexec.exe' @('/x', $u.msi, '/qn', '/norestart') $true $limit }
+    elseif ($u.quiet) { $r = Start-Waited 'cmd.exe' ('/c "' + $u.quiet + '"') $true $limit }
+    elseif ($u.silent) { $r = Start-Waited 'cmd.exe' ('/c "' + $u.command + ' ' + $u.silent + '"') $true $limit }
+    else { "Its uninstaller has opened. Follow its prompts to finish."; $limit = [int]$job.waitInteractive; $r = Start-Waited 'cmd.exe' ('/c "' + $u.command + '"') $false $limit }
+    if ($r -eq 'timeout') { $m = [Math]::Max(1, [int][Math]::Floor($limit / 60)); "UNINSTALL_WAITING $($u.name) after $m minute$(if ($m -ne 1) { 's' })" }
+    elseif ($r -eq 'stopped') { "UNINSTALL_LEFT_RUNNING $($u.name)" }
+    else { "Finished: $($u.name)" }
+  }
+}
+if ($job.action -eq 'quarantine') {
+  New-Item -ItemType Directory -Force -Path $job.dir | Out-Null
+  foreach ($f in $job.files) {
+    if (Stopping) { 'STOPPED_EARLY'; break }
+    if (Test-Path -LiteralPath $f.from) { Move-Item -LiteralPath $f.from -Destination $f.to -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $f.to) { "Set aside $($f.from)" } else { "COULD_NOT_MOVE $($f.from)" } }
+  }
+}
+`;
+
+/** Plain results for an uninstall step, from what REMOTE_ACT_SCRIPT printed. */
+export const UNINSTALL_NOTES = [
+  {
+    pattern: 'UNINSTALL_WAITING (.+?) after (\\d+ minutes?)',
+    level: 'attention' as const,
+    message: "$1's uninstaller has not finished after $2. Its window may be waiting for an answer: look for it on the taskbar and finish it there. MendKit stopped waiting and left it open, so nothing was ended half-way. Scan again afterwards to check it is gone.",
+  },
+];
+
+/** Runs REMOTE_ACT_SCRIPT for one job. Cancel (the signal) is passed on through a stop file the script checks. */
+export function runRemoteAct(job: object, write: (t: string) => void, signal: AbortSignal | undefined, tmpDir: string, wait = UNINSTALL_WAIT): Promise<{ ok: boolean; note?: string }> {
+  const name = `mendkit-job-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const file = path.join(tmpDir, `${name}.json`);
+  const stop = path.join(tmpDir, `${name}.stop`);
+  fs.writeFileSync(file, JSON.stringify({ ...job, stop, waitSilent: wait.silent, waitInteractive: wait.interactive }));
+  const onAbort = () => {
+    try {
+      fs.writeFileSync(stop, '');
+    } catch {
+      /* the script ends on its own */
+    }
+  };
+  signal?.addEventListener('abort', onAbort);
+  if (signal?.aborted) onAbort();
+  return new Promise((resolve) => {
+    const encoded = Buffer.from(REMOTE_ACT_SCRIPT, 'utf16le').toString('base64');
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MENDKIT_JOB: file } });
+    let out = '';
+    const onData = (b: Buffer) => {
+      const t = b.toString('utf8');
+      out += t;
+      write(t);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    const finish = (r: { ok: boolean; note?: string }) => {
+      signal?.removeEventListener('abort', onAbort);
+      for (const f of [file, stop]) fs.rmSync(f, { force: true });
+      resolve(r);
+    };
+    child.on('error', (e) => finish({ ok: false, note: e.message }));
+    child.on('close', (code) => {
+      const left = /UNINSTALL_LEFT_RUNNING (.+)/.exec(out)?.[1]?.trim();
+      const waiting = /UNINSTALL_WAITING (.+?) after/.exec(out)?.[1]?.trim();
+      if (left) finish({ ok: false, note: `${left}'s uninstaller was still running and was left to finish on its own; MendKit did not end it. Scan again afterwards to see what is left.` });
+      else if (/UNINSTALL_NOT_STARTED|STOPPED_EARLY/.test(out)) finish({ ok: false, note: 'Stopped before every part of this step was done. Scan again to see what is left.' });
+      else if (waiting) finish({ ok: false, note: `${waiting}'s uninstaller has not finished. It was left open.` });
+      else if (/COULD_NOT_MOVE/.test(out)) finish({ ok: false, note: 'Some files were in use and could not be set aside. Restart the computer and scan again.' });
+      else finish(code === 0 ? { ok: true } : { ok: false, note: `Exit code ${code}` });
+    });
+  });
 }

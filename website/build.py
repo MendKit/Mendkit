@@ -53,7 +53,14 @@ counts = {
 }
 
 html = page.read_text()
-data = json.dumps({'problems': problems, 'counts': counts}, separators=(',', ':'), ensure_ascii=False)
+# The guide groups in the order the app shows them, and every tool's name for the moving strip of tools.
+groups = []
+for g in guides:
+    if g['group'] not in [n for n, _ in groups]:
+        groups.append((g['group'], 0))
+groups = [[n, sum(1 for g in guides if g['group'] == n)] for n, _ in groups]
+tool_names = [t['name'] for t in load('tools.json')]
+data = json.dumps({'problems': problems, 'counts': counts, 'guideGroups': groups, 'tools': tool_names}, separators=(',', ':'), ensure_ascii=False)
 html, n = re.subn(r'(/\*DATA\*/).*?(/\*END\*/)', lambda m: m.group(1) + data + m.group(2), html, flags=re.S)
 assert n == 1, 'DATA markers missing'
 for k, v in counts.items():

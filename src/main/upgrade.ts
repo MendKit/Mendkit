@@ -102,9 +102,9 @@ export function registerUpgrade(ctx: { engine: Engine }): void {
       admin: false,
       ok: 'The Installation Assistant is open. Click Accept and install; it downloads Windows 11 and restarts the computer a few times (about an hour). Files, apps and settings are kept.',
       problem: 'The Installation Assistant could not be started.',
-      action: async (write) => {
+      action: async (write, signal) => {
         write(`Downloading ${INSTALL_ASSISTANT_URL}\n`);
-        const res = await net.fetch(INSTALL_ASSISTANT_URL);
+        const res = await net.fetch(INSTALL_ASSISTANT_URL, { signal });
         if (!res.ok) return { ok: false, note: `The download failed (${res.status}). Check the internet connection.` };
         fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
         write(`Saved ${file} (${Math.round(fs.statSync(file).size / 1024)} KB)\n`);

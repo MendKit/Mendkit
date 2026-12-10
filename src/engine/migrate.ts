@@ -47,6 +47,8 @@ export interface MigrateSummary {
   copiedBytes: number;
   skipped: number;
   failed: { file: string; reason: string }[];
+  /** Files saved under another name because this computer or drive cannot hold the original one. */
+  renamed?: { file: string; savedAs: string }[];
   seconds: number;
   appsListed: number;
   cancelled: boolean;
@@ -206,13 +208,34 @@ export class Channel {
   }
 
   async recvJson(expect?: string): Promise<any> {
-    const f = await this.recv();
-    if (f.type !== T_JSON) throw new Error('Unexpected data');
-    const obj = JSON.parse(f.payload.toString('utf8'));
-    if (expect && obj.t !== expect) throw new Error(`Expected ${expect}, got ${obj.t}`);
-    return obj;
+    for (;;) {
+      const f = await this.recv();
+      if (f.type !== T_JSON) throw new Error('Unexpected data');
+      const obj = JSON.parse(f.payload.toString('utf8'));
+      // "Still working" while the other side compares a large file: only sent to a copy that knows it.
+      if (obj.t === 'busy') continue;
+      if (expect && obj.t !== expect) throw new Error(`Expected ${expect}, got ${obj.t}`);
+      return obj;
+    }
+  }
+
+  /**
+   * Runs `work` (reading a large file to compare it), telling the other side every 20 seconds that this side is
+   * still busy, so neither gives up on a quiet connection. Only used when the other side understands it.
+   */
+  async busyWhile<T>(work: Promise<T>, tell: boolean): Promise<T> {
+    if (!tell) return work;
+    const timer = setInterval(() => this.sendJson({ t: 'busy' }).catch(() => undefined), 20000);
+    try {
+      return await work;
+    } finally {
+      clearInterval(timer);
+    }
   }
 }
+
+/** What this copy of MendKit can do in a transfer, told to the other side in hello and welcome. */
+const FEATURES = ['hash'];
 
 // ---------- file walking ----------
 
@@ -266,16 +289,179 @@ export async function scanItems(specs: ItemSpec[]): Promise<ScannedItem[]> {
   return out;
 }
 
-/** Resolves a relative path sent by the other computer, refusing anything that leaves the root. */
-export function safeTarget(root: string, rel: string): string {
+// ---------- names ----------
+
+/** Characters Windows (and FAT, exFAT and NTFS drives) cannot hold in a name, and the visible look-alike used instead. */
+const WIN_LOOKALIKE: Record<string, string> = { '<': '\uFF1C', '>': '\uFF1E', ':': '\uFF1A', '"': '\uFF02', '\\': '\uFF3C', '|': '\uFF5C', '?': '\uFF1F', '*': '\uFF0A' };
+const WIN_RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
+
+/**
+ * A file or folder name Windows can hold. Names that are fine already come back unchanged. Characters Windows
+ * refuses become look-alikes (":" becomes the full-width "："), control characters become their visible
+ * symbols, a trailing dot or space (which Windows drops) becomes a look-alike, and reserved device names
+ * (CON, NUL, COM1 and so on) gain a "_".
+ */
+export function windowsName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  let out = name.replace(/[<>:"\\|?*]/g, (c) => WIN_LOOKALIKE[c]).replace(/[\x01-\x1f]/g, (c) => String.fromCharCode(0x2400 + c.charCodeAt(0)));
+  out = out.replace(/[. ]+$/, (m) => m.replace(/\./g, '\uFF0E').replace(/ /g, '\u2420'));
+  const dot = out.indexOf('.');
+  const stem = dot < 0 ? out : out.slice(0, dot);
+  if (WIN_RESERVED.test(stem.trimEnd())) out = `${stem}_${dot < 0 ? '' : out.slice(dot)}`;
+  return out;
+}
+
+/** A relative path ("a/b/c") with every part made into a name Windows can hold. */
+export function windowsRel(rel: string): string {
+  return rel.split('/').map(windowsName).join('/');
+}
+
+/** The name a file arriving with this relative path gets on this system: unchanged, except on Windows. */
+export function localRel(rel: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? windowsRel(rel) : rel;
+}
+
+/**
+ * Resolves a relative path ("a/b/c", always with forward slashes) under root, refusing anything that leaves
+ * it: empty parts, "." and "..", absolute paths and NUL. Every other character is part of the name. On macOS
+ * and Linux a name may hold ":" or "\", so those are kept; on Windows they would be read as a drive or a
+ * folder, so the name is first made into one Windows can hold (localRel).
+ */
+export function safeTarget(root: string, rel: string, platform: NodeJS.Platform = process.platform): string {
+  const p = platform === 'win32' ? path.win32 : path.posix;
   const segs = rel.split('/');
   for (const s of segs) {
-    if (s === '' || s === '.' || s === '..' || /[\\:\0]/.test(s)) throw new Error('Unsafe path');
+    if (s === '' || s === '.' || s === '..' || s.includes('\0')) throw new Error('The name would place the file outside the chosen folder');
   }
-  const target = path.resolve(root, ...segs);
-  const base = path.resolve(root);
-  if (!target.startsWith(base + path.sep)) throw new Error('Unsafe path');
+  const base = p.resolve(root);
+  const target = p.resolve(base, ...localRel(rel, platform).split('/'));
+  if (!target.startsWith(base.endsWith(p.sep) ? base : base + p.sep)) throw new Error('The name would place the file outside the chosen folder');
   return target;
+}
+
+/** Plain words for why one file could not be copied. */
+export function reason(err: unknown): string {
+  const code = (err as NodeJS.ErrnoException).code;
+  if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') return 'The file is open in another program or is protected';
+  if (code === 'ENOSPC') return 'The drive is full';
+  if (code === 'EFBIG') return 'The file is too big for this drive (FAT32 drives stop at 4 GB per file)';
+  if (code === 'EINVAL' || code === 'EILSEQ') return 'This drive cannot hold a file with this name';
+  if (code === 'ENAMETOOLONG') return 'The name or folder path is too long for this drive';
+  return (err as Error).message;
+}
+
+/** True when an error means the drive refused the name itself (a FAT, exFAT or NTFS drive given ":" or "?"). */
+export function nameRefused(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException).code;
+  return code === 'EINVAL' || code === 'EILSEQ';
+}
+
+/**
+ * One plain-language sentence set for the files a run could not copy, grouped by why, so the summary does not
+ * blame open programs for a full drive or a name the drive cannot hold.
+ */
+export function failureAdvice(failed: { reason: string }[]): string {
+  const groups: [RegExp, (n: number) => string][] = [
+    [/open in another program|protected/i, (n) => `${n === 1 ? '1 was' : `${n} were`} open in another program or protected: close your programs and run it again to pick ${n === 1 ? 'it' : 'them'} up.`],
+    [/damaged/i, (n) => `${n === 1 ? '1 copy' : `${n} copies`} on the backup drive ${n === 1 ? 'is' : 'are'} damaged.`],
+    [/full|too big/i, (n) => `${n === 1 ? '1 did' : `${n} did`} not fit: the drive ran out of room or cannot hold very large files.`],
+    [/name|path is too long|outside the chosen folder/i, (n) => `${n === 1 ? '1 has' : `${n} have`} a name or folder path this drive cannot hold.`],
+    [/did not match|could not finish reading|could not be read|connection/i, (n) => `${n === 1 ? '1 was' : `${n} were`} cut short or changed while being copied: run it again to pick ${n === 1 ? 'it' : 'them'} up.`],
+  ];
+  const counts = groups.map(() => 0);
+  let other = 0;
+  for (const f of failed) {
+    const i = groups.findIndex(([re]) => re.test(f.reason));
+    if (i < 0) other++;
+    else counts[i]++;
+  }
+  const parts = groups.flatMap(([, say], i) => (counts[i] ? [say(counts[i])] : []));
+  if (other) parts.push(`${other === 1 ? '1 failed' : `${other} failed`} for another reason.`);
+  return `${parts.join(' ')} The log lists each file and the reason.`;
+}
+
+// ---------- content ----------
+
+/** SHA-256 of a file's content. */
+export function hashFile(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    fs.createReadStream(file)
+      .on('data', (d) => hash.update(d))
+      .on('end', () => resolve(hash.digest('hex')))
+      .on('error', reject);
+  });
+}
+
+/**
+ * Where an arriving file goes without ever replacing a different file: its own name if that is free or already
+ * holds the same content, else "name (restored)", "name (restored 2)" and so on.
+ * A different size proves the files differ. The same size proves nothing, so the content is compared by
+ * SHA-256: `sha256` is the arriving file's hash, or a function that fetches it only when it is needed. When
+ * it cannot be had, a file of the same size is not taken as the same file: the arriving one goes beside it,
+ * and `same` lists those files so the caller can compare once the copy has arrived.
+ */
+export async function freeTarget(target: string, size: number, suffix: string, sha256?: string | (() => Promise<string | null>)): Promise<{ target: string; exists: boolean; same: string[] }> {
+  let want: string | null | undefined = typeof sha256 === 'string' ? sha256 : sha256 ? undefined : null;
+  const wanted = async (): Promise<string | null> => {
+    if (want === undefined) want = typeof sha256 === 'function' ? await sha256() : null;
+    return want;
+  };
+  const same: string[] = [];
+  const ext = path.extname(target);
+  const stem = target.slice(0, target.length - ext.length);
+  for (let n = 0; n < 10000; n++) {
+    const cand = n === 0 ? target : `${stem} (${suffix}${n === 1 ? '' : ` ${n}`})${ext}`;
+    let st: fs.Stats;
+    try {
+      st = await fs.promises.stat(cand);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { target: cand, exists: false, same };
+      continue; // cannot be looked at: never write there
+    }
+    if (!st.isFile() || st.size !== size) continue;
+    const w = await wanted();
+    if (!w) {
+      same.push(cand);
+      continue;
+    }
+    let have: string | null = null;
+    try {
+      have = await hashFile(cand);
+    } catch {
+      /* unreadable: treat as different */
+    }
+    if (have === w) return { target: cand, exists: true, same };
+  }
+  throw new Error('Too many copies of this file are already here');
+}
+
+/** True when one of these files holds content with this SHA-256 (the arriving file is already here). */
+export async function sameContent(files: string[], sha256: string): Promise<boolean> {
+  for (const f of files) {
+    try {
+      if ((await hashFile(f)) === sha256) return true;
+    } catch {
+      /* unreadable: not the same */
+    }
+  }
+  return false;
+}
+
+/**
+ * Puts a finished temporary copy in its place without replacing anything: if something appeared at `target`
+ * while the copy was being made, the next free "(suffix N)" name is used instead. Returns where it went.
+ */
+export async function settle(part: string, target: string, suffix: string, size: number): Promise<string> {
+  let to = target;
+  try {
+    await fs.promises.lstat(to);
+    to = (await freeTarget(target, size, suffix)).target;
+  } catch {
+    /* still free */
+  }
+  await fs.promises.rename(part, to);
+  return to;
 }
 
 // ---------- discovery ----------
@@ -371,7 +557,10 @@ export async function startDestination(opts: {
     await ch.handshake('destination', code);
     const hello = await ch.recvJson('hello');
     const peer = String(hello.name).slice(0, 64);
-    await ch.sendJson({ t: 'welcome', name: opts.name, roots: Object.keys(opts.roots) });
+    // An older MendKit on the other computer cannot send a file's hash on request: then a file of the same size
+    // is received anyway and compared once it has arrived.
+    const peerHashes = Array.isArray(hello.features) && hello.features.includes('hash');
+    await ch.sendJson({ t: 'welcome', name: opts.name, roots: Object.keys(opts.roots), features: FEATURES });
     opts.onEvent({ phase: 'paired', peer });
 
     const manifest = await ch.recvJson('manifest');
@@ -403,41 +592,42 @@ export async function startDestination(opts: {
       if (msg.t !== 'file') throw new Error('Unexpected message');
       const label = `${msg.item}/${msg.rel}`;
       const size = Number(msg.size) || 0;
+      const rel = String(msg.rel);
+      const root = opts.roots[String(msg.item)];
+      const skip = async (why: string) => {
+        summary.failed.push({ file: label, reason: why });
+        await ch.sendJson({ t: 'file-reply', action: 'skip' });
+      };
+      if (!root) {
+        await skip('This computer has no matching folder');
+        continue;
+      }
       let target: string;
       try {
-        const root = opts.roots[String(msg.item)];
-        if (!root) throw new Error('Unknown folder');
-        target = safeTarget(root, String(msg.rel));
+        target = safeTarget(root, rel);
       } catch (err) {
-        summary.failed.push({ file: label, reason: (err as Error).message });
-        await ch.sendJson({ t: 'file-reply', action: 'skip' });
+        await skip(reason(err));
         continue;
       }
-      // Never overwrite: same size means it is already here; a different file keeps both.
-      let exists = false;
-      try {
-        const sameSize = (p: string): boolean | null => {
-          try {
-            return fs.statSync(p).size === size;
-          } catch {
-            return null;
+      // On Windows a name such as "Invoice 1:2.pdf" from a Mac is saved with a look-alike character.
+      let renamed = localRel(rel) !== rel;
+      // Never overwrite, and never take a file of the same size for the same file: the content decides. A copy
+      // that can send its file's hash is asked for it only when a file of the same size is already here.
+      const askHash = peerHashes
+        ? async (): Promise<string | null> => {
+            await ch.sendJson({ t: 'file-reply', action: 'hash' });
+            const h = await ch.recvJson('file-hash');
+            return typeof h.sha256 === 'string' && /^[0-9a-f]{64}$/.test(h.sha256) ? h.sha256 : null;
           }
-        };
-        let st = sameSize(target);
-        const ext = path.extname(target);
-        const stem = target.slice(0, target.length - ext.length);
-        for (let n = 1; st === false; n++) {
-          if (n > 9999) throw new Error('Too many copies of this file are already here');
-          target = `${stem} (migrated${n === 1 ? '' : ` ${n}`})${ext}`;
-          st = sameSize(target);
-        }
-        exists = st === true;
+        : undefined;
+      let place: { target: string; exists: boolean; same: string[] };
+      try {
+        place = await ch.busyWhile(freeTarget(target, size, 'migrated', askHash), peerHashes);
       } catch (err) {
-        summary.failed.push({ file: label, reason: (err as Error).message });
-        await ch.sendJson({ t: 'file-reply', action: 'skip' });
+        await skip(reason(err));
         continue;
       }
-      if (exists) {
+      if (place.exists) {
         summary.skipped++;
         filesDone++;
         bytesDone += size;
@@ -445,16 +635,32 @@ export async function startDestination(opts: {
         await ch.sendJson({ t: 'file-reply', action: 'skip' });
         continue;
       }
+      target = place.target;
       await ch.sendJson({ t: 'file-reply', action: 'send' });
-      const part = `${target}.mendkit-part`;
       const hash = crypto.createHash('sha256');
       let fh: fs.promises.FileHandle | null = null;
       let error: string | null = null;
+      let part = `${target}.mendkit-part`;
+      const open = async (t: string) => {
+        await fs.promises.mkdir(path.dirname(t), { recursive: true });
+        return fs.promises.open(`${t}.mendkit-part`, 'w');
+      };
       try {
-        await fs.promises.mkdir(path.dirname(target), { recursive: true });
-        fh = await fs.promises.open(part, 'w');
+        try {
+          fh = await open(target);
+        } catch (err) {
+          // A drive that cannot hold the name (a FAT, exFAT or NTFS drive given ":" on a Mac or Linux computer):
+          // save it under a name Windows can hold instead, and say so.
+          if (process.platform === 'win32' || !nameRefused(err) || windowsRel(rel) === rel) throw err;
+          const alt = await freeTarget(safeTarget(root, windowsRel(rel)), size, 'migrated');
+          target = alt.target;
+          renamed = true;
+          place.same = alt.same;
+          part = `${target}.mendkit-part`;
+          fh = await open(target);
+        }
       } catch (err) {
-        error = (err as Error).message;
+        error = reason(err);
       }
       for (;;) {
         let f: { type: number; payload: Buffer };
@@ -474,7 +680,7 @@ export async function startDestination(opts: {
               hash.update(f.payload);
               await fh.write(f.payload);
             } catch (err) {
-              error = (err as Error).message;
+              error = reason(err);
             }
           }
           continue;
@@ -482,15 +688,22 @@ export async function startDestination(opts: {
         const end = JSON.parse(f.payload.toString('utf8'));
         if (end.t !== 'file-end') throw new Error('Unexpected message');
         await fh?.close();
+        const got = hash.digest('hex');
         if (!error && end.aborted) error = 'The old computer could not finish reading this file';
-        if (!error && hash.digest('hex') !== end.sha256) error = 'The copy did not match the original';
+        if (!error && got !== end.sha256) error = 'The copy did not match the original';
         if (!error) {
           try {
-            await fs.promises.rename(part, target);
-            const m = new Date(Number(msg.mtime) || Date.now());
-            await fs.promises.utimes(target, m, m);
+            // An older MendKit could not be asked for the hash: compare with the files of the same size now.
+            if (await ch.busyWhile(sameContent(place.same, got), peerHashes)) {
+              await fs.promises.unlink(part).catch(() => undefined);
+              target = '';
+            } else {
+              target = await settle(part, target, 'migrated', size);
+              const m = new Date(Number(msg.mtime) || Date.now());
+              await fs.promises.utimes(target, m, m);
+            }
           } catch (err) {
-            error = (err as Error).message;
+            error = reason(err);
           }
         }
         break;
@@ -499,11 +712,14 @@ export async function startDestination(opts: {
       if (error) {
         fs.promises.unlink(part).catch(() => undefined);
         summary.failed.push({ file: label, reason: error });
+      } else if (!target) {
+        summary.skipped++;
       } else {
         summary.copied++;
         summary.copiedBytes += size;
+        if (renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${msg.item}/${path.relative(root, target).split(path.sep).join('/')}` });
       }
-      await ch.sendJson({ t: 'file-ack', ok: !error, error });
+      await ch.sendJson({ t: 'file-ack', ok: !error, error, already: !error && !target });
     }
     summary.seconds = Math.round((Date.now() - t0) / 1000);
     progress('', true);
@@ -590,7 +806,7 @@ export function runSource(opts: {
     ch = new Channel(sock);
     try {
       await ch.handshake('source', opts.code);
-      await ch.sendJson({ t: 'hello', name: opts.name });
+      await ch.sendJson({ t: 'hello', name: opts.name, features: FEATURES });
       let welcome: any;
       try {
         welcome = await ch.recvJson('welcome');
@@ -598,6 +814,7 @@ export function runSource(opts: {
         throw new Error('The code did not match. Check the six digits shown on the new computer.');
       }
       const peer = String(welcome.name).slice(0, 64);
+      const peerKnowsBusy = Array.isArray(welcome.features) && welcome.features.includes('hash');
       opts.onEvent({ phase: 'paired', peer });
 
       const totalBytes = scanned.reduce((n, i) => n + i.bytes, 0);
@@ -636,7 +853,18 @@ export function runSource(opts: {
           }
           try {
             await ch.sendJson({ t: 'file', item: spec.id, rel: f.rel, size: st.size, mtime: st.mtimeMs });
-            const reply = await ch.recvJson('file-reply');
+            let reply = await ch.recvJson('file-reply');
+            if (reply.action === 'hash') {
+              // A file of the same size is already there: the other computer compares content, not size.
+              let sha256: string | null = null;
+              try {
+                sha256 = await ch.busyWhile(hashFile(f.abs), peerKnowsBusy);
+              } catch {
+                /* unreadable now: the other side then keeps both */
+              }
+              await ch.sendJson({ t: 'file-hash', sha256 });
+              reply = await ch.recvJson('file-reply');
+            }
             if (reply.action === 'skip') {
               summary.skipped++;
               bytesDone += st.size;
@@ -668,7 +896,8 @@ export function runSource(opts: {
             await ch.sendJson({ t: 'file-end', sha256: hash.digest('hex'), aborted });
             const ack = await ch.recvJson('file-ack');
             filesDone++;
-            if (ack.ok) {
+            if (ack.ok && ack.already) summary.skipped++;
+            else if (ack.ok) {
               summary.copied++;
               summary.copiedBytes += st.size;
             } else if (!cancelled) {
