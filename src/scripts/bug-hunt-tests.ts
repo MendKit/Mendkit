@@ -94,7 +94,15 @@ async function testRootShellStops(tmp: string): Promise<void> {
     }
     const pids = path.join(tmp, 'tree.pids');
     const tree = new Map<string, CommandDef>([['tree', cmd('tree', `sleep 61 & echo $! >> '${pids}'; sh -c "sleep 62 & echo \\$! >> '${pids}'; wait" & wait`)]]);
-    const eng = new Engine({ platform: 'linux', manager: null, commands: tree, tools: [], recipes: [] }, tmp, () => spawn('sh', ['-s'], { stdio: 'pipe', env: { PATH: bin } }));
+    // The root shell's watcher writes what it does to a file, shown if the test fails.
+    const traceFile = path.join(tmp, 'watch.trace');
+    const traced = () => {
+      const c = spawn('sh', ['-s'], { stdio: 'pipe', env: { PATH: bin } });
+      const write = c.stdin.write.bind(c.stdin) as (t: string) => boolean;
+      (c.stdin as any).write = (t: string) => write(String(t).replace('( __mk_proc', '( set -x; __mk_proc').replace(') </dev/null >/dev/null 2>&1 &', `) </dev/null >>'${traceFile}' 2>&1 &`));
+      return c;
+    };
+    const eng = new Engine({ platform: 'linux', manager: null, commands: tree, tools: [], recipes: [] }, tmp, traced);
     setTimeout(() => eng.cancel(), 1500);
     const r = await eng.runCommand('tree', { elevated: false });
     const started = fs.readFileSync(pids, 'utf8').split(/\s+/).filter(Boolean).map(Number);
@@ -112,33 +120,10 @@ async function testRootShellStops(tmp: string): Promise<void> {
       await sleep(1000);
     }
     for (const p of alive) process.kill(p, 'SIGKILL');
-    let trace = '';
-    if (alive.length || process.env.MK_FORCE_TRACE) {
-      // Replay what the root shell was sent, with the watcher's own steps written to a file, to show what went wrong.
-      const { PrivilegedShell } = require('../engine/runner');
-      let sent = '';
-      const fake = Object.assign(new (require('events').EventEmitter)(), { stdout: null, stderr: null, stdin: { write: (t: string) => (sent += t), on: () => undefined, end: () => undefined } });
-      const ps = new PrivilegedShell(fake);
-      void ps.run('sh', tree.get('tree')!.args, () => undefined);
-      const traceFile = path.join(tmp, 'watch.trace');
-      fs.rmSync(pids, { force: true });
-      const sh2 = spawn('sh', ['-s'], { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: bin } });
-      let out2 = '';
-      sh2.stdout.on('data', (d) => (out2 += d));
-      sh2.stderr.on('data', (d) => (out2 += d));
-      sh2.stdin.write(sent.replace('( __mk_proc', '( set -x; __mk_proc').replace(') </dev/null >/dev/null 2>&1 &', `) </dev/null >'${traceFile}' 2>&1 &`));
-      await sleep(1500);
-      const stopFile = /\[ -e '([^']+)' \]/.exec(sent)?.[1] ?? '';
-      fs.writeFileSync(stopFile, '');
-      await sleep(4000);
-      sh2.stdin.end();
-      await sleep(1500);
-      const lines = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, 'utf8').split('\n') : ['no trace'];
-      // Leave out the /proc lines that did not match, so what was found and what was stopped stays readable.
-      const kept = lines.filter((l) => !/^\+ (cat |l=|r=|set -- )/.test(l) && !(/^\+ \[ (\S+) = (\S+) \]$/.test(l) && /^\+ \[ (\S+) = (\S+) \]$/.exec(l)![1] !== /^\+ \[ (\S+) = (\S+) \]$/.exec(l)![2]));
-      trace = `${kept.join(' / ').slice(0, 2500)} // shell said: ${out2.slice(-300)}`;
-      for (const p of fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').split(/\s+/).filter(Boolean).map(Number) : []) try { process.kill(p, 'SIGKILL'); } catch { /* gone */ }
-    }
+    const lines = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, 'utf8').split('\n') : ['no trace'];
+    // Leave out the /proc lines that did not match, so what was found and what was stopped stays readable.
+    const m = (l: string) => /^\+ \[ (\S+) = (\S+) \]$/.exec(l);
+    const trace = lines.filter((l) => !/^\+ (cat |l=|r=|set -- )/.test(l) && !(m(l) && m(l)![1] !== m(l)![2])).join(' / ').slice(-2500);
     if (process.env.MK_FORCE_TRACE) console.log(trace);
     assert(r.steps[0].status === 'cancelled' && started.length === 2 && !alive.length, `without pgrep, Cancel left the step's programs running: ${alive.join(', ')} of ${started.join(', ')} (${r.steps[0].status}). Watcher: ${trace}`);
     console.log('root shell: without pgrep, Cancel stops the programs a step started and theirs OK');
