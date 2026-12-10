@@ -163,7 +163,15 @@ async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTr
     const r = ps(`Set-ItemProperty -LiteralPath '${IS}' -Name ProxyEnable -Value 1 -Type DWord; Set-ItemProperty -LiteralPath '${IS}' -Name ProxyServer -Value '127.0.0.1:8877'; $b = (Get-Item -LiteralPath '${IS}\\Connections').GetValue('DefaultConnectionSettings'); if ($b) { $b[8] = 3; Set-ItemProperty -LiteralPath '${IS}\\Connections' -Name DefaultConnectionSettings -Value $b -Type Binary }`);
     if (r.status !== 0) throw new Error(`could not plant a proxy: ${r.stderr}`);
     const now = () => Number(get(`(Get-Item -LiteralPath '${IS}').GetValue('ProxyEnable')`));
-    const f = find(await scan(), (x) => x.id === 'proxy:win-user');
+    const checks = await scan();
+    const f = find(checks, (x) => x.id === 'proxy:win-user');
+    if (!f) {
+      // Show what was planted and what the probe read, so a failure here can be understood from the log.
+      say(`planted: ${get(`$k = Get-Item -LiteralPath '${IS}'; $c = Get-Item -LiteralPath '${IS}\\Connections'; @{ e = $k.GetValue('ProxyEnable'); s = $k.GetValue('ProxyServer'); b = $(if ($c.GetValue('DefaultConnectionSettings')) { [Convert]::ToBase64String($c.GetValue('DefaultConnectionSettings')) } else { $null }) } | ConvertTo-Json -Compress`)}`);
+      const facts = await readHijackFacts({ elevated: true, browsers: [] });
+      say(`read: ${JSON.stringify(facts.proxies)}`);
+      say(`proxy check: ${JSON.stringify(checks.find((c) => c.id === 'proxy'))}`);
+    }
     await roundTrip('proxy for this account', f, () => now() === 0, () => now() === 1);
   } finally {
     ps(`Set-ItemProperty -LiteralPath '${IS}' -Name ProxyEnable -Value ${Number(before.e) || 0} -Type DWord; ${before.s ? `Set-ItemProperty -LiteralPath '${IS}' -Name ProxyServer -Value '${String(before.s).replace(/'/g, "''")}'` : `Remove-ItemProperty -LiteralPath '${IS}' -Name ProxyServer -ErrorAction SilentlyContinue`}; ${before.b ? `Set-ItemProperty -LiteralPath '${IS}\\Connections' -Name DefaultConnectionSettings -Value ([Convert]::FromBase64String('${before.b}')) -Type Binary` : ''}`);
@@ -211,7 +219,8 @@ async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTr
   }
 
   // DNS typed in by hand on the connected adapter (public servers, so the machine stays online).
-  const alias = get("(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Sort-Object ifIndex | Select-Object -First 1).Name");
+  // The adapter with the default route: on Azure an accelerated-networking adapter is up but has no IP of its own.
+  const alias = get("(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).InterfaceAlias");
   if (!alias) return say('DNS: skipped, no connected adapter');
   const guid = get(`(Get-NetAdapter -Name '${alias}').InterfaceGuid`);
   const reg = `HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\${guid}`;

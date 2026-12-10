@@ -136,7 +136,8 @@ export function buildChecks(f: BuildFacts, now = new Date()): BuildCheck[] {
     const igpuActive = vendors.filter((g) => !discrete(g.kind) && g.active === true);
     if (desktop && dgpu.length && igpuActive.length && dgpu.every((g) => g.active === false))
       add({ id: 'graphics-port', level: 'problem', title: 'The monitor is plugged into the motherboard', message: `The screen is driven by ${igpuActive[0].name}, not the graphics card (${dgpu[0].name}). Move the monitor cable to a port on the graphics card itself, lower down at the back.` });
-    if (!basic.length && !broken.length) add({ id: 'graphics', level: 'good', title: `Graphics: ${f.gpus.map((g) => g.name).join(', ') || 'none found'}`, message: f.gpus.length ? `Driver ${f.gpus.map((g) => g.driver).filter(Boolean).join(', ') || 'installed'}.` : 'No graphics adapter was listed.' });
+    if (!f.gpus.length) add({ id: 'graphics', level: 'info', title: 'No graphics adapter was listed', message: 'Normal on a virtual machine or a server. On a desktop, check the graphics card is seated and powered.' });
+    else if (!basic.length && !broken.length) add({ id: 'graphics', level: 'good', title: `Graphics: ${f.gpus.map((g) => g.name).join(', ')}`, message: `Driver ${f.gpus.map((g) => g.driver).filter(Boolean).join(', ') || 'installed'}.` });
   }
 
   // Drives.
