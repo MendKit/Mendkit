@@ -1,5 +1,5 @@
-name: Release bucket usage (read-only)
-# Lists what the R2 release bucket holds and how much space it uses. Changes nothing.
+name: Release bucket clean-up
+# One-off: removes installers of versions older than the two newest, to stay inside R2's free 10 GB.
 on:
   push:
     branches: [agent/r2-check]
@@ -16,6 +16,9 @@ jobs:
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
+      - uses: actions/checkout@v5
+      - name: Remove old versions (keeps the two newest and the published one)
+        run: KEEP=2 bash .github/scripts/prune-r2.sh
       - name: List the bucket
         run: |
           endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
