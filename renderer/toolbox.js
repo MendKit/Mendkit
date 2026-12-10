@@ -45,7 +45,11 @@ function paintToolbox(f, groups) {
     picks.forEach((p) => (p.box.checked = false));
     refresh();
   };
-  f.holder.append(el('div', { className: 'toolbar' }, usual, none));
+  // The tick helpers share the bar with Back, so the screen opens with one row of buttons, not two.
+  f.bar.querySelectorAll('.tb-pick').forEach((n) => n.remove());
+  usual.classList.add('tb-pick');
+  none.classList.add('tb-pick');
+  f.bar.prepend(usual, none);
   if (win && !state.info.elevated) f.holder.append(adminNotice());
   if (state.mode !== 'technician') {
     const tech = el('button', { className: 'ghost', textContent: 'Turn on Technician mode' });
