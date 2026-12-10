@@ -344,6 +344,44 @@ async function testSameSizeDifferent(tmp: string): Promise<void> {
   const m2 = await send();
   dest.stop();
   assert(m1.copied === 1 && m2.copied === 0 && m2.skipped === 1 && ls(dst) === 'report (migrated).txt, report.txt', `migration: first ${m1.copied} copied, second ${m2.copied} copied / ${m2.skipped} skipped, files ${ls(dst)}`);
+
+  // An older MendKit on the old computer cannot be asked for a hash: the file is sent, compared on arrival,
+  // and kept only if it is different. The conversation is the old one, step for step.
+  const { Channel } = require('../engine/migrate');
+  const crypto = require('crypto');
+  const old = path.join(root, 'from-old-version');
+  fs.mkdirSync(old);
+  fs.writeFileSync(path.join(old, 'report.txt'), 'version BBBB'); // same size and content as the file already there
+  fs.writeFileSync(path.join(old, 'report (migrated).txt'), 'version AAAA');
+  const dest2 = await startDestination({ name: 'new', roots: { documents: old }, onEvent: () => undefined, port: 0, beacon: false });
+  const sendOld = async (content: string) => {
+    const sock = net.connect(dest2.port, '127.0.0.1');
+    await new Promise((r) => sock.once('connect', r));
+    const ch = new Channel(sock);
+    try {
+      await ch.handshake('source', dest2.code);
+      await ch.sendJson({ t: 'hello', name: 'old version' }); // no features: it cannot send hashes
+      await ch.recvJson('welcome');
+      await ch.sendJson({ t: 'manifest', items: [], totalBytes: content.length, totalFiles: 1, apps: null });
+      await ch.recvJson('ready');
+      await ch.sendJson({ t: 'file', item: 'documents', rel: 'report.txt', size: content.length, mtime: Date.now() });
+      const reply = await ch.recvJson('file-reply');
+      assert(reply.action === 'send', `an older sender was asked "${reply.action}", which it does not understand`);
+      await ch.send(2, Buffer.from(content));
+      await ch.sendJson({ t: 'file-end', sha256: crypto.createHash('sha256').update(content).digest('hex'), aborted: false });
+      const ack = await ch.recvJson('file-ack');
+      await ch.sendJson({ t: 'done' });
+      await ch.recvJson('done-ack');
+      return ack;
+    } finally {
+      ch.close();
+    }
+  };
+  const same = await sendOld('version BBBB');
+  assert(same.ok && ls(old) === 'report (migrated).txt, report.txt', `an older sender's copy of a file already here was kept twice: ${ls(old)}`);
+  const changed = await sendOld('version CCCC');
+  dest2.stop();
+  assert(changed.ok && fs.readFileSync(path.join(old, 'report (migrated 2).txt'), 'utf8') === 'version CCCC' && fs.readFileSync(path.join(old, 'report.txt'), 'utf8') === 'version BBBB', `an older sender's changed file of the same size was not kept beside: ${ls(old)}`);
   console.log('same size, different content: restore, old drive and migration keep both, and a repeat copies nothing OK');
 }
 
