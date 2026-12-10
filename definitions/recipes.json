@@ -1778,5 +1778,221 @@
     }
    ]
   }
+ },
+ {
+  "id": "start-search-fix",
+  "name": "Start menu or search does not work",
+  "description": "Restarts Start, search and the taskbar, registers them again, and rebuilds the search index.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "restore-point",
+     "gate": true,
+     "overridable": true
+    },
+    {
+     "command": "start-search-restart",
+     "onFail": "continue"
+    },
+    {
+     "command": "start-reregister",
+     "onFail": "continue"
+    },
+    {
+     "command": "search-index-rebuild",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "store-fix",
+  "name": "Store or built-in apps will not open",
+  "description": "Clears the Microsoft Store cache and registers the Store and the built-in apps again.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "restore-point",
+     "gate": true,
+     "overridable": true
+    },
+    {
+     "command": "store-reset",
+     "onFail": "continue"
+    },
+    {
+     "command": "store-reregister",
+     "onFail": "continue"
+    },
+    {
+     "command": "apps-reregister-all",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "clock-fix",
+  "name": "The clock is wrong",
+  "description": "Sets the clock from the internet time server.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "time-sync",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "icons-fix",
+  "name": "Icons or text look wrong",
+  "description": "Rebuilds the icon, thumbnail and font caches.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "icon-cache-rebuild",
+     "onFail": "continue"
+    },
+    {
+     "command": "font-cache-rebuild",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "missing-runtime",
+  "name": "A program says a file is missing",
+  "description": "Installs the Visual C++ runtimes again and turns on .NET Framework 3.5, the two things older programs and games most often say are missing.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "restore-point",
+     "gate": true,
+     "overridable": true
+    },
+    {
+     "command": "vcredist-repair",
+     "onFail": "continue"
+    },
+    {
+     "command": "netfx35-on",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "temp-profile",
+  "name": "The desktop is empty after signing in",
+  "description": "Checks whether Windows signed in with a temporary profile, and lists damaged profile entries.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "profile-check",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "onedrive-fix",
+  "name": "OneDrive is not syncing",
+  "description": "Resets OneDrive's sync and starts it again. Files stay where they are.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "restore-point",
+     "gate": true,
+     "overridable": true
+    },
+    {
+     "command": "onedrive-reset",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "teams-fix",
+  "name": "Teams will not start or sign in",
+  "description": "Closes Teams and sets its cache aside so it starts fresh.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "restore-point",
+     "gate": true,
+     "overridable": true
+    },
+    {
+     "command": "teams-cache",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "office-fix",
+  "name": "Word, Excel or Outlook keeps crashing",
+  "description": "Starts Office's own Quick Repair.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "office-repair",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "wmi-fix",
+  "name": "Windows tools report errors (WMI)",
+  "description": "Checks the WMI repository and repairs it from what can still be read.",
+  "simpleMode": false,
+  "steps": {
+   "win32": [
+    {
+     "command": "wmi-check",
+     "onFail": "continue"
+    },
+    {
+     "command": "restore-point",
+     "gate": true,
+     "overridable": true
+    },
+    {
+     "command": "wmi-salvage",
+     "onFail": "continue"
+    }
+   ]
+  }
+ },
+ {
+  "id": "security-app-fix",
+  "name": "Windows Security is blank or will not open",
+  "description": "Resets the Windows Security app and checks the antivirus.",
+  "simpleMode": true,
+  "steps": {
+   "win32": [
+    {
+     "command": "secapp-reset",
+     "onFail": "continue"
+    },
+    {
+     "command": "sec-antivirus",
+     "onFail": "continue"
+    }
+   ]
+  }
  }
 ]

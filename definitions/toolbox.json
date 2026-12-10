@@ -1,0 +1,211 @@
+{
+ "note": "The repair toolbox: catalog commands grouped for ticking and running in one go, in this order. Ids must exist in that system's catalog (commands whose program is missing are left out on that computer). The restore point or snapshot is added by itself before any change, so it is not listed. Checked by src/scripts/winsuite-test.ts.",
+ "groups": [
+  {
+   "id": "cleanup",
+   "title": "Clean up first",
+   "about": "Frees space the repairs below may need.",
+   "win32": [
+    "temp-cleanup"
+   ],
+   "darwin": [],
+   "linux": [
+    "apt-clean",
+    "dnf-clean",
+    "pacman-cache",
+    "zypper-clean",
+    "journal-vacuum"
+   ]
+  },
+  {
+   "id": "files",
+   "title": "System files and the drive",
+   "about": "Repairs damaged Windows files and checks the drive. Run these first when Windows misbehaves in many ways at once.",
+   "win32": [
+    "dism-restore",
+    "sfc",
+    "dism-cleanup",
+    "chkdsk-scan",
+    "chkdsk-schedule"
+   ],
+   "darwin": [
+    "verify-volume"
+   ],
+   "linux": [
+    "fstrim"
+   ]
+  },
+  {
+   "id": "packages",
+   "title": "Software packages",
+   "about": "Finishes or repairs half-installed software and checks the package lists.",
+   "win32": [],
+   "darwin": [],
+   "linux": [
+    "apt-configure",
+    "apt-fix-broken",
+    "dnf-check",
+    "pacman-check",
+    "pacman-keyring",
+    "zypper-verify",
+    "flatpak-repair"
+   ]
+  },
+  {
+   "id": "components",
+   "title": "Windows parts",
+   "about": "The pieces other programs rely on: the management service (WMI), icons, fonts, the clock and the runtimes many programs need.",
+   "win32": [
+    "wmi-check",
+    "wmi-salvage",
+    "icon-cache-rebuild",
+    "font-cache-rebuild",
+    "time-sync",
+    "vcredist-repair",
+    "netfx35-on"
+   ],
+   "darwin": [
+    "launchservices-reset",
+    "font-cache",
+    "spotlight-rebuild",
+    "dock-finder-restart",
+    "time-sync",
+    "icloud-restart",
+    "clipboard-restart"
+   ],
+   "linux": [
+    "grub-update",
+    "initramfs-rebuild"
+   ]
+  },
+  {
+   "id": "update",
+   "title": "Windows Update",
+   "about": "For updates that fail, stay stuck or will not download.",
+   "win32": [
+    "windows-update-reset",
+    "fix-updates-resume"
+   ],
+   "darwin": [],
+   "linux": []
+  },
+  {
+   "id": "apps",
+   "title": "Start menu, search and apps",
+   "about": "For a Start menu or search box that does nothing, and Store apps that will not open.",
+   "win32": [
+    "start-search-restart",
+    "start-reregister",
+    "search-index-rebuild",
+    "store-reset",
+    "store-reregister",
+    "apps-reregister-all",
+    "secapp-reset"
+   ],
+   "darwin": [],
+   "linux": []
+  },
+  {
+   "id": "security",
+   "title": "Security",
+   "about": "Updates and runs Microsoft Defender, and turns protection back on where something switched it off.",
+   "win32": [
+    "defender-update",
+    "defender-quick",
+    "fix-firewall-on",
+    "fix-defender-on",
+    "fix-smartscreen-on",
+    "fix-uac-on"
+   ],
+   "darwin": [],
+   "linux": []
+  },
+  {
+   "id": "devices",
+   "title": "Devices and drivers",
+   "about": "Printing, sound, Bluetooth, the camera and the graphics driver.",
+   "win32": [
+    "printer-reset",
+    "sound-restart",
+    "bluetooth-restart",
+    "graphics-restart",
+    "driver-backup",
+    "driver-restore"
+   ],
+   "darwin": [
+    "printer-reset",
+    "sound-restart",
+    "bluetooth-restart",
+    "camera-restart"
+   ],
+   "linux": [
+    "printer-reset",
+    "sound-restart",
+    "sound-reset",
+    "bluetooth-restart"
+   ]
+  },
+  {
+   "id": "office",
+   "title": "Office, OneDrive and Teams",
+   "about": "For Office programs that crash, OneDrive that will not sync, and Teams that will not start.",
+   "win32": [
+    "office-repair",
+    "onedrive-reset",
+    "teams-cache"
+   ],
+   "darwin": [],
+   "linux": []
+  },
+  {
+   "id": "network",
+   "title": "Network",
+   "about": "Runs last, because the connection drops for a moment.",
+   "win32": [
+    "flush-dns",
+    "ip-renew",
+    "wifi-restart",
+    "winsock-reset",
+    "ip-reset",
+    "firewall-reset"
+   ],
+   "darwin": [
+    "flush-dns",
+    "restart-mdns",
+    "renew-dhcp",
+    "wifi-restart",
+    "network-reset"
+   ],
+   "linux": [
+    "flush-dns",
+    "restart-network",
+    "wifi-restart"
+   ]
+  }
+ ],
+ "recommended": {
+  "win32": [
+   "temp-cleanup",
+   "dism-restore",
+   "sfc",
+   "wmi-check",
+   "time-sync",
+   "defender-update",
+   "flush-dns"
+  ],
+  "darwin": [
+   "verify-volume",
+   "time-sync",
+   "flush-dns"
+  ],
+  "linux": [
+   "apt-configure",
+   "dnf-check",
+   "pacman-check",
+   "zypper-verify",
+   "flatpak-repair",
+   "fstrim",
+   "flush-dns"
+  ]
+ }
+}

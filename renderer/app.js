@@ -212,7 +212,8 @@ async function buildSearchIndex() {
   const viaSymptom = new Set(state.symptoms.map((s) => s.recipe));
   for (const r of state.catalog.recipes) if (!viaSymptom.has(r.id)) add('Fix a problem', r.name, r.description, () => showPreview(r.id), { weight: 4 });
   const tools = [...ALL_TOOLS, ...(state.info.platform === 'win32' ? WIN_TOOLS : state.info.platform === 'darwin' ? MAC_TOOLS : LINUX_TOOLS)];
-  for (const [name, desc, fn] of tools) add('Repair tools', name, desc, () => fn(), { weight: 5 });
+  // A tool can carry search words as a fourth item: [name, description, open function, keywords].
+  for (const [name, desc, fn, keywords] of tools) add('Repair tools', name, desc, () => fn(), { weight: 5, keywords });
   add('Repair tools', 'Remote access audit', 'Scans for remote-control programs that phone and pop-up scammers ask people to install, and removes the ones you choose.', () => showRemoteAudit(), { weight: 5, keywords: 'scam scammer teamviewer anydesk' });
   add('Repair tools', 'Is this computer worth fixing?', 'Keep, upgrade or replace verdict from the memory, drive, age, battery and Windows 11 readiness.', () => run(async () => showResults(await api.advisor())), { weight: 3, keywords: 'replace upgrade old' });
   for (const c of state.catalog.commands) add('Single repair steps', c.name, c.description, () => showFiltered('repair', c.name), { weight: 1 });

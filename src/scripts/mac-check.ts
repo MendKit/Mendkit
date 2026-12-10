@@ -24,6 +24,7 @@ import { Engine, installedListCommands, installedTools, toolCheckCommand } from 
 import { CommandDef, ToolDef } from '../engine/types';
 import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED, tail } from './real-lib';
 import { features2Real, sudoShell } from './features2-real';
+import { infoReal } from './winsuite-real';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -440,5 +441,6 @@ async function main() {
 
   // Hijacked settings and drive encryption, with the proxy, DNS and hosts fixes run for real through sudo.
   await features2Real({ root: path.join(__dirname, '..', '..'), elevated: false, privileged: sudoShell('/usr/bin/sudo'), change: !!process.env.CI });
+  await infoReal(path.join(__dirname, '..', '..'), 'darwin');
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

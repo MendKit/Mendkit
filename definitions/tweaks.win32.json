@@ -350,5 +350,733 @@
     "off": null
    }
   ]
+ },
+ {
+  "id": "lockscreen-ads",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Turn off lock screen tips and ads",
+  "description": "No \"fun facts\", tips or adverts on the lock screen.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "RotatingLockScreenOverlayEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SubscribedContent-338387Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "start-suggestions",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Turn off suggested apps in Start",
+  "description": "Start stops showing apps to install from the Store.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SystemPaneSuggestionsEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SubscribedContent-338388Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "tips-suggestions",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Turn off tips and suggestions",
+  "description": "Windows stops popping up tips, tricks and suggestions while it is used.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SoftLandingEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SubscribedContent-338389Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "settings-suggestions",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Turn off suggestions in Settings",
+  "description": "The Settings app stops showing suggested content and offers.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SubscribedContent-338393Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SubscribedContent-353694Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SubscribedContent-353696Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "welcome-experience",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Turn off the welcome screen after updates",
+  "description": "No full-screen \"what's new\" page after big updates.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+    "name": "SubscribedContent-310093Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "finish-setup-nag",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Stop \"Let's finish setting up your device\"",
+  "description": "No more full-screen prompts to sign up for Microsoft 365, OneDrive backup and Game Pass.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement",
+    "name": "ScoobeSystemSettingEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "feedback-requests",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Stop feedback requests",
+  "description": "Windows stops asking how it is doing.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Siuf\\Rules",
+    "name": "NumberOfSIUFInPeriod",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "app-launch-tracking",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Stop tracking which apps are opened",
+  "description": "Windows stops recording app launches. The \"Most used\" list in Start stays empty.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "Start_TrackProgs",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "inking-typing",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Stop sending typing and handwriting samples",
+  "description": "Windows stops collecting typing and handwriting to improve recognition, and stops reading contacts for it.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\InputPersonalization",
+    "name": "RestrictImplicitInkCollection",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\InputPersonalization",
+    "name": "RestrictImplicitTextCollection",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore",
+    "name": "HarvestContacts",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "online-speech",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Turn off online speech recognition",
+  "description": "Voice typing and dictation use only this computer. Some voice features stop working.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy",
+    "name": "HasAccepted",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "cloud-search",
+  "group": "Privacy",
+  "admin": false,
+  "name": "Turn off search history and cloud results",
+  "description": "Start search stops showing OneDrive, Outlook and work account results, and stops keeping a search history.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+    "name": "IsMSACloudSearchEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+    "name": "IsAADCloudSearchEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+    "name": "IsDeviceSearchHistoryEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "hidden-files",
+  "group": "Interface",
+  "admin": false,
+  "name": "Show hidden files and folders",
+  "description": "File Explorer shows hidden files, such as the AppData folder. System files stay hidden.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "Hidden",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": "2"
+   }
+  ]
+ },
+ {
+  "id": "open-this-pc",
+  "group": "Interface",
+  "admin": false,
+  "name": "Open File Explorer to This PC",
+  "description": "File Explorer opens on the drives instead of Home or Quick access.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "LaunchTo",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "end-task-taskbar",
+  "group": "Interface",
+  "admin": false,
+  "name": "Add End task to the taskbar menu",
+  "description": "Right-clicking a taskbar button offers End task, to close a frozen program. Windows 11 23H2 and later.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings",
+    "name": "TaskbarEndTask",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "search-icon",
+  "group": "Interface",
+  "admin": false,
+  "name": "Show search as an icon on the taskbar",
+  "description": "Replaces the wide search box with a small icon, leaving more room for programs.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+    "name": "SearchboxTaskbarMode",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "hide-chat",
+  "group": "Interface",
+  "admin": false,
+  "name": "Hide the Chat button",
+  "description": "Removes the Teams Chat button from the Windows 11 taskbar.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "TaskbarMn",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "seconds-clock",
+  "group": "Interface",
+  "admin": false,
+  "name": "Show seconds in the taskbar clock",
+  "description": "The clock by the taskbar shows seconds.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "ShowSecondsInSystemClock",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "alttab-windows",
+  "group": "Interface",
+  "admin": false,
+  "name": "Alt+Tab shows windows only",
+  "description": "Alt+Tab stops listing each Edge tab as a separate window.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "MultiTaskingAltTabFilter",
+    "type": "REG_DWORD",
+    "on": "3",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "snap-suggestions",
+  "group": "Interface",
+  "admin": false,
+  "name": "Turn off Snap suggestions",
+  "description": "Snapping a window to one side no longer offers other windows to fill the rest.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "SnapAssist",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "sticky-keys-prompt",
+  "group": "Interface",
+  "admin": false,
+  "name": "Stop the Sticky Keys prompt",
+  "description": "Pressing Shift five times no longer asks to turn on Sticky Keys. Sticky Keys itself still works from Settings.",
+  "entries": [
+   {
+    "path": "HKCU\\Control Panel\\Accessibility\\StickyKeys",
+    "name": "Flags",
+    "type": "REG_SZ",
+    "on": "506",
+    "off": "510"
+   }
+  ]
+ },
+ {
+  "id": "compact-explorer",
+  "group": "Interface",
+  "admin": false,
+  "name": "Use compact spacing in File Explorer",
+  "description": "Fits more files on screen, as in Windows 10.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+    "name": "UseCompactMode",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "full-path-title",
+  "group": "Interface",
+  "admin": false,
+  "name": "Show the full folder path in File Explorer",
+  "description": "The title of each File Explorer window shows the full path of the folder.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState",
+    "name": "FullPath",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "quick-access-recent",
+  "group": "Interface",
+  "admin": false,
+  "name": "Hide recent files in File Explorer",
+  "description": "Home and Quick access stop listing recently opened files and frequent folders.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+    "name": "ShowRecent",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   },
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+    "name": "ShowFrequent",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "verbose-status",
+  "group": "Interface",
+  "admin": true,
+  "name": "Show detailed messages at start-up and shut-down",
+  "description": "Instead of \"Please wait\", Windows says what it is doing, which helps find what holds up a slow start.",
+  "entries": [
+   {
+    "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "name": "VerboseStatus",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "transparency-off",
+  "group": "Performance",
+  "admin": false,
+  "name": "Turn off transparency effects",
+  "description": "The taskbar, Start and windows are solid instead of see-through. Helps slower graphics.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+    "name": "EnableTransparency",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "window-animations-off",
+  "group": "Performance",
+  "admin": false,
+  "needsSignOut": true,
+  "name": "Turn off window animations",
+  "description": "Windows open and minimise straight away instead of sliding.",
+  "entries": [
+   {
+    "path": "HKCU\\Control Panel\\Desktop\\WindowMetrics",
+    "name": "MinAnimate",
+    "type": "REG_SZ",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "fast-startup-off",
+  "group": "Power",
+  "admin": true,
+  "name": "Turn off Fast Startup",
+  "description": "Shut down really shuts down, so drivers and updates load fresh. Fixes many \"only works after a restart\" problems, and is needed when another system is installed alongside Windows. Starting from off takes a few seconds longer.",
+  "entries": [
+   {
+    "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power",
+    "name": "HiberbootEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "high-performance-plan",
+  "group": "Power",
+  "admin": true,
+  "name": "Use the High performance power plan",
+  "description": "Keeps the processor ready at full speed. For desktops; laptops use more battery, and many newer laptops only offer Balanced (then this cannot be turned on). Turning it off goes back to Balanced.",
+  "detectOnly": true,
+  "entries": [
+   {
+    "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes",
+    "name": "ActivePowerScheme",
+    "type": "REG_SZ",
+    "on": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+    "off": "381b4222-f694-41f0-9685-ff5bb260df2e"
+   }
+  ],
+  "applyCmd": [
+   "powercfg.exe",
+   "/setactive",
+   "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+  ],
+  "revertCmd": [
+   "powercfg.exe",
+   "/setactive",
+   "381b4222-f694-41f0-9685-ff5bb260df2e"
+  ]
+ },
+ {
+  "id": "update-restart-notify",
+  "group": "Updates",
+  "admin": true,
+  "name": "Say when an update needs a restart",
+  "description": "Windows shows a notice when an update is waiting for a restart, instead of restarting quietly overnight.",
+  "entries": [
+   {
+    "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings",
+    "name": "RestartNotificationsAllowed2",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "driver-updates-off",
+  "group": "Updates",
+  "admin": true,
+  "name": "Stop Windows Update installing drivers",
+  "description": "For when Windows Update keeps replacing a driver that worked (often printers and graphics). Get drivers from the maker instead, on the Updates screen.",
+  "entries": [
+   {
+    "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate",
+    "name": "ExcludeWUDriversInQualityUpdate",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "delivery-p2p-off",
+  "group": "Updates",
+  "admin": true,
+  "name": "Stop sharing updates with other computers",
+  "description": "Windows downloads updates only from Microsoft and stops uploading them to other computers. Helps slow or metered internet.",
+  "entries": [
+   {
+    "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization",
+    "name": "DODownloadMode",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "game-mode-on",
+  "group": "Gaming",
+  "admin": false,
+  "name": "Turn on Game Mode",
+  "description": "Windows gives games priority and holds back updates and notifications while one is running.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\GameBar",
+    "name": "AutoGameModeEnabled",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "game-capture-off",
+  "group": "Gaming",
+  "admin": false,
+  "name": "Turn off Game Bar background recording",
+  "description": "Stops Windows recording gameplay in the background, which costs some speed in games.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+    "name": "AppCaptureEnabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": null
+   },
+   {
+    "path": "HKCU\\System\\GameConfigStore",
+    "name": "GameDVR_Enabled",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
+ },
+ {
+  "id": "gpu-scheduling",
+  "group": "Gaming",
+  "admin": true,
+  "name": "Turn on hardware-accelerated GPU scheduling",
+  "description": "Lets the graphics card manage its own memory, which helps some games. Needs a recent graphics card and driver; takes effect after a restart.",
+  "entries": [
+   {
+    "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+    "name": "HwSchMode",
+    "type": "REG_DWORD",
+    "on": "2",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "mouse-acceleration-off",
+  "group": "Gaming",
+  "admin": false,
+  "needsSignOut": true,
+  "name": "Turn off mouse acceleration",
+  "description": "The pointer moves the same distance however fast the mouse moves (\"Enhance pointer precision\" off). Preferred for games.",
+  "entries": [
+   {
+    "path": "HKCU\\Control Panel\\Mouse",
+    "name": "MouseSpeed",
+    "type": "REG_SZ",
+    "on": "0",
+    "off": "1"
+   },
+   {
+    "path": "HKCU\\Control Panel\\Mouse",
+    "name": "MouseThreshold1",
+    "type": "REG_SZ",
+    "on": "0",
+    "off": "6"
+   },
+   {
+    "path": "HKCU\\Control Panel\\Mouse",
+    "name": "MouseThreshold2",
+    "type": "REG_SZ",
+    "on": "0",
+    "off": "10"
+   }
+  ]
+ },
+ {
+  "id": "diagtrack-off",
+  "group": "Services",
+  "admin": true,
+  "name": "Turn off the telemetry service",
+  "description": "Stops the Connected User Experiences and Telemetry service from starting. Nothing for security or updates depends on it. Takes effect after a restart.",
+  "entries": [
+   {
+    "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\DiagTrack",
+    "name": "Start",
+    "type": "REG_DWORD",
+    "on": "4",
+    "off": "2"
+   }
+  ]
+ },
+ {
+  "id": "pua-protection",
+  "group": "Security",
+  "admin": true,
+  "name": "Block potentially unwanted apps",
+  "description": "Microsoft Defender blocks adware bundles, toolbars and \"optimisers\" that come with free downloads.",
+  "entries": [
+   {
+    "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender",
+    "name": "PUAProtection",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": null
+   }
+  ]
+ },
+ {
+  "id": "autoplay-off",
+  "group": "Security",
+  "admin": false,
+  "name": "Turn off AutoPlay",
+  "description": "Plugging in a USB stick, phone or disc no longer opens or runs anything by itself.",
+  "entries": [
+   {
+    "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\AutoplayHandlers",
+    "name": "DisableAutoplay",
+    "type": "REG_DWORD",
+    "on": "1",
+    "off": "0"
+   }
+  ]
+ },
+ {
+  "id": "remote-assistance-off",
+  "group": "Security",
+  "admin": true,
+  "name": "Turn off Remote Assistance invitations",
+  "description": "Stops the old Windows Remote Assistance accepting invitations, a door fake support callers use. Quick Assist and remote programs are not affected.",
+  "entries": [
+   {
+    "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Remote Assistance",
+    "name": "fAllowToGetHelp",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
  }
 ]

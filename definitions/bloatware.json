@@ -1,0 +1,492 @@
+{
+ "note": "Preinstalled apps the Remove preinstalled apps screen offers (src/engine/debloat.ts). Only apps matched here are ever shown; anything matching protected is never shown or removed, nor is any app Windows marks as part of the system. match is the package name, with * for any text. junk apps are ticked for the technician. store is the Microsoft Store product ID used to reinstall the app. gone marks apps Microsoft no longer offers: the screen says they cannot be installed again. Every store ID is looked up in the Store by CI (winsuite-real).",
+ "protected": [
+  "Microsoft.WindowsStore",
+  "Microsoft.StorePurchaseApp",
+  "Microsoft.DesktopAppInstaller",
+  "Microsoft.Services.Store.Engagement",
+  "Microsoft.MicrosoftEdge*",
+  "Microsoft.Edge*",
+  "MicrosoftEdge*",
+  "Microsoft.SecHealthUI",
+  "Microsoft.Windows.SecHealthUI",
+  "Microsoft.VCLibs*",
+  "Microsoft.NET.*",
+  "Microsoft.UI.Xaml*",
+  "Microsoft.WindowsAppRuntime*",
+  "MicrosoftCorporationII.WinAppRuntime*",
+  "Microsoft.DirectXRuntime",
+  "Microsoft.*Extension",
+  "Microsoft.*Extensions",
+  "Microsoft.*ImageExtension*",
+  "Microsoft.*VideoExtension*",
+  "Microsoft.AAD.BrokerPlugin",
+  "Microsoft.AccountsControl",
+  "Microsoft.LockApp",
+  "Microsoft.Win32WebViewHost",
+  "Microsoft.CredDialogHost",
+  "Microsoft.ECApp",
+  "Microsoft.BioEnrollment",
+  "Microsoft.XboxIdentityProvider",
+  "Microsoft.Xbox.TCUI",
+  "Microsoft.Windows.Photos",
+  "Microsoft.Paint",
+  "Microsoft.ScreenSketch",
+  "Microsoft.WindowsNotepad",
+  "Microsoft.WindowsTerminal",
+  "Microsoft.OneDriveSync",
+  "Microsoft.LanguageExperiencePack*",
+  "Microsoft.WidgetsPlatformRuntime",
+  "Microsoft.StartExperiencesApp",
+  "Microsoft.ApplicationCompatibilityEnhancements",
+  "Microsoft.Windows.ShellExperienceHost",
+  "Microsoft.Windows.StartMenuExperienceHost",
+  "Microsoft.Windows.Search",
+  "MicrosoftWindows.Client.*",
+  "windows.immersivecontrolpanel",
+  "Microsoft.Winget.*"
+ ],
+ "apps": [
+  {
+   "match": "Microsoft.BingNews",
+   "name": "Microsoft News",
+   "junk": true,
+   "store": "9WZDNCRFHVFW"
+  },
+  {
+   "match": "Microsoft.BingFinance",
+   "name": "Money",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.BingSports",
+   "name": "Sports",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.BingTravel",
+   "name": "Travel",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.BingFoodAndDrink",
+   "name": "Food & Drink",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.BingHealthAndFitness",
+   "name": "Health & Fitness",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.BingSearch",
+   "name": "Bing search app",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.Getstarted",
+   "name": "Tips",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.WindowsFeedbackHub",
+   "name": "Feedback Hub",
+   "junk": true,
+   "store": "9NBLGGH4R32N"
+  },
+  {
+   "match": "Microsoft.MixedReality.Portal",
+   "name": "Mixed Reality Portal",
+   "junk": true,
+   "store": "9NG1H8B3ZC7M"
+  },
+  {
+   "match": "Microsoft.Microsoft3DViewer",
+   "name": "3D Viewer",
+   "junk": true,
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
+  },
+  {
+   "match": "Microsoft.MSPaint",
+   "name": "Paint 3D",
+   "junk": true,
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
+  },
+  {
+   "match": "Microsoft.Print3D",
+   "name": "Print 3D",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.3DBuilder",
+   "name": "3D Builder",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.Messaging",
+   "name": "Messaging",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.OneConnect",
+   "name": "Mobile Plans",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.Wallet",
+   "name": "Wallet",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.SkypeApp",
+   "name": "Skype",
+   "junk": true,
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
+  },
+  {
+   "match": "Microsoft.PowerAutomateDesktop",
+   "name": "Power Automate",
+   "junk": true,
+   "store": "9NFTCH6J7FHV"
+  },
+  {
+   "match": "Microsoft.549981C3F5F10",
+   "name": "Cortana",
+   "junk": true,
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
+  },
+  {
+   "match": "Microsoft.Windows.DevHome",
+   "name": "Dev Home",
+   "junk": true,
+   "store": "9N8MHTPHNGVV"
+  },
+  {
+   "match": "Microsoft.XboxApp",
+   "name": "Xbox Console Companion",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.Office.Sway",
+   "name": "Sway",
+   "junk": true
+  },
+  {
+   "match": "*CandyCrush*",
+   "name": "Candy Crush games",
+   "junk": true
+  },
+  {
+   "match": "king.com.*",
+   "name": "King games",
+   "junk": true
+  },
+  {
+   "match": "*BubbleWitch*",
+   "name": "Bubble Witch",
+   "junk": true
+  },
+  {
+   "match": "*Asphalt*",
+   "name": "Asphalt",
+   "junk": true
+  },
+  {
+   "match": "*MarchofEmpires*",
+   "name": "March of Empires",
+   "junk": true
+  },
+  {
+   "match": "*RoyalRevolt*",
+   "name": "Royal Revolt",
+   "junk": true
+  },
+  {
+   "match": "*HiddenCity*",
+   "name": "Hidden City",
+   "junk": true
+  },
+  {
+   "match": "Microsoft.MicrosoftOfficeHub",
+   "name": "Microsoft 365 app (Office hub)",
+   "junk": false,
+   "store": "9WZDNCRD29V9",
+   "note": "Opens Office apps and recent files. Keep it if the customer has Microsoft 365."
+  },
+  {
+   "match": "Microsoft.People",
+   "name": "People",
+   "junk": false,
+   "note": "Mail and Calendar on Windows 10 use it for contacts."
+  },
+  {
+   "match": "MicrosoftTeams",
+   "name": "Microsoft Teams (personal chat)",
+   "junk": false,
+   "note": "The free personal version of Teams. Keep it if the customer chats or calls with it."
+  },
+  {
+   "match": "*Disney*",
+   "name": "Disney+",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*TikTok*",
+   "name": "TikTok",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Facebook*",
+   "name": "Facebook or Messenger",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Instagram*",
+   "name": "Instagram",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Twitter*",
+   "name": "X (Twitter)",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*LinkedIn*",
+   "name": "LinkedIn",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*AdobePhotoshopExpress*",
+   "name": "Photoshop Express",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Duolingo*",
+   "name": "Duolingo",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*PandoraMedia*",
+   "name": "Pandora",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Hulu*",
+   "name": "Hulu",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Flipboard*",
+   "name": "Flipboard",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Shazam*",
+   "name": "Shazam",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "Amazon.com.Amazon",
+   "name": "Amazon",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Booking*",
+   "name": "Booking.com",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*ExpressVPN*",
+   "name": "ExpressVPN",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "*Picsart*",
+   "name": "Picsart",
+   "junk": false,
+   "note": "Often a shortcut the computer maker added, but people also install it on purpose. Ask first."
+  },
+  {
+   "match": "MSTeams",
+   "name": "Microsoft Teams (work or school)",
+   "junk": false,
+   "note": "Used by businesses and schools for meetings."
+  },
+  {
+   "match": "Microsoft.ZuneVideo",
+   "name": "Movies & TV",
+   "junk": false,
+   "store": "9WZDNCRFJ3P2"
+  },
+  {
+   "match": "Microsoft.ZuneMusic",
+   "name": "Media Player",
+   "junk": false,
+   "store": "9WZDNCRFJ3PT",
+   "note": "Windows 11 plays music and videos with it."
+  },
+  {
+   "match": "Microsoft.BingWeather",
+   "name": "Weather",
+   "junk": false,
+   "store": "9WZDNCRFJ3Q2"
+  },
+  {
+   "match": "Microsoft.MicrosoftSolitaireCollection",
+   "name": "Solitaire",
+   "junk": false
+  },
+  {
+   "match": "Microsoft.WindowsMaps",
+   "name": "Maps",
+   "junk": false,
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
+  },
+  {
+   "match": "Microsoft.YourPhone",
+   "name": "Phone Link",
+   "junk": false,
+   "store": "9NMPJ99VJBWV",
+   "note": "Connects an Android phone or iPhone to the computer."
+  },
+  {
+   "match": "Microsoft.Todos",
+   "name": "Microsoft To Do",
+   "junk": false,
+   "store": "9NBLGGH5R558"
+  },
+  {
+   "match": "Clipchamp.Clipchamp",
+   "name": "Clipchamp video editor",
+   "junk": false,
+   "store": "9P1J8S7CCWWT"
+  },
+  {
+   "match": "MicrosoftCorporationII.MicrosoftFamily",
+   "name": "Microsoft Family",
+   "junk": false,
+   "store": "9PDJDJS743XF",
+   "note": "Parental controls."
+  },
+  {
+   "match": "Microsoft.OutlookForWindows",
+   "name": "Outlook (new)",
+   "junk": false,
+   "store": "9NRX63209R7B"
+  },
+  {
+   "match": "microsoft.windowscommunicationsapps",
+   "name": "Mail and Calendar",
+   "junk": false,
+   "store": "9WZDNCRFHVQM"
+  },
+  {
+   "match": "MicrosoftCorporationII.QuickAssist",
+   "name": "Quick Assist",
+   "junk": false,
+   "store": "9P7BP5VNWKX5",
+   "note": "Remote help built into Windows. Fake support callers ask people to open it; remove it if the customer never uses remote help."
+  },
+  {
+   "match": "Microsoft.WindowsAlarms",
+   "name": "Clock and alarms",
+   "junk": false,
+   "store": "9WZDNCRFJ3PR"
+  },
+  {
+   "match": "Microsoft.WindowsSoundRecorder",
+   "name": "Sound Recorder",
+   "junk": false,
+   "store": "9WZDNCRFHWKN"
+  },
+  {
+   "match": "Microsoft.GamingApp",
+   "name": "Xbox app",
+   "junk": false,
+   "store": "9MV0B5HZVK9Z",
+   "note": "Needed for PC Game Pass."
+  },
+  {
+   "match": "Microsoft.XboxGamingOverlay",
+   "name": "Game Bar",
+   "junk": false,
+   "store": "9NZKPSTSNW4P"
+  },
+  {
+   "match": "Microsoft.Copilot",
+   "name": "Copilot",
+   "junk": false,
+   "store": "9NHT9RB2F4HD"
+  },
+  {
+   "match": "Microsoft.WindowsCamera",
+   "name": "Camera",
+   "junk": false,
+   "store": "9WZDNCRFJBBG"
+  },
+  {
+   "match": "Microsoft.WindowsCalculator",
+   "name": "Calculator",
+   "junk": false,
+   "store": "9WZDNCRFHVN5"
+  },
+  {
+   "match": "Microsoft.GetHelp",
+   "name": "Get Help",
+   "junk": false,
+   "store": "9PKDZBMV1H3T"
+  },
+  {
+   "match": "*Spotify*",
+   "name": "Spotify",
+   "junk": false,
+   "store": "9NCBCSZSJRSB"
+  },
+  {
+   "match": "*Netflix*",
+   "name": "Netflix",
+   "junk": false
+  },
+  {
+   "match": "*PrimeVideo*",
+   "name": "Prime Video",
+   "junk": false
+  },
+  {
+   "match": "*WhatsApp*",
+   "name": "WhatsApp",
+   "junk": false
+  },
+  {
+   "match": "*Dropbox*",
+   "name": "Dropbox promotion",
+   "junk": false
+  },
+  {
+   "match": "*McAfee*",
+   "name": "McAfee",
+   "junk": false,
+   "note": "Leave it if the customer pays for McAfee."
+  }
+ ]
+}
