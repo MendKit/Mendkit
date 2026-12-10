@@ -434,13 +434,13 @@ function testOldKernels(defs: string, tmp: string): void {
   const a = run(env);
   const asked = a.removed.split(/\s+/).filter((w) => w.startsWith('linux-')).sort();
   const want = ['linux-headers-6.8.0-31', 'linux-headers-6.8.0-31-generic', 'linux-headers-6.8.0-40', 'linux-headers-6.8.0-40-generic', 'linux-image-6.8.0-31-generic', 'linux-image-6.8.0-40-generic', 'linux-modules-6.8.0-31-generic', 'linux-modules-6.8.0-40-generic'];
-  assert(asked.join() === want.join() && /purge -y/.test(a.removed) && !/autoremove/.test(a.removed), `apt was asked to remove: ${a.removed}`);
+  assert(asked.join() === want.join() && /purge -y/.test(a.removed) && !/autoremove/.test(a.removed), `apt was asked to remove: ${a.removed} (script said: ${a.out})`);
   assert(/Removed the old kernels 6\.8\.0-31-generic 6\.8\.0-40-generic\. Kept 6\.8\.0-45-generic \(running\) and 6\.8\.0-49-generic \(spare\)/.test(say(a.out, a.code ?? 1).message), `result does not name the kernels: ${say(a.out, a.code ?? 1).message}`);
   // Running the newest: the one before it is the spare.
   assert(parseKernelPlan(run({ ...env, FAKE_RUNNING: '6.8.0-49-generic' }, true).out).spare === '6.8.0-45-generic', 'the spare is not the newest kernel that is not running');
   // Something else would go with them: nothing is removed, and the result says why.
   const b = run({ ...env, FAKE_EXTRA: 'ubuntu-desktop' });
-  assert(!b.removed && b.code !== 0 && /would also remove ubuntu-desktop/.test(say(b.out, b.code ?? 1).message), `extra package guard: ${b.removed} / ${b.out}`);
+  assert(!b.removed && b.code !== 0 && /would also remove ubuntu-desktop$|would also remove ubuntu-desktop\./.test(say(b.out, b.code ?? 1).message), `extra package guard: ${b.removed} / ${b.out}`);
   // Only the running kernel and one other: nothing to remove.
   fs.writeFileSync(dpkg, [...k('45'), ...k('49')].join('\n') + '\n');
   const c = run(env);
@@ -463,7 +463,7 @@ function testOldKernels(defs: string, tmp: string): void {
   assert(fp.running === '6.11.4-201.fc40.x86_64' && fp.spare === '6.11.5-300.fc40.x86_64' && fp.old.join() === '6.10.3-200.fc40.x86_64', `dnf kernel plan: ${JSON.stringify(fp)}`);
   const g = run(fenv);
   const gone = g.removed.split(/\s+/).filter((w) => /^kernel/.test(w)).sort();
-  assert(gone.join() === ['kernel-6.10.3-200.fc40.x86_64', 'kernel-core-6.10.3-200.fc40.x86_64', 'kernel-modules-6.10.3-200.fc40.x86_64', 'kernel-modules-core-6.10.3-200.fc40.x86_64'].join() && /clean_requirements_on_remove=False/.test(g.removed), `dnf was asked to remove: ${g.removed}`);
+  assert(gone.join() === ['kernel-6.10.3-200.fc40.x86_64', 'kernel-core-6.10.3-200.fc40.x86_64', 'kernel-modules-6.10.3-200.fc40.x86_64', 'kernel-modules-core-6.10.3-200.fc40.x86_64'].join() && /clean_requirements_on_remove=False/.test(g.removed), `dnf was asked to remove: ${g.removed} (script said: ${g.out})`);
   const h = run({ ...fenv, FAKE_NEEDED: 'akmod-nvidia' });
   assert(!h.removed && /other packages need them/.test(say(h.out, h.code ?? 1).message), `rpm's check was ignored: ${h.removed}`);
   // A debug kernel's "+debug" ending is not a different version.
@@ -618,6 +618,9 @@ function testWindowsLanguages(defs: string): void {
     // A network whose name looks like a percentage is not taken for the signal.
     assert(say(id, pre + netsh('Señal                 ', '88%', '50%')).message.includes('88%'), `${id}: a network named "50%" was read as the signal`);
   }
+
+  // No Wi-Fi at all (netsh fails): still said plainly, as before.
+  assert(say('wifi-signal', 'Der WLAN-AutoKonfigurationsdienst (wlansvc) wird nicht ausgeführt.\r\nWIFI_API_UNAVAILABLE: 1062\n', 'failed').message === 'This computer has no Wi-Fi, or it is turned off.', 'a computer without Wi-Fi is not told plainly');
 
   // System file check: the CBS log's markers decide, whatever language sfc printed in.
   const sfcGerman = 'Systemsuche wird gestartet. Dieser Vorgang kann einige Zeit dauern.\r\nDer Windows-Ressourcenschutz hat beschädigte Dateien gefunden und diese erfolgreich repariert.\r\n';

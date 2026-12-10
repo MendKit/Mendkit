@@ -300,6 +300,8 @@ async function main() {
     if (!/PING_LOSS: 0%/.test(ping.out) || !/PING_AVG_MS: \d+/.test(ping.out)) throw new Error(`ping of this machine: ${ping.out}`);
     const wifi = await ps(script('wifi-signal'));
     if (!/WIFI_SIGNAL: \d+|WIFI_API_UNAVAILABLE/.test(wifi.out) || /WIFI_API_ERROR/.test(wifi.out)) throw new Error(`the Wi-Fi API part did not run: ${wifi.out.slice(-600)}`);
+    // This machine has no Wi-Fi: netsh fails, and the step must say so rather than "details were read".
+    if (/WIFI_API_UNAVAILABLE/.test(wifi.out) && wifi.code === 0) throw new Error(`a computer without Wi-Fi is reported as fine: ${wifi.out.slice(-300)}`);
     console.log(`ping and Wi-Fi: ping read from .NET (${/PING_AVG_MS: \d+/.exec(ping.out)?.[0]}); Wi-Fi API: ${/WIFI_\w+: .*/.exec(wifi.out)?.[0]}`);
 
     const http = require('http');

@@ -37,7 +37,7 @@ export const OLD_KERNELS_SCRIPT = [
   "  pkgs=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | while read -r p; do for v in $old; do a=${v%-*}; case \"$p\" in *-\"$v\") echo \"$p\" ;; *-\"$a\"|*-\"$a\"-common) k=1; for x in $run $spare; do [ \"${x%-*}\" = \"$a\" ] && k=0; done; [ $k = 1 ] && echo \"$p\" ;; esac; done; done | sort -u)",
   '  [ -n "$pkgs" ] || { echo "KERNELS_NOT_REMOVED: their packages could not be found"; exit 1; }',
   '  sim=$(LC_ALL=C apt-get -s purge $pkgs 2>&1) || { echo "$sim"; echo "KERNELS_NOT_REMOVED: apt would not remove them as asked (the log has its message)"; exit 1; }',
-  "  extra=$(printf '%s\\n' \"$sim\" | awk '/^(Purg|Remv) /{print $2}' | grep -vxF \"$pkgs\")",
+  "  extra=$(printf '%s\\n' \"$sim\" | awk -v want=\"$(echo $pkgs)\" 'BEGIN { n = split(want, w, \" \"); for (i = 1; i <= n; i++) ok[w[i]] = 1 } /^(Purg|Remv) / { if (!($2 in ok)) print $2 }')",
   '  [ -z "$extra" ] || { echo "KERNELS_NOT_REMOVED: removing them would also remove $(echo $extra)"; exit 1; }',
   '  DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs || exit $?',
   'else',
