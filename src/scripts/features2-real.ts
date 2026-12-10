@@ -122,14 +122,18 @@ export async function features2Real(o: RealOptions): Promise<void> {
         const f = find(await scan(), (x) => x.id === 'hosts:other' && x.items.some((i) => i.includes('mendkit-hijack-test')));
         if (f?.ticked) fail('a hosts line for a name that is not a well-known site was ticked for removal');
         // Adware marks the hosts file hidden, system and read-only so it cannot be cleaned: fixed and put back anyway, marks kept.
-        const attrib = (a: string) => spawnSync('attrib.exe', [a, hostsFile], { encoding: 'utf8' });
+        // One attrib call for all three: attrib will not change a hidden or system file unless told both together.
+        const attrib = (...a: string[]) => spawnSync('attrib.exe', [...a, hostsFile], { encoding: 'utf8' });
         const marks = () => (spawnSync('attrib.exe', [hostsFile], { encoding: 'utf8' }).stdout ?? '').slice(0, 12);
-        if (process.platform === 'win32') for (const a of ['+h', '+s', '+r']) attrib(a);
+        if (process.platform === 'win32') {
+          attrib('+h', '+s', '+r');
+          if (!/R/.test(marks()) || !/S/.test(marks()) || !/H/.test(marks())) fail(`could not mark the hosts file hidden, system and read-only for the test: "${marks()}"`);
+        }
         try {
           await roundTrip('hosts file', f, () => hasLine(/^# Taken out by MendKit [\d-]+: 203\.0\.113\.77 www\.mendkit-hijack-test/m), () => hasLine(/^203\.0\.113\.77 www\.mendkit-hijack-test/m) && !hasLine(/Taken out by MendKit/));
           if (process.platform === 'win32' && !/R/.test(marks()) || process.platform === 'win32' && !/S/.test(marks()) || process.platform === 'win32' && !/H/.test(marks())) fail(`the hosts file lost its hidden, system or read-only mark: "${marks()}"`);
         } finally {
-          if (process.platform === 'win32') for (const a of ['-r', '-s', '-h']) attrib(a);
+          if (process.platform === 'win32') attrib('-h', '-s', '-r');
         }
       } finally {
         write(original);
