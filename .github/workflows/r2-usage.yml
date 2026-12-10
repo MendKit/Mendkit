@@ -1,0 +1,31 @@
+name: Release bucket usage (read-only)
+# Lists what the R2 release bucket holds and how much space it uses. Changes nothing.
+on:
+  push:
+    branches: [agent/r2-check]
+  workflow_dispatch:
+jobs:
+  usage:
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - name: List the bucket
+        run: |
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 ls "s3://$R2_BUCKET" --recursive --summarize --endpoint-url "$endpoint" > list.txt
+          tail -3 list.txt
+          echo "---- largest 40"
+          sort -k3 -n -r list.txt | head -40
+          echo "---- by version"
+          grep -oE '[0-9]+\.[0-9]+\.[0-9]+' list.txt | sort -V | uniq -c
+          echo "---- by folder"
+          awk 'NF>=4{split($4,p,"/"); f=(index($4,"/")?p[1]"/":"(top)"); s[f]+=$3} END{for(k in s) printf "%12.1f MB  %s\n", s[k]/1048576, k}' list.txt | sort -n -r
+          echo "---- all"
+          cat list.txt
