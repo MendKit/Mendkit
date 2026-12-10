@@ -8,6 +8,20 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Dashboard: cards fill in, drive health appears, "Health over time" shows after the first day.
 - [ ] Fix my computer: runs to the end; results screen reads sensibly; report saved under Reports.
 - [ ] Check-in: fill the form, Check in and measure speed, Measure after, Print (sheet has both scores, no branding).
+- [ ] Job: on a computer with at least two accounts and a large Documents folder, Take the snapshot. Delete one
+      file, move one to another folder, create an account and turn the firewall off. Run the hand-back checks:
+      the deleted file and the new account are listed as problems, the moved file as moved, the firewall as a
+      problem. Undo the changes and run again until only OK and Note lines are left.
+- [ ] Job report: write "password: 1234" in a note: a red warning names the box and Save the report asks first.
+      Remove it, Save the report (PDF) to a name that is already there: refused, nothing replaced. Save to a new
+      name and Print: shop heading, notes, speed before and after, checks and ticks are there; no technician
+      instructions in the checks; nothing from inside the customer's files.
+- [ ] Before and after (simple mode): Undo Center, Take a snapshot, delete a test file, Compare with now; the
+      file is listed. Delete the snapshot asks first.
+- [ ] Check a copy: back up Documents to a USB stick, then check Documents against files/documents on the
+      stick: every file is in the copy. Edit one copy keeping its size, delete another: both are found. Run it
+      again with contents ticked and pull the USB stick out part-way: it stops and says the drive stopped
+      answering, and lists nothing as missing.
 - [ ] Browser cleanup: with Chrome or Edge closed, remove a test extension and a notification site; open the
       browser and confirm both are gone; Undo Center puts the settings back.
 - [ ] Recover deleted files: on a USB stick, delete a photo, search the stick saving to another drive, and open

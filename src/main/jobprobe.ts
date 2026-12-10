@@ -4,18 +4,22 @@ import * as os from 'os';
 import * as path from 'path';
 import { onPath } from '../engine/catalog';
 import { HandbackFacts } from '../engine/handback';
-import { MachineSnapshot } from '../engine/snapshot';
-import { powershellScript } from './system';
+import { Cancelled, FileList, FolderSpec, MachineSnapshot, walkFolders } from '../engine/snapshot';
+import { gatherFacts } from './advisor';
+import { psList } from './hijackprobe';
+import { friendlyOsName, powershellScript } from './system';
 
 /**
  * Reads what the job screen compares (src/main/job.ts): programs, accounts, printers, devices with a
- * problem and security settings, and the things a technician forgets before hand-back. Read-only. Kept
- * apart from Electron so the real-machine checks can run it with plain Node.
+ * problem and security settings, the customer's folders (file names and sizes, never their contents), and
+ * the things a technician forgets before hand-back. Read-only. Kept apart from Electron so the
+ * real-machine checks can run it with plain Node. Nothing here reads a password: automatic sign-in is
+ * read as on or off, never the password Windows or macOS keeps for it.
  */
 
 const win = process.platform === 'win32';
 const mac = process.platform === 'darwin';
-const arr = (x: unknown): string[] => (Array.isArray(x) ? x : x === null || x === undefined || x === '' ? [] : [x]).map((v) => String(v).trim()).filter(Boolean);
+const arr = (x: unknown): string[] => psList(x === '' ? null : x).map((v) => String(v).trim()).filter(Boolean);
 const bool = (x: unknown): boolean | null => (typeof x === 'boolean' ? x : null);
 const sh = (cmd: string, timeout = 20000): Promise<{ ok: boolean; out: string }> =>
   new Promise((resolve) => execFile('sh', ['-c', cmd], { timeout, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }, (err, out) => resolve({ ok: !err, out: String(out ?? '').trim() })));
@@ -61,13 +65,16 @@ if ($av.Count) { $avOn=[bool](@($av | Where-Object { (([int]$_.productState -shr
 $fw=@(Get-NetFirewallProfile)
 $fwOn=$null
 if ($fw.Count) { $fwOn=-not [bool](@($fw | Where-Object { [string]$_.Enabled -ne 'True' }).Count) }
-$b=(New-Object -ComObject Shell.Application).NameSpace($env:SystemDrive).Self.ExtendedProperty('System.Volume.BitLockerProtection')
+# BitLocker state of the Windows drive, readable without administrator rights: 1 on, 2 off, 3 encrypting,
+# 4 decrypting, 5 on with protection paused, 6 on and locked (the same codes src/engine/encryption.ts reads).
+$b=[int](New-Object -ComObject Shell.Application).NameSpace("$env:SystemDrive\\").Self.ExtendedProperty('System.Volume.BitLockerProtection')
 $enc=$null
-if ($b -in 1,3,5) { $enc=$true } elseif ($b -in 2,4,6) { $enc=$false }
+if ($b -in 1,3,5,6) { $enc=$true } elseif ($b -in 2,4) { $enc=$false }
 $lic=Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" | Select-Object -First 1
 $act=$null
 if ($lic) { $act=([int]$lic.LicenseStatus -eq 1) }
-$auto=([string](Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon').AutoAdminLogon -eq '1')
+# Only whether automatic sign-in is on. The password Windows keeps for it (DefaultPassword) is never read.
+$auto=([string](Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' -Name AutoAdminLogon).AutoAdminLogon -eq '1')
 [pscustomobject]@{ apps=$apps; accounts=$accounts; admins=$admins; printers=$printers; devices=$devices; antivirus=$avOn; firewall=$fwOn; encryption=$enc; activated=$act; autoLogin=$auto } | ConvertTo-Json -Depth 3 -Compress
 `;
 
@@ -79,7 +86,9 @@ $pend=(Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component
 $pause=[string](Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings').PauseUpdatesExpiryTime
 $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $safe=([string](Get-CimInstance Win32_ComputerSystem).BootupState -match 'Fail-safe')
+$q=[int](New-Object -ComObject Shell.Application).NameSpace("$env:SystemDrive\\").Self.ExtendedProperty('System.Volume.BitLockerProtection')
 $susp=$null
+if ($q -in 0,1,2,3,4,6) { $susp=$false } elseif ($q -eq 5) { $susp=$true }
 if ($admin) {
   $bcd=(& bcdedit.exe /enum '{current}') -join [Environment]::NewLine
   if ($bcd -match '(?m)^safeboot\\s') { $safe=$true }
@@ -279,3 +288,87 @@ export async function handbackFacts(since: string): Promise<Pick<HandbackFacts, 
   return out;
 }
 
+// ---------- The customer's folders and the whole snapshot ----------
+
+const OTHER_USER_SKIP = /^(Public|Default|Default User|All Users|Shared|Guest|desktop\.ini|\.localized|lost\+found|WDAGUtilityAccount|defaultuser\d*)$/i;
+
+/**
+ * The customer's folders: `mine` (Desktop, Documents and so on of the account MendKit runs in, from the
+ * system), OneDrive on Windows, and the same folders of every other account this account can read.
+ */
+export function folderSpecs(mine: FolderSpec[], opts: { platform?: NodeJS.Platform; home?: string; usersRoot?: string; oneDrive?: string } = {}): FolderSpec[] {
+  const platform = opts.platform ?? process.platform;
+  const home = path.resolve(opts.home ?? os.homedir());
+  const specs: FolderSpec[] = [];
+  const isDir = (p: string) => {
+    try {
+      return fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  for (const m of mine) if (m.root && isDir(m.root) && path.resolve(m.root) !== home && !specs.some((x) => path.resolve(x.root) === path.resolve(m.root))) specs.push(m);
+  const od = opts.oneDrive ?? (platform === 'win32' ? process.env.OneDrive : undefined);
+  if (od && isDir(od) && !specs.some((x) => path.resolve(x.root) === path.resolve(od))) specs.push({ id: 'onedrive', label: 'OneDrive', root: od });
+  const usersRoot = opts.usersRoot ?? (platform === 'win32' ? path.join(process.env.SystemDrive || 'C:', '\\Users') : platform === 'darwin' ? '/Users' : '/home');
+  const subs: [string, string][] = [['Desktop', 'Desktop'], ['Documents', 'Documents'], ['Pictures', 'Pictures'], ['Music', 'Music'], platform === 'darwin' ? ['Movies', 'Movies'] : ['Videos', 'Videos'], ['Downloads', 'Downloads'], ...(platform === 'win32' ? [['OneDrive', 'OneDrive'] as [string, string]] : [])];
+  for (const name of readdir(usersRoot).sort()) {
+    if (OTHER_USER_SKIP.test(name)) continue;
+    const userHome = path.join(usersRoot, name);
+    if (path.resolve(userHome) === home) continue;
+    for (const [sub, label] of subs) {
+      const root = path.join(userHome, sub);
+      try {
+        if (!fs.statSync(root).isDirectory()) continue;
+        fs.readdirSync(root);
+        specs.push({ id: `${name}:${sub.toLowerCase()}`, label: `${name}: ${label}`, root });
+      } catch {
+        /* not there, or this account may not read it */
+      }
+    }
+  }
+  return specs;
+}
+
+/** Reads the computer: programs, settings, and the names and sizes of the files in the customer's folders. Changes nothing. */
+export async function snapshotMachine(opts: { specs: FolderSpec[]; scripts: string; cancelled?: () => boolean; onProgress?: (files: number, folder: string) => void; maxMs?: number; maxFiles?: number }): Promise<{ snap: MachineSnapshot; list: FileList }> {
+  const [facts, probe, list] = await Promise.all([gatherFacts(), probeMachine(opts.scripts), walkFolders(opts.specs, { cancelled: opts.cancelled, onProgress: opts.onProgress, maxMs: opts.maxMs, maxFiles: opts.maxFiles })]);
+  if (opts.cancelled?.()) throw new Cancelled();
+  let freeGb: number | null = null;
+  try {
+    const st = fs.statfsSync(win ? `${process.env.SystemDrive || 'C:'}\\` : '/');
+    freeGb = Math.round(((st.bavail * st.bsize) / 1024 ** 3) * 10) / 10;
+  } catch {
+    /* unknown */
+  }
+  let user = '';
+  try {
+    user = os.userInfo().username;
+  } catch {
+    /* no name for this account */
+  }
+  const snap: MachineSnapshot = {
+    at: new Date().toISOString(),
+    host: os.hostname(),
+    user,
+    os: friendlyOsName(),
+    ...probe,
+    freeGb,
+    driveHealthy: facts.driveHealthy,
+    batteryPercent: facts.batteryPercent !== null ? Math.round(facts.batteryPercent) : null,
+    folders: list.folders,
+    files: list.files.size,
+    partial: list.partial,
+  };
+  return { snap, list };
+}
+
+/** Free space on the system drive, as a percentage, or null. */
+export function freePercent(): number | null {
+  try {
+    const st = fs.statfsSync(win ? `${process.env.SystemDrive || 'C:'}\\` : '/');
+    return st.blocks ? (100 * st.bavail) / st.blocks : null;
+  } catch {
+    return null;
+  }
+}

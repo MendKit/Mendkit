@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { scriptsDir } from './paths';
 import { compareSpeed, SpeedMeasure, speedScore } from '../engine/speed';
+import { requireConfirmed } from '../engine/safety';
 
 /**
  * Check-in form and the before/after speed score. Check-ins are kept in the app's data folder on this
@@ -145,7 +146,9 @@ export function registerCheckIn(): void {
     write(list);
     return withScores([c])[0];
   });
-  ipcMain.handle('checkin-delete', (_e, id: string) => {
+  ipcMain.handle('checkin-delete', (_e, id: string, confirmed?: boolean) => {
+    // Deleting a check-in also deletes its job notes and snapshots: only after the screen's question.
+    requireConfirmed(confirmed, 'Deleting a check-in');
     write(read().filter((x) => x.id !== id));
     for (const f of checkinHooks.deleted) f(String(id));
   });

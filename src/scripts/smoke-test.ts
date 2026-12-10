@@ -26,6 +26,7 @@ import { bugHuntTests } from './bug-hunt-tests';
 import { testFailures } from './failures-test';
 import { runSafetyChecks } from './safety-check';
 import { features2Tests } from './features2-test';
+import { jobsTests } from './jobs-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -967,6 +968,7 @@ async function main(): Promise<void> {
   }
   await bugHuntTests(path.join(__dirname, '..', '..', 'definitions'), fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-bugs-')));
   await features2Tests(path.join(__dirname, '..', '..'));
+  await jobsTests(path.join(__dirname, '..', '..'));
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

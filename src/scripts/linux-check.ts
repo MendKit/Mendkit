@@ -28,6 +28,7 @@ import { Engine, installedListCommands, installedTools, toolCheckCommand, toolCo
 import { CommandDef, PackageManager, ToolDef } from '../engine/types';
 import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED } from './real-lib';
 import { features2Real, sudoShell } from './features2-real';
+import { jobsReal } from './jobs-real';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const isRoot = process.getuid?.() === 0;
@@ -218,5 +219,7 @@ async function main() {
 
   // Hijacked settings, drive encryption and the new build check, with the hosts and launcher fixes run for real.
   await features2Real({ root: path.join(defs, '..'), elevated: isRoot, privileged: sudoShell(), change: mayInstall });
+  // Before and after, the hand-back checks and Check a copy, read and compared on this distribution.
+  await jobsReal({ root: path.join(defs, '..') });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

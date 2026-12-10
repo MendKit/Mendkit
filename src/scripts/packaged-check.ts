@@ -196,7 +196,7 @@ async function main() {
       'settings', 'systemInfo', 'specs', 'temps', 'systemDrives', 'symptoms', 'guides', 'updateCategories', 'scheduleStatus', 'history', 'changes', 'reports', 'profiles', 'tweaks',
       'selfUpdateState', 'helpInfo', 'checkinList', 'quarantineList', 'cacheInfo', 'isos', 'passwordGuides', 'permList', 'permNeedsSetup', 'toolsStatus', 'crashScan', 'browserScan',
       'remoteScan', 'healthHistory', 'healthHistoryNow', 'recoverInfo', 'phoneScan', 'usbInfo', 'reinstallInfo', 'backupPlan', 'migScan', 'wipeDrives', 'wipeFreeTargets', 'imageInfo',
-      'driverTools', 'usbDevices', 'online', 'advisor',
+      'driverTools', 'usbDevices', 'online', 'advisor', 'snapshotGet',
       ...(mac ? ['macStartupScan', 'macSpaceScan', 'macVolumes', 'appUpdatesChoose'] : ['linuxStartupScan', 'linuxSpaceScan', 'linuxEol', 'linuxBootInfo', 'linuxUpgradeCheck']),
     ];
     for (const fn of calls) {
@@ -249,6 +249,48 @@ async function main() {
       for (const id of ['hardware-errors', 'security-status']) {
         const s = await win.call<RunSummary>('runCommand', [id]);
         checkSummary(id, s, () => true);
+      }
+    }
+
+    section('Check-in job, hand-back checks and Check a copy through the app');
+    {
+      const ci = await win.call<{ id: string }>('checkinSave', [{ customer: { name: 'MendKit CI', phone: '', email: '' }, device: 'CI machine', problem: 'Test', accessories: 'Charger', condition: '', notes: '', backupOk: true }]);
+      const refuses = async (fn: string, args: unknown[]) => {
+        try {
+          await win.call(fn, args);
+          return false;
+        } catch {
+          return true;
+        }
+      };
+      try {
+        const t0 = Date.now();
+        const snap = await win.call<{ files: number; os: string; folders: { label: string; files: number; error?: string }[] }>('jobSnapshot', [ci.id, false], 10);
+        console.log(`  check-in snapshot (${Math.round((Date.now() - t0) / 1000)}s): ${snap.files} files in ${snap.folders.map((f) => `${f.label} ${f.error ?? f.files}`).join(', ')}; ${snap.os}`);
+        if (!snap.os || !Array.isArray(snap.folders)) fail(`the check-in snapshot is incomplete: ${JSON.stringify(snap).slice(0, 300)}`);
+        if (!(await refuses('jobSnapshot', [ci.id]))) fail('the check-in snapshot was replaced without the confirmation');
+        const back = await win.call<{ checks: { id: string; level: string; title: string; message: string; report?: string }[] }>('jobHandback', [ci.id], 10);
+        for (const c of back.checks) console.log(`    ${c.level.padEnd(9)} ${c.title}: ${c.message}`);
+        if (!back.checks.length || back.checks.some((c) => !c.report) || back.checks.some((c) => c.id === 'files-missing')) fail('the hand-back checks are empty, lack report wording, or found files missing on an unchanged machine');
+        const saved = await win.call<{ password: string[] }>('jobSave', [ci.id, { found: 'Customer password: hunter2', done: 'Cleaned up', parts: '', advice: '' }, { accessories: true }]);
+        if (saved.password.join() !== 'found') fail(`a password in the notes was not flagged: ${JSON.stringify(saved)}`);
+        const job = await win.call<{ record: { before?: unknown; checks?: unknown[]; ticks: Record<string, boolean> }; manual: unknown[] }>('jobGet', [ci.id]);
+        if (!job.record.before || !job.record.checks?.length || !job.manual.length || !job.record.ticks.accessories) fail('the job did not keep its snapshot, checks, tick list or ticks');
+        const a = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-cc-a-'));
+        const b = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-cc-b-'));
+        for (const [n, t] of [['one.txt', 'one'], ['Re\u0301sume\u0301.txt', 'cv'], ['two.txt', 'two']]) fs.writeFileSync(path.join(a, n), t);
+        fs.writeFileSync(path.join(b, 'one.txt'), 'one');
+        fs.writeFileSync(path.join(b, 'R\u00e9sum\u00e9.txt'), 'CV');
+        const cc = await win.call<{ level: string; headline: string; counts: { missing: number; contentDiffers: number; same: number } }>('copyCheck', [a, b, true], 5);
+        console.log(`  check a copy: ${cc.headline}`);
+        if (cc.level !== 'problem' || cc.counts.missing !== 1 || cc.counts.contentDiffers !== 1 || cc.counts.same !== 1) fail(`Check a copy gave the wrong result: ${JSON.stringify(cc)}`);
+        if (!(await refuses('copyCheck', [a, path.join(a, 'inside'), false]))) fail('Check a copy accepted a copy inside the original');
+        fs.rmSync(a, { recursive: true, force: true });
+        fs.rmSync(b, { recursive: true, force: true });
+      } finally {
+        if (!(await refuses('checkinDelete', [ci.id]))) fail('a check-in was deleted without the confirmation');
+        await win.call('checkinDelete', [ci.id, true]);
+        if (!(await refuses('jobGet', [ci.id]))) fail('the job is still there after its check-in was deleted');
       }
     }
 
