@@ -368,7 +368,7 @@ export class Engine extends EventEmitter {
           shell.stopCurrent();
         }, def.timeoutMinutes * 60000)
       : null;
-    const code = await shell.run(expandEnv(def.exec), def.args.map(expandEnv), write);
+    const code = await shell.run(expandEnv(def.exec), def.literalArgs ? def.args : def.args.map(expandEnv), write);
     if (timer) clearTimeout(timer);
     if (code === null) return null;
     const seconds = Math.round((Date.now() - t0) / 1000);
@@ -414,7 +414,7 @@ export class Engine extends EventEmitter {
       let child: ChildProcess;
       try {
         // No stdin: a tool that stops to ask a question gets end-of-file instead of waiting for ever.
-        child = spawn(expandEnv(def.exec), def.args.map(expandEnv), { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv(def.exec) });
+        child = spawn(expandEnv(def.exec), def.literalArgs ? def.args : def.args.map(expandEnv), { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv(def.exec) });
       } catch (err) {
         resolve(done('error', null, (err as Error).message));
         return;

@@ -231,7 +231,7 @@ export function parseHosts(text: string): HostsLine[] {
   return out;
 }
 
-const LOCAL_NAMES = /^(localhost|localhost\.localdomain|localhost4|localhost6|localhost4\.localdomain4|localhost6\.localdomain6|broadcasthost|local|ip6-localhost|ip6-loopback|ip6-localnet|ip6-mcastprefix|ip6-allnodes|ip6-allrouters|ip6-allhosts|host\.docker\.internal|gateway\.docker\.internal|kubernetes\.docker\.internal|wpad)$/i;
+const LOCAL_NAMES = /^(localhost|localhost\.localdomain|localhost4|localhost6|localhost4\.localdomain4|localhost6\.localdomain6|broadcasthost|local|ip6-localhost|ip6-loopback|ip6-localnet|ip6-mcastprefix|ip6-allnodes|ip6-allrouters|ip6-allhosts|host\.docker\.internal|gateway\.docker\.internal|kubernetes\.docker\.internal)$/i;
 const IPV6_MULTICAST = /^(ff0[0-9a-f]::|fe00::)/i;
 
 /** The fingerprint of a hosts file's text as read, kept with the fix so it only applies to that same text. */
@@ -255,6 +255,8 @@ export function hostsFindings(text: string, lists: HijackLists, opts: { file: st
       if (names.some((n) => underDomain(n, lists.securityDomains))) security.push(l);
       else blocked += names.filter((n) => n.includes('.')).length;
     } else if (names.some((n) => underDomain(n, known))) redirect.push(l);
+    // "wpad" on a server out on the internet hands every browser that looks for a proxy someone else's proxy.
+    else if (names.some((n) => /^wpad(\.|$)/i.test(n)) && !isLocalNetwork(l.ip)) redirect.push(l);
     else if (isLocalNetwork(l.ip)) localNet.push(l);
     // A company's own server, a developer's test site or a game server: set by hand as often as by adware.
     else other.push(l);
@@ -752,7 +754,9 @@ const NOT_MENDKIT_NOTE = { pattern: 'NOT_AS_MENDKIT_LEFT_IT', level: 'attention'
 const ROLLED_BACK_NOTE = { pattern: 'ROLLED_BACK', level: 'problem' as Level, message: 'Nothing was changed: one of the values could not be written, so MendKit put back the ones it had already written. The log has the reason.' };
 
 function def(id: string, name: string, cmd: Pick<CommandDef, 'exec' | 'args'>, admin: boolean, ok: string, problem: string): CommandDef {
-  return { id, name, description: name, ...cmd, admin, safety: { level: 'change', warn: name, undo: 'Undo Center, Hijacked settings put back.' }, typicalMinutes: 1, friendly: { title: name, ok, problem, notes: [CHANGED_NOTE, NOT_MENDKIT_NOTE, ROLLED_BACK_NOTE] } };
+  // Values read from the computer go in as they are: the engine would otherwise replace %windir% and the like
+  // with the folder, so a REG_EXPAND_SZ value would never match the scan and an undo would write it changed.
+  return { id, name, description: name, ...cmd, admin, literalArgs: true, safety: { level: 'change', warn: name, undo: 'Undo Center, Hijacked settings put back.' }, typicalMinutes: 1, friendly: { title: name, ok, problem, notes: [CHANGED_NOTE, NOT_MENDKIT_NOTE, ROLLED_BACK_NOTE] } };
 }
 
 /**

@@ -72,6 +72,8 @@ function ticking(lists: H.HijackLists): void {
   const other = hf.find((x) => x.id === 'hosts:other');
   must(other && other.level === 'attention' && !other.ticked && other.fix, 'a company name sent to its own server is ticked for removal');
   must(hf.find((x) => x.id === 'hosts:redirect')?.ticked, 'PayPal sent to another server is not ticked');
+  const wp = H.hostsFindings('203.0.113.9 wpad wpad.lan\n127.0.0.1 wpad\n192.168.1.2 wpad.corp.example\n', lists, { file: 'h', hostname: 'pc', admin: true });
+  must(wp.find((x) => x.id === 'hosts:redirect')?.items.join() === 'Line 1: 203.0.113.9 wpad wpad.lan' && wp.find((x) => x.id === 'hosts:redirect')?.ticked && wp.find((x) => x.id === 'hosts:local'), `wpad sent to a server on the internet is not a ticked problem: ${JSON.stringify(wp.map((x) => [x.id, x.items]))}`);
   const sf = base('win32');
   const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   sf.shortcuts = [
@@ -258,6 +260,26 @@ function guides(root: string): void {
   must(!/24 hours|Your devices/.test(g.get('phone-reset')!), 'the reset guide gives a way past factory reset protection Google does not document');
 }
 
+/** M8: values with %windir% reach the command as they are (the engine expands %NAME% in other commands' arguments). */
+async function literal(runOne: (s: CommandDef) => Promise<{ status: string }>, tmp: string): Promise<void> {
+  const out = path.join(tmp, 'literal.txt');
+  process.env.MK_REVIEW_VAR = 'expanded';
+  try {
+    const echo = (literalArgs: boolean): CommandDef => ({ id: 'echo', name: 'echo', description: '', exec: process.platform === 'win32' ? 'cmd.exe' : '/bin/sh', args: process.platform === 'win32' ? ['/d', '/c', `echo %MK_REVIEW_VAR%> "${out}"`] : ['-c', `echo '%MK_REVIEW_VAR%' > '${out}'`], admin: false, literalArgs });
+    await runOne(echo(false));
+    const plain = fs.readFileSync(out, 'utf8').trim();
+    if (process.platform !== 'win32') {
+      await runOne(echo(true));
+      must(plain === 'expanded' && fs.readFileSync(out, 'utf8').trim() === '%MK_REVIEW_VAR%', `literalArgs does not keep %NAME% as written (${plain}, ${fs.readFileSync(out, 'utf8')})`);
+    }
+  } finally {
+    delete process.env.MK_REVIEW_VAR;
+  }
+  const f: H.Finding = { id: 'x', check: 'ifeo', level: 'problem', title: 't', message: '', items: [], admin: true, ticked: true, fix: { kind: 'reg', ops: [{ key: 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\sethc.exe', name: 'Debugger', t: 'ExpandString', from: '%windir%\\system32\\cmd.exe', to: null }] } };
+  const { step, record } = H.fixStep('win32', f, 0, tmp);
+  must((step as CommandDef).literalArgs && (H.undoStep(record) as CommandDef).literalArgs, 'registry fixes let the engine replace %windir% in the values before PowerShell sees them');
+}
+
 export async function features2ReviewTests(root: string): Promise<void> {
   const lists = H.loadHijackLists(path.join(root, 'definitions'));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-f2r-'));
@@ -272,6 +294,7 @@ export async function features2ReviewTests(root: string): Promise<void> {
     staticDns(lists);
     await staleHosts(lists, tmp, runOne);
     await stillAsScanned(tmp, runOne);
+    await literal(runOne as any, tmp);
     journal(lists, tmp);
     encryption();
     newBuild();
