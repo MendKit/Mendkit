@@ -5,7 +5,7 @@
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BuildFacts, lspciDevices, memoryFromDmidecode, memoryFromUdev } from '../engine/newbuild';
+import { BuildFacts, isPortable, lspciDevices, memoryFromDmidecode, memoryFromUdev } from '../engine/newbuild';
 import { psList } from './hijackprobe';
 import { powershellScript } from './system';
 
@@ -39,9 +39,15 @@ if ($b.ReleaseDate) { $date = $b.ReleaseDate.ToString('yyyy-MM-dd') }
 $o.firmware = @{ vendor = [string]$b.Manufacturer; version = [string]$b.SMBIOSBIOSVersion; date = $date; board = [string]$bb.Product; boardMaker = [string]$bb.Manufacturer }
 $o.secureBoot = $null
 try { $o.secureBoot = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) } catch { }
+# Without administrator rights Confirm-SecureBootUEFI is refused; Windows keeps the state where anyone can read it.
+if ($null -eq $o.secureBoot) { $sbs = (Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State' -Name UEFISecureBootEnabled -ErrorAction SilentlyContinue).UEFISecureBootEnabled; if ($null -ne $sbs) { $o.secureBoot = ($sbs -eq 1) } }
 $o.tpm = $null
 $t = Get-CimInstance -Namespace 'root\\cimv2\\Security\\MicrosoftTpm' -ClassName Win32_Tpm
 if ($t) { $o.tpm = @{ present = [bool]$t.IsEnabled_InitialValue; version = [string]$t.SpecVersion } }
+# With administrator rights, no Win32_Tpm means no chip switched on. Without them Win32_Tpm is refused, but Device
+# Manager lists the chip (with its version in its name) for anyone.
+elseif (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $o.tpm = @{ present = $false; version = '' } }
+else { $tp = @(Get-CimInstance Win32_PnPEntity -Filter "PNPClass='SecurityDevices'" | Where-Object { $_.Name -match 'Trusted Platform Module' -and $_.ConfigManagerErrorCode -eq 0 })[0]; if ($tp) { $o.tpm = @{ present = $true; version = [string]([regex]::Match([string]$tp.Name, '\\d+\\.\\d+').Value) } } }
 $cs = Get-CimInstance Win32_ComputerSystem
 $cpu = @(Get-CimInstance Win32_Processor)[0]
 $o.virt = $null
@@ -49,18 +55,16 @@ if ($cs.HypervisorPresent) { $o.virt = $true } elseif ($null -ne $cpu.Virtualiza
 $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL")
 $o.activated = $null
 if ($lic.Count) { $o.activated = [bool]($lic | Where-Object { $_.LicenseStatus -eq 1 }) }
-$o.links = @(foreach ($n in @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.NdisPhysicalMedium -ne 9 -and $_.PhysicalMediaType -notmatch '802\\.11|Wireless|Native 802' })) { @{ name = [string]$n.Name; speed = [int64]$n.ReceiveLinkSpeed } })
+# Wired Ethernet only (NdisPhysicalMedium 14, 802.3): not Wi-Fi, Bluetooth, mobile broadband or VPN adapters.
+$o.links = @(foreach ($n in @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.NdisPhysicalMedium -eq 14 })) { @{ name = [string]$n.Name; speed = [int64]$n.ReceiveLinkSpeed } })
 $o | ConvertTo-Json -Depth 5 -Compress
 `;
-
-// SMBIOS chassis types for portable computers: laptop, notebook, sub-notebook, hand-held, tablet, convertible, detachable.
-const PORTABLE = [8, 9, 10, 11, 14, 30, 31, 32];
 
 async function windowsFacts(): Promise<BuildFacts> {
   const r = await powershellScript(WIN_BUILD, 120000);
   const f: BuildFacts = { platform: 'win32', laptop: null, memory: null, slots: null, gpus: null, disks: null, devices: null, firmware: null, secureBoot: null, tpm: null, virtualization: null, activated: null, links: null };
   if (!r) return f;
-  f.laptop = !!r.battery || list(r.chassis).some((c: number) => PORTABLE.includes(Number(c)));
+  f.laptop = isPortable(list(r.chassis).map(Number), !!r.battery);
   f.memory = list(r.memory).map((m: any) => ({ slot: String(m.slot ?? ''), bank: String(m.bank ?? ''), sizeGb: Math.round(Number(m.size) / 1024 ** 3), speed: Number(m.speed) || null, configured: Number(m.configured) || null, part: String(m.part ?? ''), maker: String(m.maker ?? '') }));
   f.slots = Number(r.slots) || null;
   const gpus = list(r.gpus);
@@ -92,7 +96,7 @@ async function linuxFacts(elevated: boolean): Promise<BuildFacts> {
     /* none */
   }
   const chassis = Number(dmi('chassis_type'));
-  f.laptop = battery || [8, 9, 10, 11, 14, 30, 31, 32].includes(chassis);
+  f.laptop = isPortable(Number.isFinite(chassis) && chassis ? [chassis] : [], battery);
   const udev = await run('udevadm', ['info', '--query=property', '--path=/sys/devices/virtual/dmi/id']);
   const mem = udev.code === 0 ? memoryFromUdev(udev.out) : null;
   if (mem && mem.sticks.length) {

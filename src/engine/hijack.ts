@@ -9,6 +9,7 @@
  * the exact undo for each fix. Every fix checks first that the setting is still what the scan saw, and keeps
  * what was there so the Undo Center can put it back. Nothing here needs Electron, so it is tested anywhere.
  */
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ActionStep } from './runner';
@@ -102,13 +103,16 @@ export interface RegValue {
 export interface RegOp {
   key: string;
   name: string;
+  /** The type of the value the scan saw (`from`), written back by the undo. */
   t: RegValue['t'];
+  /** The type written for `to`, when it differs (DataBasePath is always written as REG_EXPAND_SZ). */
+  tt?: RegValue['t'];
   from: string | number | null;
   to: string | number | null;
 }
 
 export type Fix =
-  | { kind: 'hosts'; file: string; lines: number[] }
+  | { kind: 'hosts'; file: string; lines: number[]; /** sha256 of the text the scan read, so a stale scan never comments out the wrong lines. */ sha?: string }
   | { kind: 'reg'; ops: RegOp[] }
   | { kind: 'win-dns'; alias: string; servers: string[] }
   | { kind: 'defender'; type: 'Path' | 'Process' | 'Extension' | 'IpAddress'; value: string }
@@ -169,6 +173,11 @@ export interface DnsFact {
   manual: string[];
   /** Handed out by the router (DHCP) and in use. */
   auto: string[];
+  /**
+   * The connection gets its own address automatically (DHCP), so there is automatic DNS to go back to. false: the
+   * address is typed in by hand too, and clearing the DNS servers would leave none at all.
+   */
+  dhcp?: boolean | null;
   fix?: Fix;
   admin: boolean;
 }
@@ -177,6 +186,8 @@ export interface HijackFacts {
   platform: 'win32' | 'darwin' | 'linux';
   elevated: boolean;
   hostname: string;
+  /** Windows: the Windows folder (SystemRoot), which is not always C:\\Windows. */
+  systemRoot?: string;
   hosts: { file: string; text: string | null; admin: boolean; error?: string } | null;
   /** Windows: the folder Windows reads the hosts file from, when it is not the usual one. */
   hostsFolder?: { value: string; usual: string; fix?: Fix } | null;
@@ -184,8 +195,8 @@ export interface HijackFacts {
   envProxies: { where: string; name: string; value: string }[];
   dns: DnsFact[] | null;
   /** Windows. null: Defender is not there; exclusions null: they could not be read (needs administrator). */
-  defender?: { exclusions: { type: 'Path' | 'Process' | 'Extension' | 'IpAddress'; value: string; policy: boolean }[] | null; policyOff: string[]; running: boolean | null } | null;
-  ifeo?: { key: string; exe: string; name: 'Debugger' | 'MonitorProcess'; value: string }[] | null;
+  defender?: { exclusions: { type: 'Path' | 'Process' | 'Extension' | 'IpAddress'; value: string; policy: boolean }[] | null; /** Only the policy exclusions could be read (the rest need administrator rights). */ unreadable?: boolean; policyOff: string[]; running: boolean | null } | null;
+  ifeo?: { key: string; exe: string; name: 'Debugger' | 'MonitorProcess'; value: string; /** Registry type as found (REG_SZ or REG_EXPAND_SZ). */ t?: RegValue['t'] }[] | null;
   winlogon?: { hive: 'HKLM' | 'HKCU'; key: string; name: 'Shell' | 'Userinit'; value: RegValue | null }[] | null;
   appinit?: { dlls: string; load: boolean }[] | null;
   shortcuts: { file: string; name: string; target: string; args: string; admin: boolean }[] | null;
@@ -220,13 +231,18 @@ export function parseHosts(text: string): HostsLine[] {
   return out;
 }
 
-const LOCAL_NAMES = /^(localhost|localhost\.localdomain|localhost4|localhost6|localhost4\.localdomain4|localhost6\.localdomain6|broadcasthost|local|ip6-localhost|ip6-loopback|ip6-localnet|ip6-mcastprefix|ip6-allnodes|ip6-allrouters|ip6-allhosts|host\.docker\.internal|gateway\.docker\.internal|kubernetes\.docker\.internal|wpad)$/i;
+const LOCAL_NAMES = /^(localhost|localhost\.localdomain|localhost4|localhost6|localhost4\.localdomain4|localhost6\.localdomain6|broadcasthost|local|ip6-localhost|ip6-loopback|ip6-localnet|ip6-mcastprefix|ip6-allnodes|ip6-allrouters|ip6-allhosts|host\.docker\.internal|gateway\.docker\.internal|kubernetes\.docker\.internal)$/i;
 const IPV6_MULTICAST = /^(ff0[0-9a-f]::|fe00::)/i;
+
+/** The fingerprint of a hosts file's text as read, kept with the fix so it only applies to that same text. */
+export const textSha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
 export function hostsFindings(text: string, lists: HijackLists, opts: { file: string; hostname: string; admin: boolean }): Finding[] {
   const lines = parseHosts(text);
   const own = opts.hostname.toLowerCase();
+  const known = [...lists.wellKnownDomains, ...lists.securityDomains];
   const redirect: HostsLine[] = [];
+  const other: HostsLine[] = [];
   const security: HostsLine[] = [];
   const localNet: HostsLine[] = [];
   let blocked = 0;
@@ -238,16 +254,23 @@ export function hostsFindings(text: string, lists: HijackLists, opts: { file: st
       // A name with no dot is a computer name (Debian lists its own on 127.0.1.1), not a website.
       if (names.some((n) => underDomain(n, lists.securityDomains))) security.push(l);
       else blocked += names.filter((n) => n.includes('.')).length;
-    } else if (isLocalNetwork(l.ip) && !names.some((n) => underDomain(n, [...lists.wellKnownDomains, ...lists.securityDomains]))) localNet.push(l);
-    else redirect.push(l);
+    } else if (names.some((n) => underDomain(n, known))) redirect.push(l);
+    // "wpad" on a server out on the internet hands every browser that looks for a proxy someone else's proxy.
+    else if (names.some((n) => /^wpad(\.|$)/i.test(n)) && !isLocalNetwork(l.ip)) redirect.push(l);
+    else if (isLocalNetwork(l.ip)) localNet.push(l);
+    // A company's own server, a developer's test site or a game server: set by hand as often as by adware.
+    else other.push(l);
   }
   const out: Finding[] = [];
   const show = (ls: HostsLine[]) => ls.slice(0, 40).map((l) => `Line ${l.index + 1}: ${l.raw.trim()}`).concat(ls.length > 40 ? [`and ${ls.length - 40} more lines`] : []);
-  const fix = (ls: HostsLine[]): Fix => ({ kind: 'hosts', file: opts.file, lines: ls.map((l) => l.index) });
+  const sha = textSha(text);
+  const fix = (ls: HostsLine[]): Fix => ({ kind: 'hosts', file: opts.file, lines: ls.map((l) => l.index), sha });
   if (redirect.length)
-    out.push({ id: 'hosts:redirect', check: 'hosts', level: 'problem', title: `${redirect.length} website${redirect.length === 1 ? ' is' : 's are'} sent to a different server`, message: 'These lines make this computer go to another server when these names are typed, instead of the real website. Fake banking, support and download pages are set up this way. Unless a technician or the customer added them on purpose, take them out.', items: show(redirect), fix: fix(redirect), fixLabel: 'Take these lines out (they are kept as comments)', admin: opts.admin, ticked: true });
+    out.push({ id: 'hosts:redirect', check: 'hosts', level: 'problem', title: `${redirect.length} well-known website${redirect.length === 1 ? ' is' : 's are'} sent to a different server`, message: 'These lines make this computer go to another server when these names are typed, instead of the real website. Fake banking, support and download pages are set up this way. Unless a technician or the customer added them on purpose, take them out.', items: show(redirect), fix: fix(redirect), fixLabel: 'Take these lines out (they are kept as comments)', admin: opts.admin, ticked: true });
   if (security.length)
     out.push({ id: 'hosts:security', check: 'hosts', level: 'problem', title: 'Antivirus or update sites are blocked', message: 'These lines stop the computer reaching antivirus, Windows Update or other security sites, so protection stops updating. Malware adds them to protect itself.', items: show(security), fix: fix(security), fixLabel: 'Take these lines out (they are kept as comments)', admin: opts.admin, ticked: true });
+  if (other.length)
+    out.push({ id: 'hosts:other', check: 'hosts', level: 'attention', title: `${other.length} name${other.length === 1 ? ' is' : 's are'} sent to a server set by hand`, message: 'These lines send names to a server on the internet chosen by hand. Workplaces, developers and some games set these on purpose; adware sets them too. Ask the customer, and take them out only if nobody here added them.', items: show(other), fix: fix(other), fixLabel: 'Take these lines out (they are kept as comments)', admin: opts.admin, ticked: false });
   if (localNet.length)
     out.push({ id: 'hosts:local', check: 'hosts', level: 'info', title: 'Names for computers on the local network', message: 'These point names at addresses on the local network, such as a printer or a home server. Usually set up on purpose.', items: show(localNet), admin: opts.admin, ticked: false });
   if (blocked)
@@ -426,25 +449,28 @@ function dnsFindings(f: HijackFacts, lists: HijackLists): Finding[] {
       const loop = manual.some((m) => m.kind === 'loopback');
       const localOnly = manual.every((m) => m.kind === 'local');
       const level = bad ? 'problem' : unknown || loop ? 'attention' : 'info';
+      // With its address typed in by hand too, the connection has no automatic DNS: clearing these leaves none.
+      const fixable = !!d.fix && d.dhcp !== false;
+      const noAuto = d.dhcp === false ? ' This connection also has its own address typed in by hand, so there is no automatic DNS to go back to and MendKit leaves it alone. If nobody here chose these servers, change them by hand in the network settings, for example to the router\'s address.' : '';
       out.push({
         id: `dns:${d.id}`,
         check: 'dns',
         level,
         title: `${d.where}: DNS servers typed in by hand`,
-        message: bad
-          ? 'These are servers known to be run by criminals to send people to fake sites. Put DNS back to automatic.'
+        message: (bad
+          ? `These are servers known to be run by criminals to send people to fake sites.${d.dhcp === false ? '' : ' Put DNS back to automatic.'}`
           : unknown
-            ? 'These servers are not a public DNS service MendKit knows. DNS-changing malware sets servers like these. If the customer or their internet provider did not choose them, put DNS back to automatic.'
+            ? `These servers are not a public DNS service MendKit knows. DNS-changing malware sets servers like these.${d.dhcp === false ? '' : ' If the customer or their internet provider did not choose them, put DNS back to automatic.'}`
             : loop
               ? 'DNS goes to a program on this computer. VPN, parental-control and some security apps do this, and so does some adware. Check which program it is before changing it.'
               : localOnly
                 ? 'Typed in by hand, pointing at the local network (usually the router or a home server). Usually set up on purpose.'
-                : 'A well-known public DNS service chosen on purpose, usually for speed or filtering. Nothing to fix unless the customer did not choose it.',
+                : 'A well-known public DNS service chosen on purpose, usually for speed or filtering. Nothing to fix unless the customer did not choose it.') + noAuto,
         items: manual.map((m) => label(m.ip)),
-        fix: d.fix,
-        fixLabel: d.fix ? 'Put DNS back to automatic (MendKit keeps these servers)' : undefined,
+        fix: fixable ? d.fix : undefined,
+        fixLabel: fixable ? 'Put DNS back to automatic (MendKit keeps these servers)' : undefined,
         admin: d.admin,
-        ticked: bad && !!d.fix,
+        ticked: bad && fixable,
       });
     }
     const badAuto = auto.filter((a) => a.kind === 'bad');
@@ -460,7 +486,8 @@ function defenderFindings(f: HijackFacts, lists: HijackLists): { findings: Findi
   const out: Finding[] = [];
   if (d.policyOff.length)
     out.push({ id: 'defender:policy', check: 'defender', level: 'problem', title: 'Microsoft Defender is switched off by a policy', message: `${d.policyOff.length === 1 ? 'This policy switches' : 'These policies switch'} part of Defender off. Malware sets them so it cannot be found. Unless another antivirus is installed on purpose, run "Secure this computer" from the Repair screen to turn Defender back on.`, items: d.policyOff, admin: true, ticked: false });
-  if (d.exclusions === null) return { findings: out, skipped: 'The list of exclusions can only be read with MendKit running as administrator. On the Dashboard, click Restart as administrator, then scan again.' };
+  const needAdmin = 'The list of exclusions can only be read with MendKit running as administrator. On the Dashboard, click Restart as administrator, then scan again.';
+  if (d.exclusions === null) return { findings: out, skipped: needAdmin };
   const risky = (e: { type: string; value: string }) => {
     const v = e.value.toLowerCase();
     if (e.type === 'Path') return lists.defender.riskyPaths.some((r) => new RegExp(r, 'i').test(v));
@@ -488,7 +515,8 @@ function defenderFindings(f: HijackFacts, lists: HijackLists): { findings: Findi
       ticked: bad && !e.policy,
     });
   });
-  return { findings: out };
+  // Policy exclusions can be read without administrator rights; the others cannot, so the list is not complete.
+  return { findings: out, skipped: d.unreadable ? needAdmin.replace('The list of exclusions', 'The rest of the exclusions list') : undefined };
 }
 
 function ifeoFindings(f: HijackFacts, lists: HijackLists): Finding[] {
@@ -513,7 +541,7 @@ function ifeoFindings(f: HijackFacts, lists: HijackLists): Finding[] {
       title: `${e.exe} is redirected${e.name === 'MonitorProcess' ? ' when it closes' : ''}`,
       message,
       items: [`${e.key}\\${e.name} = ${e.value}`],
-      fix: { kind: 'reg', ops: [{ key: e.key, name: e.name, t: 'String', from: e.value, to: null }] },
+      fix: { kind: 'reg', ops: [{ key: e.key, name: e.name, t: e.t ?? 'String', from: e.value, to: null }] },
       fixLabel: 'Remove the redirect (MendKit can put it back)',
       admin: true,
       ticked: level === 'problem',
@@ -521,21 +549,36 @@ function ifeoFindings(f: HijackFacts, lists: HijackLists): Finding[] {
   });
 }
 
-const DEFAULT_USERINIT = 'C:\\Windows\\system32\\userinit.exe,';
+/** The Windows folder, lower case, without a trailing backslash (SystemRoot is not always C:\\Windows). */
+const winRoot = (f: HijackFacts): string => (f.systemRoot || 'C:\\Windows').replace(/\\+$/, '');
+/** userinit.exe in the Windows system folder, written any of the ways Windows itself writes it. */
+function isSystemUserinit(part: string, root: string): boolean {
+  const p = part.trim().replace(/^"|"$/g, '').toLowerCase();
+  return p === 'userinit.exe' || p === 'userinit' || p === `${root.toLowerCase()}\\system32\\userinit.exe` || /^%(systemroot|windir)%\\system32\\userinit\.exe$/.test(p);
+}
+function isSystemExplorer(v: string, root: string): boolean {
+  const p = v.trim().replace(/,$/, '').replace(/^"|"$/g, '').toLowerCase();
+  return p === 'explorer.exe' || p === 'explorer' || p === `${root.toLowerCase()}\\explorer.exe` || /^%(systemroot|windir)%\\explorer\.exe$/.test(p);
+}
+
 function winlogonFindings(f: HijackFacts): Finding[] {
   const out: Finding[] = [];
+  const root = winRoot(f);
   for (const w of f.winlogon ?? []) {
     if (!w.value) continue;
     const v = String(w.value.v).trim();
     if (w.hive === 'HKLM' && w.name === 'Shell') {
-      if (/^(c:\\windows\\)?explorer(\.exe)?,?$/i.test(v)) continue;
+      if (isSystemExplorer(v, root)) continue;
       out.push({ id: 'winlogon:shell', check: 'winlogon', level: 'problem', title: 'Windows starts something else instead of the desktop', message: `The sign-in shell is "${v}" instead of explorer.exe. Malware does this to start first. Kiosk computers change it on purpose.`, items: [`${w.key}\\Shell = ${v}`], fix: { kind: 'reg', ops: [{ key: w.key, name: 'Shell', t: w.value.t, from: w.value.v, to: 'explorer.exe' }] }, fixLabel: 'Set it back to explorer.exe (MendKit can put it back)', admin: true, ticked: true });
     } else if (w.hive === 'HKLM' && w.name === 'Userinit') {
       const parts = v.split(',').map((x) => x.trim()).filter(Boolean);
-      if (parts.length <= 1 && /\\?userinit\.exe$/i.test(parts[0] ?? '')) continue;
-      out.push({ id: 'winlogon:userinit', check: 'winlogon', level: 'problem', title: 'Something extra starts at every sign-in', message: `Userinit should only start userinit.exe. It also starts: ${parts.filter((p) => !/\\?userinit\.exe$/i.test(p)).join(', ') || v}. Malware hides here.`, items: [`${w.key}\\Userinit = ${v}`], fix: { kind: 'reg', ops: [{ key: w.key, name: 'Userinit', t: w.value.t, from: w.value.v, to: DEFAULT_USERINIT }] }, fixLabel: 'Set it back to userinit.exe only (MendKit can put it back)', admin: true, ticked: true });
+      if (parts.length === 1 && isSystemUserinit(parts[0], root)) continue;
+      // Keep the userinit.exe already there (Windows is not always on C:); without one, the one in this Windows folder.
+      const keep = parts.find((p) => isSystemUserinit(p, root) && /\\/.test(p)) ?? `${root}\\system32\\userinit.exe`;
+      const extra = parts.filter((p) => !isSystemUserinit(p, root));
+      out.push({ id: 'winlogon:userinit', check: 'winlogon', level: 'problem', title: 'Something extra starts at every sign-in', message: `Userinit should only start userinit.exe from the Windows folder. It ${extra.length ? `also starts: ${extra.join(', ')}` : `is "${v}"`}. Malware hides here.`, items: [`${w.key}\\Userinit = ${v}`], fix: { kind: 'reg', ops: [{ key: w.key, name: 'Userinit', t: w.value.t, from: w.value.v, to: `${keep.replace(/^"|"$/g, '')},` }] }, fixLabel: 'Set it back to userinit.exe only (MendKit can put it back)', admin: true, ticked: true });
     } else if (w.hive === 'HKCU' && w.name === 'Shell') {
-      if (/^(c:\\windows\\)?explorer(\.exe)?$/i.test(v)) continue;
+      if (isSystemExplorer(v, root)) continue;
       out.push({ id: 'winlogon:user-shell', check: 'winlogon', level: 'problem', title: 'This account starts something else instead of the desktop', message: `This account's sign-in shell is "${v}". It should not be set at all. Malware uses it because it needs no administrator rights.`, items: [`${w.key}\\Shell = ${v}`], fix: { kind: 'reg', ops: [{ key: w.key, name: 'Shell', t: w.value.t, from: w.value.v, to: null }] }, fixLabel: 'Remove it (MendKit can put it back)', admin: false, ticked: true });
     }
   }
@@ -550,11 +593,32 @@ function shortcutFindings(f: HijackFacts, lists: HijackLists): Finding[] {
   const out: Finding[] = [];
   const browserExe = new Set(lists.browsers.exe);
   const linuxBrowsers = lists.browsers.linux;
+  // The adware pattern is the browser's own shortcut ("Google Chrome", "Firefox Web Browser") with a site added.
+  // A shortcut someone made for a site ("Netflix", a web-app launcher) also starts the browser with an address.
+  const browserWord = new RegExp(`\\b(${lists.browsers.names.join('|')})\\b`, 'i');
+  const isBrowsersOwn = (s: { file: string; name: string }) => browserWord.test(s.name) || linuxBrowsers.includes(path.basename(s.file).replace(/\.desktop$/i, ''));
+  const urlFinding = (s: { file: string; name: string; target: string; args: string; admin: boolean }, i: number, urls: string[], fix: Fix, what: string): Finding => {
+    const own = isBrowsersOwn(s);
+    return {
+      id: `shortcuts:${i}`,
+      check: 'shortcuts',
+      level: own ? 'problem' : 'attention',
+      title: own ? `"${s.name}" opens a website every time` : `"${s.name}" opens a website`,
+      message: own
+        ? `This ${what} starts the browser with ${urls.join(', ')} added. Adware does this so its page opens every time.`
+        : `This ${what} starts the browser at ${urls.join(', ')}. People make ${what}s like this for sites they use; adware makes them too. Take the address out only if nobody here made it.`,
+      items: [s.file, `Runs: ${s.target} ${s.args}`],
+      fix,
+      fixLabel: `Take the website out (MendKit keeps a copy${what === 'shortcut' ? ' of the shortcut' : ''})`,
+      admin: s.admin,
+      ticked: own,
+    };
+  };
   (f.shortcuts ?? []).forEach((s, i) => {
     if (f.platform === 'linux') {
       const { args, urls } = stripUrls(s.args);
       if (!urls.length) return;
-      out.push({ id: `shortcuts:${i}`, check: 'shortcuts', level: 'problem', title: `"${s.name}" opens a website every time`, message: `This launcher starts the browser with ${urls.join(', ')} added. Adware does this so its page opens every time.`, items: [s.file, `Runs: ${s.target} ${s.args}`], fix: { kind: 'desktop-file', file: s.file, from: `${s.target} ${s.args}`.trim(), to: `${s.target} ${args}`.trim() }, fixLabel: 'Take the website out (MendKit keeps a copy)', admin: false, ticked: true });
+      out.push(urlFinding({ ...s, admin: false }, i, urls, { kind: 'desktop-file', file: s.file, from: `${s.target} ${s.args}`.trim(), to: `${s.target} ${args}`.trim() }, 'launcher'));
       return;
     }
     const exe = path.win32.basename(s.target).toLowerCase();
@@ -562,7 +626,7 @@ function shortcutFindings(f: HijackFacts, lists: HijackLists): Finding[] {
     if (browserExe.has(exe)) {
       const { args, urls } = stripUrls(s.args);
       if (!urls.length) return;
-      out.push({ id: `shortcuts:${i}`, check: 'shortcuts', level: 'problem', title: `"${s.name}" opens a website every time`, message: `This shortcut starts the browser with ${urls.join(', ')} added. Adware does this so its page opens every time.`, items: [s.file, `Runs: ${s.target} ${s.args}`], fix: { kind: 'shortcut', file: s.file, from: s.args, to: args }, fixLabel: 'Take the website out (MendKit keeps a copy of the shortcut)', admin: s.admin, ticked: true });
+      out.push(urlFinding(s, i, urls, { kind: 'shortcut', file: s.file, from: s.args, to: args }, 'shortcut'));
     } else if (namedLikeBrowser && s.target && !linuxBrowsers.includes(exe) && !/\.(url|website)$/i.test(s.file) && !/(chrome_proxy|launcher|update|setup|installer)\.exe$/i.test(exe)) {
       out.push({ id: `shortcuts:${i}`, check: 'shortcuts', level: 'problem', title: `"${s.name}" is named like a browser but starts something else`, message: `It starts ${s.target}. Adware replaces browser shortcuts like this. Delete the shortcut and pin the real browser again.`, items: [s.file, `Runs: ${s.target} ${s.args}`], admin: s.admin, ticked: false });
     }
@@ -687,9 +751,12 @@ const sh = (script: string): Pick<CommandDef, 'exec' | 'args'> => ({ exec: '/bin
 
 const CHANGED_NOTE = { pattern: 'CHANGED_SINCE_SCAN', level: 'attention' as Level, message: 'Not changed: this setting is no longer what MendKit saw when it scanned, so it was left alone. Scan again and decide from what is there now.' };
 const NOT_MENDKIT_NOTE = { pattern: 'NOT_AS_MENDKIT_LEFT_IT', level: 'attention' as Level, message: 'Not put back: this was changed again after MendKit changed it, so MendKit left it alone. The old value is in the Undo Center record and the MendKit log.' };
+const ROLLED_BACK_NOTE = { pattern: 'ROLLED_BACK', level: 'problem' as Level, message: 'Nothing was changed: one of the values could not be written, so MendKit put back the ones it had already written. The log has the reason.' };
 
 function def(id: string, name: string, cmd: Pick<CommandDef, 'exec' | 'args'>, admin: boolean, ok: string, problem: string): CommandDef {
-  return { id, name, description: name, ...cmd, admin, safety: { level: 'change', warn: name, undo: 'Undo Center, Hijacked settings put back.' }, typicalMinutes: 1, friendly: { title: name, ok, problem, notes: [CHANGED_NOTE, NOT_MENDKIT_NOTE] } };
+  // Values read from the computer go in as they are: the engine would otherwise replace %windir% and the like
+  // with the folder, so a REG_EXPAND_SZ value would never match the scan and an undo would write it changed.
+  return { id, name, description: name, ...cmd, admin, literalArgs: true, safety: { level: 'change', warn: name, undo: 'Undo Center, Hijacked settings put back.' }, typicalMinutes: 1, friendly: { title: name, ok, problem, notes: [CHANGED_NOTE, NOT_MENDKIT_NOTE, ROLLED_BACK_NOTE] } };
 }
 
 /**
@@ -698,8 +765,9 @@ function def(id: string, name: string, cmd: Pick<CommandDef, 'exec' | 'args'>, a
  */
 export function regScript(ops: RegOp[], direction: 'apply' | 'undo'): string {
   const list = ops.map((o) => {
-    const [expect, put] = direction === 'apply' ? [o.from, o.to] : [o.to, o.from];
-    return `@{k=${psq(o.key)}; n=${psq(o.name)}; t=${psq(o.t)}; e=${expect === null ? '$null' : psq(expect)}; p=${put === null ? '$null' : psq(put)}}`;
+    // e: the value expected now and its type; p: the value written and its type.
+    const [expect, et, put, pt] = direction === 'apply' ? [o.from, o.t, o.to, o.tt ?? o.t] : [o.to, o.tt ?? o.t, o.from, o.t];
+    return `@{k=${psq(o.key)}; n=${psq(o.name)}; et=${psq(et)}; e=${expect === null ? '$null' : psq(expect)}; pt=${psq(pt)}; p=${put === null ? '$null' : psq(put)}}`;
   });
   const miss = direction === 'apply' ? 'CHANGED_SINCE_SCAN' : 'NOT_AS_MENDKIT_LEFT_IT';
   return [
@@ -710,10 +778,14 @@ export function regScript(ops: RegOp[], direction: 'apply' | 'undo'): string {
     // proxy is off), so they are compared by what is in effect: whether the proxy and the configuration
     // script are on, and the address of each one that is on.
     'function Get-MkBlobMeaning($b64) { $b = [Convert]::FromBase64String($b64); if ($b.Length -lt 16) { return $b64 }; $f = [BitConverter]::ToUInt32($b, 8); $s = @(); $at = 12; for ($i = 0; $i -lt 3; $i++) { if ($at + 4 -gt $b.Length) { break }; $n = [BitConverter]::ToUInt32($b, $at); $at += 4; if ($n -gt $b.Length - $at) { break }; $s += [Text.Encoding]::ASCII.GetString($b, $at, $n); $at += $n }; while ($s.Count -lt 3) { $s += \'\' }; $m = "proxy=$([int](($f -band 2) -ne 0)) script=$([int](($f -band 4) -ne 0))"; if ($f -band 2) { $m += "|$($s[0])|$($s[1])" }; if ($f -band 4) { $m += "|$($s[2])" }; return $m }',
-    `$off = @($ops | Where-Object { $c = Get-MkCurrentValue $_.k $_.n; if ($null -eq $_.e) { $null -ne $c } elseif ($null -eq $c) { $true } elseif ($_.t -eq 'Binary') { (Get-MkBlobMeaning $c) -cne (Get-MkBlobMeaning "$($_.e)") } else { $c -cne "$($_.e)" } })`,
-    `if ($off.Count) { "${miss}: $(($off | ForEach-Object { $_.n }) -join ', ')"; exit 3 }`,
     // A blob written back carries the next change counter, so Windows takes it as the newest settings.
-    'foreach ($o in $ops) { if ($null -eq $o.p) { Remove-ItemProperty -LiteralPath $o.k -Name $o.n -ErrorAction Stop } else { if (-not (Test-Path -LiteralPath $o.k)) { New-Item -Path $o.k -Force | Out-Null }; $v = $o.p; if ($o.t -eq \'Binary\') { $v = [Convert]::FromBase64String($o.p); $cur = Get-MkCurrentValue $o.k $o.n; if ($cur -and $v.Length -ge 8) { $cb = [Convert]::FromBase64String($cur); if ($cb.Length -ge 8) { [BitConverter]::GetBytes([uint32](([BitConverter]::ToUInt32($cb, 4) + 1) % 4294967296)).CopyTo($v, 4) } } } elseif ($o.t -eq \'DWord\') { $v = [int]$o.p }; New-ItemProperty -LiteralPath $o.k -Name $o.n -PropertyType $o.t -Value $v -Force | Out-Null } }',
+    'function Set-MkValue($k, $n, $t, $p) { if ($null -eq $p) { if ($null -ne (Get-MkCurrentValue $k $n)) { Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction Stop }; return }; if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force -ErrorAction Stop | Out-Null }; $v = $p; if ($t -eq \'Binary\') { $v = [Convert]::FromBase64String($p); $cur = Get-MkCurrentValue $k $n; if ($cur -and $v.Length -ge 8) { $cb = [Convert]::FromBase64String($cur); if ($cb.Length -ge 8) { [BitConverter]::GetBytes([uint32](([BitConverter]::ToUInt32($cb, 4) + 1) % 4294967296)).CopyTo($v, 4) } } } elseif ($t -eq \'DWord\') { $v = [int]$p }; New-ItemProperty -LiteralPath $k -Name $n -PropertyType $t -Value $v -Force -ErrorAction Stop | Out-Null }',
+    `$off = @($ops | Where-Object { $c = Get-MkCurrentValue $_.k $_.n; if ($null -eq $_.e) { $null -ne $c } elseif ($null -eq $c) { $true } elseif ($_.et -eq 'Binary') { (Get-MkBlobMeaning $c) -cne (Get-MkBlobMeaning "$($_.e)") } else { $c -cne "$($_.e)" } })`,
+    `if ($off.Count) { "${miss}: $(($off | ForEach-Object { $_.n }) -join ', ')"; exit 3 }`,
+    // All or nothing: a value that cannot be written puts back the ones already written, so no half-done change
+    // is left without an Undo Center record.
+    '$done = New-Object System.Collections.ArrayList',
+    'try { foreach ($o in $ops) { Set-MkValue $o.k $o.n $o.pt $o.p; [void]$done.Add($o) } } catch { "WRITE_FAILED: $($_.Exception.Message)"; $done.Reverse(); foreach ($o in $done) { try { Set-MkValue $o.k $o.n $o.et $o.e } catch { "ROLLBACK_FAILED: $($o.k)\\$($o.n)" } }; \'ROLLED_BACK\'; exit 4 }',
     // Running programs re-read the proxy settings now rather than at their next start.
     "if ($ops | Where-Object { $_.k -match 'Internet Settings' }) { try { Add-Type -Namespace MK -Name Inet -MemberDefinition '[DllImport(\"wininet.dll\")] public static extern bool InternetSetOption(System.IntPtr h, int o, System.IntPtr b, int l);' -ErrorAction Stop; [void][MK.Inet]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0); [void][MK.Inet]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) } catch { } }",
     "'REGISTRY_CHANGED'",
@@ -721,6 +793,22 @@ export function regScript(ops: RegOp[], direction: 'apply' | 'undo'): string {
 }
 
 const stamp = (d = new Date()) => d.toISOString().replace(/[:.]/g, '-');
+
+/**
+ * Replaces a file's content in place: the file is opened as it is and cut to the new length, never created
+ * again. Windows refuses to create over a file marked hidden or system (adware marks the hosts file so), and
+ * writing in place keeps its attributes, owner and permissions.
+ */
+export function writeInPlace(file: string, data: Buffer): void {
+  const fd = fs.openSync(file, 'r+');
+  try {
+    fs.ftruncateSync(fd, 0);
+    let at = 0;
+    while (at < data.length) at += fs.writeSync(fd, data, at, data.length - at, at);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 /** Hosts file: write the new text only while the file is still exactly what was scanned. */
 function hostsSteps(platform: string, file: string, backup: string, wrote: string, direction: 'apply' | 'undo', id: string, name: string, admin: boolean): CommandDef | ActionStep {
@@ -742,7 +830,7 @@ function hostsSteps(platform: string, file: string, backup: string, wrote: strin
         const ro = (fs.statSync(file).mode & 0o200) === 0;
         if (ro) fs.chmodSync(file, 0o666);
         try {
-          fs.writeFileSync(file, fs.readFileSync(put));
+          writeInPlace(file, fs.readFileSync(put));
         } finally {
           if (ro) fs.chmodSync(file, 0o444);
         }
@@ -816,6 +904,41 @@ function setAsideStep(file: string, aside: string, direction: 'apply' | 'undo', 
   };
 }
 
+/** A step that changes nothing and says why (the setting is no longer what the scan saw). */
+function refusedStep(id: string, name: string, line: string): ActionStep {
+  return {
+    id,
+    name,
+    admin: false,
+    ok: '',
+    problem: 'MendKit did not change this.',
+    notes: [CHANGED_NOTE, NOT_MENDKIT_NOTE],
+    action: async (write) => {
+      write(`${line}\n`);
+      return { ok: false, note: 'Not changed' };
+    },
+  };
+}
+
+/** Shell test: what a networksetup "get" command prints shows the proxy on at this host and port, or off. */
+function macProxyIs(get: string, service: string, want: { host: string; port: string } | 'off'): string {
+  const out = `"$(networksetup ${get} ${shq(service)})"`;
+  if (want === 'off') return `printf '%s\\n' ${out} | grep -qx 'Enabled: No'`;
+  return `{ o=${out}; printf '%s\\n' "$o" | grep -qx 'Enabled: Yes' && printf '%s\\n' "$o" | grep -qxF ${shq(`Server: ${want.host}`)} && printf '%s\\n' "$o" | grep -qxF ${shq(`Port: ${want.port}`)}; }`;
+}
+function macPacIs(service: string, want: string | 'off'): string {
+  const out = `"$(networksetup -getautoproxyurl ${shq(service)})"`;
+  if (want === 'off') return `printf '%s\\n' ${out} | grep -qx 'Enabled: No'`;
+  return `{ o=${out}; printf '%s\\n' "$o" | grep -qx 'Enabled: Yes' && printf '%s\\n' "$o" | grep -qxF ${shq(`URL: ${want}`)}; }`;
+}
+/** The DNS servers networksetup lists for a service, one line of addresses separated by spaces. */
+const macDnsNow = (service: string) => `"$(networksetup -getdnsservers ${shq(service)} | grep -E '^[0-9A-Fa-f:.]+$' | tr '\\n' ' ')"`;
+/** kreadconfig5/6 beside the kwriteconfig MendKit found. */
+const kdeReader = (tool: string) => tool.replace(/kwriteconfig(\d)$/, 'kreadconfig$1');
+const kdeTypeIs = (tool: string, v: string) => `[ "$(${shq(kdeReader(tool))} --file kioslaverc --group 'Proxy Settings' --key ProxyType)" = ${shq(v)} ]`;
+/** The DNS servers NetworkManager keeps for a connection, without separators, for comparing. */
+const nmDnsIs = (uuid: string, family: 'ipv4' | 'ipv6', servers: string) => `[ "$(nmcli -g ${family}.dns connection show ${shq(uuid)} | tr -d ', |\\n')" = ${shq(servers.replace(/[, |]/g, ''))} ]`;
+
 /**
  * The step that applies one fix, and the record the Undo Center keeps. backupDir is MendKit's own folder for
  * copies of files it changes; it must exist.
@@ -831,6 +954,8 @@ export function fixStep(platform: string, finding: Finding, n: number, backupDir
   switch (fix.kind) {
     case 'hosts': {
       const text = fs.readFileSync(fix.file, 'utf8');
+      // The line numbers are the scan's: on any other text they would comment out the wrong lines.
+      if (fix.sha && textSha(text) !== fix.sha) return { step: refusedStep(id, name, 'CHANGED_SINCE_SCAN: the hosts file changed after the scan'), record };
       record.backup = path.join(backupDir, `hosts-${record.id}.original`);
       record.wrote = path.join(backupDir, `hosts-${record.id}.mendkit`);
       fs.copyFileSync(fix.file, record.backup);
@@ -849,18 +974,20 @@ export function fixStep(platform: string, finding: Finding, n: number, backupDir
     }
     case 'mac-proxy': {
       const s = shq(fix.service);
+      const still = [fix.web && macProxyIs('-getwebproxy', fix.service, fix.web), fix.secure && macProxyIs('-getsecurewebproxy', fix.service, fix.secure), fix.socks && macProxyIs('-getsocksfirewallproxy', fix.service, fix.socks), fix.pac && macPacIs(fix.service, fix.pac)].filter(Boolean);
       const parts = [fix.web && `networksetup -setwebproxystate ${s} off`, fix.secure && `networksetup -setsecurewebproxystate ${s} off`, fix.socks && `networksetup -setsocksfirewallproxystate ${s} off`, fix.pac && `networksetup -setautoproxystate ${s} off`].filter(Boolean);
-      return { step: def(id, name, sh(`${parts.join(' && ')} && echo PROXY_OFF`), true, 'The proxy is switched off. The Undo Center can switch it back on.', problem), record };
+      return { step: def(id, name, sh(`{ ${still.join(' && ')}; } || { echo 'CHANGED_SINCE_SCAN: the proxy'; exit 3; }; ${parts.join(' && ')} && echo PROXY_OFF`), true, 'The proxy is switched off. The Undo Center can switch it back on.', problem), record };
     }
     case 'mac-dns':
-      return { step: def(id, name, sh(`networksetup -setdnsservers ${shq(fix.service)} empty || exit 1; dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null; echo DNS_AUTOMATIC`), true, 'DNS is back to automatic. The Undo Center can put the old servers back.', problem), record };
+      return { step: def(id, name, sh(`[ ${macDnsNow(fix.service)} = ${shq(fix.servers.map((x) => `${x} `).join(''))} ] || { echo 'CHANGED_SINCE_SCAN: DNS servers'; exit 3; }; networksetup -setdnsservers ${shq(fix.service)} empty || exit 1; dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null; echo DNS_AUTOMATIC`), true, 'DNS is back to automatic. The Undo Center can put the old servers back.', problem), record };
     case 'gsettings':
-      return { step: def(id, name, sh(`[ "$(gsettings get ${fix.schema} ${fix.key})" = ${shq(`'${fix.from}'`)} ] || { echo 'CHANGED_SINCE_SCAN: ${fix.key}'; exit 3; }; gsettings set ${fix.schema} ${fix.key} ${shq(fix.to)} && echo PROXY_OFF`), false, 'The proxy is switched off. The Undo Center can switch it back on.', problem), record };
+      return { step: def(id, name, sh(`[ "$(gsettings get ${shq(fix.schema)} ${shq(fix.key)})" = ${shq(`'${fix.from}'`)} ] || { echo 'CHANGED_SINCE_SCAN: the proxy'; exit 3; }; gsettings set ${shq(fix.schema)} ${shq(fix.key)} ${shq(fix.to)} && echo PROXY_OFF`), false, 'The proxy is switched off. The Undo Center can switch it back on.', problem), record };
     case 'kde-proxy':
-      return { step: def(id, name, sh(`${fix.tool} --file kioslaverc --group 'Proxy Settings' --key ProxyType ${shq(fix.to)} && echo PROXY_OFF`), false, 'The proxy is switched off. Programs started from now on use no proxy. The Undo Center can switch it back on.', problem), record };
+      return { step: def(id, name, sh(`${kdeTypeIs(fix.tool, fix.from)} || { echo 'CHANGED_SINCE_SCAN: the proxy'; exit 3; }; ${shq(fix.tool)} --file kioslaverc --group 'Proxy Settings' --key ProxyType ${shq(fix.to)} && echo PROXY_OFF`), false, 'The proxy is switched off. Programs started from now on use no proxy. The Undo Center can switch it back on.', problem), record };
     case 'nm-dns': {
+      const still = [fix.v4 && nmDnsIs(fix.uuid, 'ipv4', fix.v4.dns), fix.v6 && nmDnsIs(fix.uuid, 'ipv6', fix.v6.dns)].filter(Boolean).join(' && ');
       const mods = [fix.v4 && `ipv4.dns '' ipv4.ignore-auto-dns no`, fix.v6 && `ipv6.dns '' ipv6.ignore-auto-dns no`].filter(Boolean).join(' ');
-      return { step: def(id, name, sh(`nmcli connection modify ${shq(fix.uuid)} ${mods} && { nmcli device reapply ${shq(fix.device)} 2>/dev/null || nmcli connection up ${shq(fix.uuid)}; } && echo DNS_AUTOMATIC`), true, 'DNS is back to automatic. The Undo Center can put the old servers back.', problem), record };
+      return { step: def(id, name, sh(`{ ${still}; } || { echo 'CHANGED_SINCE_SCAN: DNS servers'; exit 3; }; nmcli connection modify ${shq(fix.uuid)} ${mods} && { nmcli device reapply ${shq(fix.device)} 2>/dev/null || nmcli connection up ${shq(fix.uuid)}; } && echo DNS_AUTOMATIC`), true, 'DNS is back to automatic. The Undo Center can put the old servers back.', problem), record };
     }
     case 'desktop-file':
       record.backup = path.join(backupDir, `launcher-${record.id}.desktop`);
@@ -884,29 +1011,166 @@ export function undoStep(r: UndoRecord): CommandDef | ActionStep {
     case 'reg':
       return def(id, name, ps(regScript(fix.ops, 'undo')), !fix.ops.every((o) => o.key.startsWith('HKCU:')), ok, problem);
     case 'win-dns':
-      return def(id, name, ps(`Set-DnsClientServerAddress -InterfaceAlias ${psq(fix.alias)} -ServerAddresses @(${fix.servers.map(psq).join(', ')}) -ErrorAction Stop; Clear-DnsClientCache; 'DNS_SET'`), true, ok, problem);
+      // Still automatic (no servers typed in for IPv4 or IPv6), as MendKit left it.
+      return def(id, name, ps(`$a = ${psq(fix.alias)}; $g = (Get-NetAdapter -Name $a -ErrorAction Stop).InterfaceGuid; $now = foreach ($t in 'Tcpip', 'Tcpip6') { (Get-ItemProperty -LiteralPath "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\$t\\Parameters\\Interfaces\\$g" -Name NameServer -ErrorAction SilentlyContinue).NameServer }; if ("$now".Trim()) { 'NOT_AS_MENDKIT_LEFT_IT: DNS servers'; exit 3 }; Set-DnsClientServerAddress -InterfaceAlias $a -ServerAddresses @(${fix.servers.map(psq).join(', ')}) -ErrorAction Stop; Clear-DnsClientCache; 'DNS_SET'`), true, ok, problem);
     case 'defender':
       return def(id, name, ps(`Add-MpPreference -Exclusion${fix.type} ${psq(fix.value)} -ErrorAction Stop; 'EXCLUSION_ADDED'`), true, ok, problem);
     case 'shortcut':
       return def(id, name, ps(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${psq(fix.file)}); if ($s.Arguments -cne ${psq(fix.to)}) { 'NOT_AS_MENDKIT_LEFT_IT: the shortcut'; exit 3 }; Copy-Item -LiteralPath ${psq(r.backup!)} -Destination ${psq(fix.file)} -Force -ErrorAction Stop; 'SHORTCUT_RESTORED'`), /\\(Public|ProgramData|All Users)\\/i.test(fix.file), ok, problem);
     case 'mac-proxy': {
       const s = shq(fix.service);
+      const off = [fix.web && macProxyIs('-getwebproxy', fix.service, 'off'), fix.secure && macProxyIs('-getsecurewebproxy', fix.service, 'off'), fix.socks && macProxyIs('-getsocksfirewallproxy', fix.service, 'off'), fix.pac && macPacIs(fix.service, 'off')].filter(Boolean);
       const parts = [fix.web && `networksetup -setwebproxy ${s} ${shq(fix.web.host)} ${shq(fix.web.port)}`, fix.secure && `networksetup -setsecurewebproxy ${s} ${shq(fix.secure.host)} ${shq(fix.secure.port)}`, fix.socks && `networksetup -setsocksfirewallproxy ${s} ${shq(fix.socks.host)} ${shq(fix.socks.port)}`, fix.pac && `networksetup -setautoproxyurl ${s} ${shq(fix.pac)}`].filter(Boolean);
-      return def(id, name, sh(`${parts.join(' && ')} && echo PROXY_ON`), true, ok, problem);
+      return def(id, name, sh(`{ ${off.join(' && ')}; } || { echo 'NOT_AS_MENDKIT_LEFT_IT: the proxy'; exit 3; }; ${parts.join(' && ')} && echo PROXY_ON`), true, ok, problem);
     }
     case 'mac-dns':
-      return def(id, name, sh(`networksetup -setdnsservers ${shq(fix.service)} ${fix.servers.map(shq).join(' ')} && echo DNS_SET`), true, ok, problem);
+      return def(id, name, sh(`[ ${macDnsNow(fix.service)} = '' ] || { echo 'NOT_AS_MENDKIT_LEFT_IT: DNS servers'; exit 3; }; networksetup -setdnsservers ${shq(fix.service)} ${fix.servers.map(shq).join(' ')} && echo DNS_SET`), true, ok, problem);
     case 'gsettings':
-      return def(id, name, sh(`gsettings set ${fix.schema} ${fix.key} ${shq(fix.from)} && echo PROXY_ON`), false, ok, problem);
+      return def(id, name, sh(`[ "$(gsettings get ${shq(fix.schema)} ${shq(fix.key)})" = ${shq(`'${fix.to}'`)} ] || { echo 'NOT_AS_MENDKIT_LEFT_IT: the proxy'; exit 3; }; gsettings set ${shq(fix.schema)} ${shq(fix.key)} ${shq(fix.from)} && echo PROXY_ON`), false, ok, problem);
     case 'kde-proxy':
-      return def(id, name, sh(`${fix.tool} --file kioslaverc --group 'Proxy Settings' --key ProxyType ${shq(fix.from)} && echo PROXY_ON`), false, ok, problem);
+      return def(id, name, sh(`${kdeTypeIs(fix.tool, fix.to)} || { echo 'NOT_AS_MENDKIT_LEFT_IT: the proxy'; exit 3; }; ${shq(fix.tool)} --file kioslaverc --group 'Proxy Settings' --key ProxyType ${shq(fix.from)} && echo PROXY_ON`), false, ok, problem);
     case 'nm-dns': {
+      const cleared = [fix.v4 && nmDnsIs(fix.uuid, 'ipv4', ''), fix.v6 && nmDnsIs(fix.uuid, 'ipv6', '')].filter(Boolean).join(' && ');
       const mods = [fix.v4 && `ipv4.dns ${shq(fix.v4.dns)} ipv4.ignore-auto-dns ${shq(fix.v4.ignore)}`, fix.v6 && `ipv6.dns ${shq(fix.v6.dns)} ipv6.ignore-auto-dns ${shq(fix.v6.ignore)}`].filter(Boolean).join(' ');
-      return def(id, name, sh(`nmcli connection modify ${shq(fix.uuid)} ${mods} && { nmcli device reapply ${shq(fix.device)} 2>/dev/null || nmcli connection up ${shq(fix.uuid)}; } && echo DNS_SET`), true, ok, problem);
+      return def(id, name, sh(`{ ${cleared}; } || { echo 'NOT_AS_MENDKIT_LEFT_IT: DNS servers'; exit 3; }; nmcli connection modify ${shq(fix.uuid)} ${mods} && { nmcli device reapply ${shq(fix.device)} 2>/dev/null || nmcli connection up ${shq(fix.uuid)}; } && echo DNS_SET`), true, ok, problem);
     }
     case 'desktop-file':
       return desktopFileStep(fix, r.backup!, 'undo', id, name);
     case 'set-aside':
       return setAsideStep(fix.file, r.backup!, 'undo', id, name);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The Undo Center journal
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The registry values a fix can change, and nothing else. The journal lives in the user's own folder, where
+ * any program running as the user can write; an undo runs with administrator rights, so a record naming
+ * anything else is never acted on.
+ */
+const REG_ALLOWED: [RegExp, RegExp][] = [
+  [/^HK(CU|LM):\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings$/i, /^(ProxyEnable|AutoConfigURL)$/],
+  [/^HK(CU|LM):\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\Connections$/i, /^(DefaultConnectionSettings|WinHttpSettings)$/],
+  [/^HKLM:\\SOFTWARE\\(WOW6432Node\\)?Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\[^\\]+$/i, /^Debugger$/],
+  [/^HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\[^\\]+$/i, /^MonitorProcess$/],
+  [/^HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon$/i, /^(Shell|Userinit)$/],
+  [/^HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon$/i, /^Shell$/],
+  [/^HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters$/i, /^DataBasePath$/],
+];
+const REG_TYPES = ['String', 'ExpandString', 'DWord', 'QWord', 'Binary', 'MultiString'];
+
+export interface JournalContext {
+  platform: string;
+  /** MendKit's own folder for copies (hijack-backups). */
+  backupDir: string;
+  /** The user's home folder (launchers and SSH keys live under it). */
+  home: string;
+  /** The hosts file of this system. */
+  hostsFile: string;
+}
+
+/** True when a journal record is one MendKit's own fixes could have written, on this computer. */
+export function validUndoRecord(r: unknown, ctx: JournalContext): r is UndoRecord {
+  const x = r as UndoRecord;
+  if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !/^[\w.-]+$/.test(x.id) || typeof x.title !== 'string' || typeof x.when !== 'string' || x.platform !== ctx.platform || !x.fix || typeof x.fix !== 'object') return false;
+  const str = (v: unknown, max = 2000): v is string => typeof v === 'string' && v.length <= max && !/[\0\r\n]/.test(v);
+  const pathApi = ctx.platform === 'win32' ? path.win32 : path.posix;
+  const inside = (file: unknown, dir: string): boolean => str(file) && pathApi.isAbsolute(file) && pathApi.dirname(pathApi.normalize(file)).toLowerCase() === pathApi.normalize(dir).toLowerCase();
+  const under = (file: unknown, dir: string): boolean => str(file) && pathApi.isAbsolute(file) && !pathApi.relative(dir, pathApi.normalize(file)).startsWith('..') && !pathApi.isAbsolute(pathApi.relative(dir, pathApi.normalize(file)));
+  const f = x.fix;
+  switch (f.kind) {
+    case 'hosts':
+      return str(f.file) && pathApi.normalize(f.file).toLowerCase() === pathApi.normalize(ctx.hostsFile).toLowerCase() && inside(x.backup, ctx.backupDir) && inside(x.wrote, ctx.backupDir);
+    case 'reg':
+      return Array.isArray(f.ops) && f.ops.length > 0 && f.ops.every((o) => o && str(o.key) && str(o.name) && REG_TYPES.includes(o.t) && (o.tt === undefined || REG_TYPES.includes(o.tt)) && REG_ALLOWED.some(([k, n]) => k.test(o.key) && n.test(o.name)) && [o.from, o.to].every((v) => v === null || typeof v === 'number' || str(v, 100000)));
+    case 'win-dns':
+      return str(f.alias, 256) && Array.isArray(f.servers) && f.servers.every((v) => isIPv4(v) || isIPv6(v));
+    case 'defender':
+      return ['Path', 'Process', 'Extension', 'IpAddress'].includes(f.type) && str(f.value);
+    case 'shortcut':
+      return str(f.file) && /\.lnk$/i.test(f.file) && str(f.from) && str(f.to) && inside(x.backup, ctx.backupDir);
+    case 'mac-proxy': {
+      const hp = (v: unknown) => v === undefined || (!!v && str((v as any).host, 256) && /^\d{0,5}$/.test(String((v as any).port)));
+      return str(f.service, 256) && hp(f.web) && hp(f.secure) && hp(f.socks) && (f.pac === undefined || str(f.pac));
+    }
+    case 'mac-dns':
+      return str(f.service, 256) && Array.isArray(f.servers) && f.servers.every((v) => isIPv4(v) || isIPv6(v));
+    case 'gsettings':
+      return f.schema === 'org.gnome.system.proxy' && f.key === 'mode' && ['none', 'manual', 'auto'].includes(f.from) && ['none', 'manual', 'auto'].includes(f.to);
+    case 'kde-proxy':
+      return /^\/[\w./-]*\/kwriteconfig[56]$/.test(f.tool) && /^[0-4]$/.test(f.from) && /^[0-4]$/.test(f.to);
+    case 'nm-dns': {
+      const fam = (v: unknown) => v === undefined || (!!v && str((v as any).dns, 1000) && String((v as any).dns).split(',').filter(Boolean).every((a) => isIPv4(a) || isIPv6(a)) && /^(yes|no)$/.test((v as any).ignore));
+      return str(f.uuid, 64) && str(f.name, 256) && str(f.device, 64) && fam(f.v4) && fam(f.v6);
+    }
+    case 'desktop-file':
+      return str(f.file) && /\.desktop$/.test(f.file) && (under(f.file, pathApi.join(ctx.home, '.local', 'share', 'applications')) || under(f.file, pathApi.join(ctx.home, 'Desktop'))) && str(f.from) && str(f.to) && inside(x.backup, ctx.backupDir);
+    case 'set-aside':
+      return str(f.file) && under(f.file, ctx.home) && /^authorized_keys2?$/.test(pathApi.basename(f.file)) && x.backup === `${f.file}.mendkit-aside-${x.id}`;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Reads the journal. A file that cannot be read as a list is kept beside it under another name (never
+ * overwritten by the next fix), and records that fail validUndoRecord are left out.
+ */
+export function readUndoJournal(file: string, ctx: JournalContext): UndoRecord[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  try {
+    const j = JSON.parse(text);
+    if (!Array.isArray(j)) throw new Error('not a list');
+    return j.filter((r) => validUndoRecord(r, ctx));
+  } catch {
+    try {
+      fs.renameSync(file, `${file}.unreadable-${stamp()}`);
+    } catch {
+      /* left where it is; the next write replaces it */
+    }
+    return [];
+  }
+}
+
+/** Writes the journal so a crash half-way never leaves a cut-off file: a new file, then renamed over the old. */
+export function writeUndoJournal(file: string, records: UndoRecord[]): void {
+  const tmp = `${file}.writing`;
+  fs.writeFileSync(tmp, JSON.stringify(records, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+/** What an undo writes back, in plain words, from the record itself (not its title), for the question before it. */
+export function undoDetails(r: UndoRecord): string[] {
+  const f = r.fix;
+  const cut = (v: unknown) => (String(v).length > 160 ? `${String(v).slice(0, 160)}...` : String(v));
+  switch (f.kind) {
+    case 'hosts':
+      return [`Puts back the hosts file (${f.file}) as it was, from MendKit's copy.`];
+    case 'reg':
+      return f.ops.map((o) => (o.from === null ? `Removes ${o.key}\\${o.name}.` : `Writes ${o.key}\\${o.name} = ${o.t === 'Binary' ? '(the old connection settings)' : cut(o.from)}.`));
+    case 'win-dns':
+    case 'mac-dns':
+      return [`Sets the DNS servers back to ${f.servers.join(', ')}.`];
+    case 'defender':
+      return [`Adds the Microsoft Defender exclusion back: ${f.value}.`];
+    case 'shortcut':
+    case 'desktop-file':
+      return [`Puts back ${f.file} as it was, with: ${cut(f.from)}.`];
+    case 'mac-proxy':
+      return [`Switches the proxy on ${f.service} back on: ${[f.web && `${f.web.host}:${f.web.port}`, f.secure && `${f.secure.host}:${f.secure.port}`, f.socks && `SOCKS ${f.socks.host}:${f.socks.port}`, f.pac].filter(Boolean).join(', ')}.`];
+    case 'gsettings':
+    case 'kde-proxy':
+      return ['Switches the desktop proxy setting back on.'];
+    case 'nm-dns':
+      return [`Sets the DNS servers of ${f.name} back to ${[f.v4?.dns, f.v6?.dns].filter(Boolean).join(', ')}.`];
+    case 'set-aside':
+      return [`Moves the SSH key file back to ${f.file}.`];
   }
 }

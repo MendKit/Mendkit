@@ -5,8 +5,8 @@ import * as path from 'path';
 import { Engine } from '../engine/runner';
 import { requireConfirmed } from '../engine/safety';
 import { RunSummary } from '../engine/types';
-import { addKeyCommand, encryptionChecks, isMount, keyFileText, removeAddedKeyCommand, resumeCommand, suspendCommand } from '../engine/encryption';
-import { readEncryptionFacts, windowsRecoveryKeys } from './encryptionprobe';
+import { addKeyCommand, encryptionChecks, isMount, keyFileText, keyIdWatcher, removeAddedKeyCommand, resumeCommand, saveKeyRefusal, suspendCommand } from '../engine/encryption';
+import { readEncryptionFacts, windowsDriveEncryption, windowsRecoveryKeys } from './encryptionprobe';
 import { isElevated } from './system';
 
 /**
@@ -54,8 +54,11 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
     const opts = { title: 'Save the recovery key', defaultPath: `BitLocker recovery key ${os.hostname()} ${mount.replace(':', '')}.txt`, filters: [{ name: 'Text file', extensions: ['txt'] }] };
     const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
     if (r.canceled || !r.filePath) return null;
-    // A key kept on the drive it unlocks cannot be read when that drive is locked.
-    if (path.parse(path.resolve(r.filePath)).root.toUpperCase().startsWith(mount.toUpperCase())) throw new Error(`Choose another drive, such as a USB stick: a key saved on ${mount} cannot be read when ${mount} is locked.`);
+    // A key kept where it can only be read once the drive it unlocks is open is no key at all.
+    const root = path.parse(path.resolve(r.filePath)).root;
+    const letter = /^([A-Z]:)/i.exec(root)?.[1];
+    const why = saveKeyRefusal(mount, root, letter && letter.toUpperCase() !== mount.toUpperCase() ? await windowsDriveEncryption(letter) : null);
+    if (why) throw new Error(why);
     fs.writeFileSync(r.filePath, keyFileText({ computer: os.hostname(), mount, keys, when: new Date() }));
     return r.filePath;
   });
@@ -77,10 +80,10 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
   ipcMain.handle('encryption-add-key', async (_e, mount: string, confirmed?: boolean) => {
     requireConfirmed(confirmed, 'Adding a recovery key');
     if (!win || !isMount(mount)) throw new Error('Not a BitLocker drive');
-    let id = '';
+    // Output arrives in pieces: the ID line can be split between two of them.
+    const watch = keyIdWatcher();
     const sub = (e: { type: string; text?: string }) => {
-      const m = e.type === 'output' ? /NEW_KEY_ID: (\{[0-9A-F-]{36}\})/i.exec(e.text ?? '') : null;
-      if (m) id = m[1];
+      if (e.type === 'output') watch.feed(e.text ?? '');
     };
     engine.on('event', sub);
     let s: RunSummary;
@@ -89,6 +92,7 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
     } finally {
       engine.off('event', sub);
     }
+    const id = watch.id();
     if (s.steps[0]?.status === 'ok' && id) fs.writeFileSync(journalFile(), JSON.stringify([...readAdded(), { id, mount, when: new Date().toISOString() }], null, 2));
     return s;
   });

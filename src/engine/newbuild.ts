@@ -73,21 +73,40 @@ export function partNumberSpeed(part: string): number | null {
   return ballistix ? hundreds(ballistix[1]) : null;
 }
 
-/** The channel a slot belongs to, from names such as "DIMM_A2", "ChannelB-DIMM0", "Controller0-ChannelA" or "A1". */
+/**
+ * The channel a slot belongs to, from names such as "DIMM_A2", "ChannelB-DIMM0", "A1" or "P0 CHANNEL B".
+ * Intel boards since 12th gen name DDR5 slots per memory controller: "Controller0-ChannelA-DIMM1" and
+ * "Controller1-ChannelA-DIMM1" are two different channels (0A and 1A), which is how two sticks run dual channel.
+ */
 export function channelOf(slot: string, bank = ''): string | null {
   for (const s of [slot, bank]) {
     const m = /channel\s*([A-H])\b|channel([A-H])/i.exec(s) ?? /DIMM[_\s-]?([A-H])\d/i.exec(s) ?? /^([A-H])\d$/i.exec(s.trim()) ?? /\bCHANNEL\s+([A-H])\b/i.exec(s);
-    if (m) return (m[1] ?? m[2]).toUpperCase();
+    if (m) {
+      const ctl = /controller\s*(\d+)/i.exec(s)?.[1] ?? '';
+      return `${ctl}${(m[1] ?? m[2]).toUpperCase()}`;
+    }
   }
   return null;
 }
 
-const GPU_VENDOR = (name: string, vendor: string) => {
+/** SMBIOS chassis types: portable ones (laptop, notebook, tablet...), and ones that are clearly desktops. */
+const PORTABLE_CHASSIS = [8, 9, 10, 11, 14, 30, 31, 32];
+const DESKTOP_CHASSIS = [3, 4, 5, 6, 7, 13, 15, 16, 24, 35, 36];
+/** A laptop has a portable chassis; a battery alone is not enough, because a UPS on USB reports one too. */
+export function isPortable(chassis: number[], battery: boolean): boolean {
+  if (chassis.some((c) => PORTABLE_CHASSIS.includes(c))) return true;
+  if (chassis.some((c) => DESKTOP_CHASSIS.includes(c))) return false;
+  return battery;
+}
+
+export const GPU_VENDOR = (name: string, vendor: string) => {
   const t = `${name} ${vendor}`;
   if (/nvidia|geforce|quadro|rtx|gtx/i.test(t)) return 'nvidia';
-  if (/intel/i.test(t) && /arc/i.test(t)) return 'intel-arc';
+  // Arc cards have a model number (A380, A770, B580); "Intel Arc Graphics" alone is a Core Ultra's built-in graphics.
+  if (/intel/i.test(t) && /arc(\(tm\))?\s*(pro\s*)?[ab]\d{2,3}\b/i.test(name)) return 'intel-arc';
   if (/intel/i.test(t)) return 'intel';
-  if (/radeon\s*(\(tm\)\s*)?(graphics|vega \d+ graphics)$|radeon\(tm\) graphics|amd radeon graphics/i.test(name)) return 'amd-igpu';
+  // Built into Ryzen processors: "AMD Radeon(TM) Graphics", "Radeon Vega 8 Graphics", "AMD Radeon 780M Graphics".
+  if (/radeon\s*(\(tm\)\s*)?(graphics|vega \d+ graphics)$|radeon\(tm\) graphics|amd radeon graphics|radeon\s*(\(tm\)\s*)?\d{3}m\b/i.test(name)) return 'amd-igpu';
   if (/amd|radeon|ati/i.test(t)) return 'amd';
   return 'other';
 };
@@ -116,7 +135,7 @@ export function buildChecks(f: BuildFacts, now = new Date()): BuildCheck[] {
     const chans = sticks.map((s) => channelOf(s.slot, s.bank));
     const slots = f.slots ?? 0;
     if (sticks.length === 2 && slots >= 4 && chans[0] && chans[0] === chans[1] && desktop)
-      add({ id: 'memory-channels', level: 'attention', title: `Both memory sticks are on channel ${chans[0]}`, message: 'Two sticks on one channel run at half the bandwidth. Move one to the other channel; the board manual names the slots to use for two sticks (usually the second and fourth slot from the processor, often labelled A2 and B2).', items });
+      add({ id: 'memory-channels', level: 'attention', title: /^[A-H]$/.test(chans[0]) ? `Both memory sticks are on channel ${chans[0]}` : 'Both memory sticks are on the same memory channel', message: 'Two sticks on one channel run at half the bandwidth. Move one to the other channel; the board manual names the slots to use for two sticks (usually the second and fourth slot from the processor, often labelled A2 and B2).', items });
     else if (sticks.length === 1 && slots >= 2)
       add({ id: 'memory-channels', level: 'info', title: 'One memory stick', message: `It works, but a second matching stick (in the slot the board manual names) doubles the memory bandwidth, which helps games and the built-in graphics. ${slots} slots in total.` });
     else if (new Set(sticks.map((s) => `${s.sizeGb}|${s.part}`)).size > 1)
@@ -129,7 +148,17 @@ export function buildChecks(f: BuildFacts, now = new Date()): BuildCheck[] {
   else {
     const basic = f.gpus.filter((g) => g.basic);
     const broken = f.gpus.filter((g) => !g.basic && g.error);
-    if (basic.length) add({ id: 'graphics-driver', level: 'problem', title: 'The graphics card has no driver', message: `${basic.map((g) => g.name).join(', ')}: Windows is using its basic display driver, so games, video and extra monitors will not work properly. Install the driver from NVIDIA, AMD or Intel (or the maker's tool on the Updates screen).`, actions: ['drivers'] });
+    if (basic.length)
+      add({
+        id: 'graphics-driver',
+        level: 'problem',
+        title: 'The graphics card has no driver',
+        message:
+          f.platform === 'win32'
+            ? `${basic.map((g) => g.name).join(', ')}: Windows is using its basic display driver, so games, video and extra monitors will not work properly. Install the driver from NVIDIA, AMD or Intel (or the maker's tool on the Updates screen).`
+            : `${basic.map((g) => g.name).join(', ')}: no graphics driver is in use, so games, video and extra monitors will not work properly. Install one: on Ubuntu and Mint, Additional Drivers (or Driver Manager); for NVIDIA, the recommended nvidia driver package.`,
+        actions: ['drivers'],
+      });
     if (broken.length) add({ id: 'graphics-error', level: 'problem', title: 'The graphics card reports a problem', message: `${broken.map((g) => `${g.name} (Device Manager code ${g.error})`).join(', ')}. Reinstall its driver; if that does not help, reseat the card and check its power cables.`, actions: ['device-manager', 'drivers'] });
     const vendors = f.gpus.map((g) => ({ ...g, kind: GPU_VENDOR(g.name, g.vendor) }));
     const dgpu = vendors.filter((g) => discrete(g.kind));

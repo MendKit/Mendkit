@@ -48,7 +48,7 @@
   "ifeo": {
     "blockedTargets": ["msmpeng.exe", "msascui.exe", "mpcmdrun.exe", "msseces.exe", "securityhealthsystray.exe", "securityhealthservice.exe", "mbam.exe", "mbamtray.exe", "mbamservice.exe", "avastui.exe", "avgui.exe", "avp.exe", "avpui.exe", "ekrn.exe", "egui.exe", "bdagent.exe", "mcshield.exe", "hitmanpro.exe", "hitmanpro_x64.exe", "adwcleaner.exe", "rkill.exe", "tdsskiller.exe", "autoruns.exe", "autoruns64.exe", "taskmgr.exe", "regedit.exe", "cmd.exe", "powershell.exe", "explorer.exe", "rstrui.exe", "msconfig.exe", "mmc.exe", "mrt.exe"],
     "backdoorTargets": ["sethc.exe", "utilman.exe", "osk.exe", "magnify.exe", "narrator.exe", "displayswitch.exe", "atbroker.exe"],
-    "knownDebuggers": ["procexp.exe", "procexp64.exe", "procexp64a.exe", "vsjitdebugger.exe", "windbg.exe", "windbgx.exe", "ntsd.exe", "cdb.exe"]
+    "knownDebuggers": ["procexp.exe", "procexp64.exe", "procexp64a.exe", "systeminformer.exe", "processhacker.exe", "vsjitdebugger.exe", "windbg.exe", "windbgx.exe", "ntsd.exe", "cdb.exe"]
   },
   "certs": {
     "bad": ["Superfish", "eDellRoot", "DSDTestProvider", "PrivDog", "Komodia", "Sendori", "WebMakerPlus", "SearchProtect", "Wajam", "Sweet Page"],

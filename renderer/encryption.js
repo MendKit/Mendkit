@@ -116,11 +116,11 @@ async function encryptionUndoSection(view) {
     return;
   }
   if (!list.length || !view.isConnected) return;
-  view.append(el('h2', { textContent: 'Recovery keys MendKit added' }), el('p', { className: 'dim', textContent: 'Extra BitLocker recovery keys added on the Drive encryption screen. Remove one only if the customer does not want it; the drive keeps unlocking as before.' }));
+  view.append(el('h2', { textContent: 'Recovery keys MendKit added' }), el('p', { className: 'dim', textContent: 'BitLocker recovery keys added on the Drive encryption screen. Remove one only if the customer does not want it; the drive keeps unlocking as before, but a saved copy of that key stops working.' }));
   const t = el('table');
   for (const k of list) {
     const b = el('button', { className: 'ghost run', textContent: 'Remove' });
-    b.onclick = () => confirmFirst(b, { title: `Remove the recovery key MendKit added to ${k.mount}?`, lines: ['A printed or saved copy of that key stops working. MendKit will not remove it if it is the only way left to unlock the drive.'], yes: 'Yes, remove it' }, () => run(async () => showResults(await api.encryptionRemoveAddedKey(k.id, true))));
+    b.onclick = () => confirmFirst(b, { title: `Remove the recovery key MendKit added to ${k.mount}?`, lines: ['A printed or saved copy of that key stops working. If it is the drive\'s only recovery key, the drive has no recovery key again. MendKit will not remove it if it is the only way left to unlock the drive.'], yes: 'Yes, remove it' }, () => run(async () => showResults(await api.encryptionRemoveAddedKey(k.id, true))));
     t.append(el('tr', {}, el('td', {}, el('strong', { textContent: `${k.mount} key ${k.id.replace(/[{}]/g, '').slice(0, 8)}` }), el('br'), el('small', { textContent: `Added ${new Date(k.when).toLocaleString()}` })), el('td', { className: 'act' }, b)));
   }
   view.append(t);

@@ -15,6 +15,7 @@ import * as H from '../engine/hijack';
 import * as E from '../engine/encryption';
 import * as B from '../engine/newbuild';
 import { desktopLauncher, iniValue, nmFields, parseNetworksetup, psList, trustSettingNames, winHttpFact, winProxyFact } from '../main/hijackprobe';
+import { features2ReviewTests } from './features2-review-test';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`features2: ${msg}`);
@@ -280,7 +281,7 @@ function hijackCommands(root: string, lists: H.HijackLists, tmp: string): void {
   });
   must(!problems.length, problems.join('\n'));
   const script = H.regScript([{ key: 'HKCU:\\x', name: 'ProxyEnable', t: 'DWord', from: 1, to: 0 }], 'undo');
-  must(/e=0; p=1/.test(script) && /NOT_AS_MENDKIT_LEFT_IT/.test(script) && /exit 3/.test(script), 'the registry undo does not check for the value MendKit left first');
+  must(/e=0; pt='DWord'; p=1/.test(script) && /NOT_AS_MENDKIT_LEFT_IT/.test(script) && /exit 3/.test(script), 'the registry undo does not check for the value MendKit left first');
   must(/Get-MkBlobMeaning \$c\) -cne/.test(script) && /ToUInt32\(\$cb, 4\) \+ 1/.test(script), 'connection blobs are not compared by meaning, or not written back with the next counter');
 }
 
@@ -335,7 +336,7 @@ function encryptionJudgements(): void {
 function buildJudgements(): void {
   const cases: [string, number | null][] = [['CMK32GX4M2E3200C16', 3200], ['F4-3600C16-16GVKC', 3600], ['KF560C36BBEK2-32', 6000], ['KF432C16BB/16', 3200], ['KF426C16BB/8', 2666], ['BL2K16G36C16U4B', 3600], ['F5-6000J3038F16GX2-TZ5RK', 6000], ['M378A1K43CB2-CTD', null], ['CT16G4DFRA32A', null], ['', null]];
   for (const [p, want] of cases) must(B.partNumberSpeed(p) === want, `part number ${p} read as ${B.partNumberSpeed(p)}, not ${want}`);
-  const chans: [string, string, string | null][] = [['DIMM_A2', '', 'A'], ['ChannelB-DIMM0', 'BANK 2', 'B'], ['Controller0-ChannelA-DIMM0', '', 'A'], ['A1', '', 'A'], ['DIMM 0', 'P0 CHANNEL B', 'B'], ['DIMM0', 'BANK 0', null]];
+  const chans: [string, string, string | null][] = [['DIMM_A2', '', 'A'], ['ChannelB-DIMM0', 'BANK 2', 'B'], ['Controller0-ChannelA-DIMM0', '', '0A'], ['A1', '', 'A'], ['DIMM 0', 'P0 CHANNEL B', 'B'], ['DIMM0', 'BANK 0', null]];
   for (const [s, b, want] of chans) must(B.channelOf(s, b) === want, `slot ${s}/${b} read as channel ${B.channelOf(s, b)}`);
   const stick = (o: Partial<B.MemoryStick>): B.MemoryStick => ({ slot: 'DIMM_A2', bank: '', sizeGb: 16, speed: 2133, configured: 2133, part: 'CMK32GX4M2E3200C16', maker: 'Corsair', ...o });
   const facts = (o: Partial<B.BuildFacts>): B.BuildFacts => ({ platform: 'win32', laptop: false, memory: [stick({}), stick({ slot: 'DIMM_B2' })], slots: 4, gpus: [{ name: 'NVIDIA GeForce RTX 4070', driver: '32.0.15.6094', vendor: 'NVIDIA', error: 0, active: true, basic: false }], disks: [{ id: '0', name: 'Samsung 990', sizeGb: 1000, style: 'GPT', unallocatedGb: 0, system: true, media: 'SSD' }], devices: [], firmware: { vendor: 'AMI', version: '1.20', date: '2026-06-01', board: 'B650', boardMaker: 'ASUS' }, secureBoot: true, tpm: { present: true, version: '2.0, 0, 1.59' }, virtualization: true, activated: true, links: [{ name: 'Ethernet', speedMbps: 1000 }], ...o });
@@ -422,6 +423,7 @@ export async function features2Tests(root: string): Promise<void> {
     wording(root);
     powershellNames(root);
     console.log('features2 screens: every change asks first, the Undo Center shows the new sections, the wording is plain OK');
+    await features2ReviewTests(root);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

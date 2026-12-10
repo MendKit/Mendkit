@@ -33,7 +33,7 @@ $o.proxy = @(foreach ($h in 'HKCU', 'HKLM') { $k = "$($h):\\$is"; @{ hive = $h; 
 $o.perUser = Get-MkRegValue 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' 'ProxySettingsPerUser'
 $o.winhttp = Get-MkRegValue "HKLM:\\$is\\Connections" 'WinHttpSettings'
 $o.env = @(foreach ($s in @(@{ w = 'this account''s environment variables'; k = 'HKCU:\\Environment' }, @{ w = 'the computer''s environment variables'; k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment' })) { foreach ($n in 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY') { $v = Get-MkRegValue $s.k $n; if ($v) { @{ where = $s.w; name = $n; value = [string]$v.v } } } })
-$o.dns = @(foreach ($a in @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' })) { $g = $a.InterfaceGuid; @{ alias = $a.Name; desc = $a.InterfaceDescription; static4 = [string](Get-MkRegValue "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$g" 'NameServer').v; static6 = [string](Get-MkRegValue "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces\\$g" 'NameServer').v; current = @((Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex).ServerAddresses) } })
+$o.dns = @(foreach ($a in @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' })) { $g = $a.InterfaceGuid; @{ alias = $a.Name; desc = $a.InterfaceDescription; static4 = [string](Get-MkRegValue "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$g" 'NameServer').v; static6 = [string](Get-MkRegValue "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces\\$g" 'NameServer').v; dhcp4 = [string](Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).Dhcp; current = @((Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex).ServerAddresses) } })
 $o.defender = $null
 if (Get-Command Get-MpPreference -ErrorAction SilentlyContinue) {
   $mp = Get-MpPreference
@@ -49,9 +49,9 @@ if (Get-Command Get-MpPreference -ErrorAction SilentlyContinue) {
   }
 }
 $o.ifeo = @()
-foreach ($base in 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options') { foreach ($k in @(Get-ChildItem -LiteralPath $base)) { $d = $k.GetValue('Debugger'); if ($d) { $o.ifeo += @{ key = "$base\\$($k.PSChildName)"; exe = $k.PSChildName; name = 'Debugger'; value = [string]$d } } } }
+foreach ($base in 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options') { foreach ($k in @(Get-ChildItem -LiteralPath $base)) { $d = Get-MkRegValue "$base\\$($k.PSChildName)" 'Debugger'; if ($d -and $d.v) { $o.ifeo += @{ key = "$base\\$($k.PSChildName)"; exe = $k.PSChildName; name = 'Debugger'; value = [string]$d.v; t = $d.t } } } }
 $spe = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit'
-foreach ($k in @(Get-ChildItem -LiteralPath $spe)) { $m = $k.GetValue('MonitorProcess'); if ($m) { $o.ifeo += @{ key = "$spe\\$($k.PSChildName)"; exe = $k.PSChildName; name = 'MonitorProcess'; value = [string]$m } } }
+foreach ($k in @(Get-ChildItem -LiteralPath $spe)) { $m = Get-MkRegValue "$spe\\$($k.PSChildName)" 'MonitorProcess'; if ($m -and $m.v) { $o.ifeo += @{ key = "$spe\\$($k.PSChildName)"; exe = $k.PSChildName; name = 'MonitorProcess'; value = [string]$m.v; t = $m.t } } }
 $wl = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
 $wu = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
 $o.winlogon = @(@{ hive = 'HKLM'; key = $wl; name = 'Shell'; value = (Get-MkRegValue $wl 'Shell') }, @{ hive = 'HKLM'; key = $wl; name = 'Userinit'; value = (Get-MkRegValue $wl 'Userinit') }, @{ hive = 'HKCU'; key = $wu; name = 'Shell'; value = (Get-MkRegValue $wu 'Shell') })
@@ -112,21 +112,32 @@ export function winHttpFact(v: RegValue | null, key: string): ProxyFact | null {
   return { id: 'winhttp', where: 'Windows services (WinHTTP)', enabled: true, server: b.proxy, bypass: b.bypass, pac: '', fix: { kind: 'reg', ops: [{ key, name: 'WinHttpSettings', t: 'Binary', from: String(v.v), to: directBlob(String(v.v)) }] }, admin: true };
 }
 
+/** The hosts file this system reads by default. */
+export const hostsFilePath = (platform = process.platform): string => (platform === 'win32' ? path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts') : '/etc/hosts');
+
+/**
+ * Windows reads the hosts file from DataBasePath. The fix writes the usual folder as REG_EXPAND_SZ whatever type
+ * malware used, because written as REG_SZ "%SystemRoot%" is never expanded and Windows would read nothing.
+ */
+export function hostsFolderFact(dbp: RegValue | null, systemRoot: string, env: Record<string, string | undefined> = process.env): HijackFacts['hostsFolder'] {
+  if (!dbp) return null;
+  const usual = path.win32.join(systemRoot, 'System32', 'drivers', 'etc');
+  const expanded = String(dbp.v).replace(/%([^%]+)%/g, (_m: string, n: string) => env[n] ?? env[n.toUpperCase()] ?? (/^(systemroot|windir)$/i.test(n) ? systemRoot : `%${n}%`));
+  if (path.win32.normalize(expanded).toLowerCase().replace(/\\$/, '') === usual.toLowerCase()) return null;
+  return { value: expanded, usual, fix: { kind: 'reg', ops: [{ key: 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters', name: 'DataBasePath', t: dbp.t, tt: 'ExpandString', from: dbp.v, to: '%SystemRoot%\\System32\\drivers\\etc' }] } };
+}
+
 async function windowsFacts(base: HijackFacts): Promise<HijackFacts> {
   const r = await powershellScript(WIN_HIJACK, 120000);
   const f: HijackFacts = { ...base, proxies: null, dns: null, defender: null, ifeo: null, winlogon: null, appinit: null, shortcuts: null, certs: null, wmi: null };
   const root = process.env.SystemRoot || 'C:\\Windows';
+  f.systemRoot = root;
   const usual = path.win32.join(root, 'System32', 'drivers', 'etc');
   const file = path.win32.join(usual, 'hosts');
   const text = readText(file);
   f.hosts = { file, text, admin: true, error: text === null ? 'it may be missing, or locked by security software' : undefined };
   if (!r) return f;
-  const dbp = r.dataBasePath as RegValue | null;
-  if (dbp) {
-    const expanded = String(dbp.v).replace(/%([^%]+)%/g, (_m: string, n: string) => process.env[n] ?? process.env[n.toUpperCase()] ?? `%${n}%`);
-    if (path.win32.normalize(expanded).toLowerCase().replace(/\\$/, '') !== usual.toLowerCase())
-      f.hostsFolder = { value: expanded, usual, fix: { kind: 'reg', ops: [{ key: 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters', name: 'DataBasePath', t: dbp.t, from: dbp.v, to: '%SystemRoot%\\System32\\drivers\\etc' }] } };
-  }
+  f.hostsFolder = hostsFolderFact(r.dataBasePath as RegValue | null, root);
   const machineProxy = Number((r.perUser as RegValue | null)?.v) === 0;
   f.proxies = list(r.proxy)
     .filter((p: any) => p.hive === 'HKCU' || machineProxy)
@@ -138,17 +149,20 @@ async function windowsFacts(base: HijackFacts): Promise<HijackFacts> {
   f.dns = list(r.dns).map((a: any): DnsFact => {
     const manual = [...String(a.static4 ?? '').split(/[ ,]+/), ...String(a.static6 ?? '').split(/[ ,]+/)].filter((x) => isIPv4(x) || isIPv6(x));
     const current = list(a.current).map(String);
-    return { id: String(a.alias), where: `${a.alias} (${a.desc})`, manual, auto: current.filter((x) => !manual.includes(x)), fix: manual.length ? ({ kind: 'win-dns', alias: String(a.alias), servers: manual } as Fix) : undefined, admin: true };
+    // Typed-in IPv4 servers on an adapter whose own address is typed in too: there is no automatic DNS to go back to.
+    const v4 = manual.some((x) => isIPv4(x));
+    const dhcp = !v4 ? null : /^enabled$/i.test(String(a.dhcp4 ?? '')) ? true : /^disabled$/i.test(String(a.dhcp4 ?? '')) ? false : null;
+    return { id: String(a.alias), where: `${a.alias} (${a.desc})`, manual, auto: current.filter((x) => !manual.includes(x)), dhcp, fix: manual.length ? ({ kind: 'win-dns', alias: String(a.alias), servers: manual } as Fix) : undefined, admin: true };
   });
   if (r.defender) {
     const ex = list(r.defender.exclusions).map((e: any) => ({ type: e.type, value: String(e.value), policy: !!e.policy }));
     const policy = new Set(ex.filter((e) => e.policy).map((e) => `${e.type}|${e.value.toLowerCase()}`));
     const exclusions = ex.filter((e) => e.policy || !policy.has(`${e.type}|${e.value.toLowerCase()}`));
-    f.defender = { exclusions: r.defender.na && !exclusions.length ? null : exclusions, policyOff: list(r.defender.off).map(String), running: r.defender.mode ? !/not running|passive/i.test(String(r.defender.mode)) : null };
+    f.defender = { exclusions: r.defender.na && !exclusions.length ? null : exclusions, unreadable: !!r.defender.na, policyOff: list(r.defender.off).map(String), running: r.defender.mode ? !/not running|passive/i.test(String(r.defender.mode)) : null };
   }
   const seen = new Set<string>();
   f.ifeo = list(r.ifeo)
-    .map((e: any) => ({ key: String(e.key), exe: String(e.exe), name: e.name === 'MonitorProcess' ? ('MonitorProcess' as const) : ('Debugger' as const), value: String(e.value) }))
+    .map((e: any) => ({ key: String(e.key), exe: String(e.exe), name: e.name === 'MonitorProcess' ? ('MonitorProcess' as const) : ('Debugger' as const), value: String(e.value), t: e.t === 'ExpandString' ? ('ExpandString' as const) : ('String' as const) }))
     .filter((e) => {
       // On 64-bit Windows the 32-bit view of this key is the same key: list each entry once.
       const k = `${e.exe.toLowerCase()}|${e.name}|${e.value}`;
@@ -185,6 +199,22 @@ export function parseNetworksetup(out: string): Record<string, string> {
 /** Names of certificates with trust settings set by hand, from "security dump-trust-settings". */
 export const trustSettingNames = (out: string): string[] => [...out.matchAll(/^Cert \d+:\s*(.+)$/gm)].map((m) => m[1].trim());
 
+/** networksetup -getinfo: "DHCP Configuration" (automatic) or "Manual Configuration" (address typed in). */
+export function macDhcp(info: string): boolean | null {
+  const first = info.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  if (/^(DHCP|BOOTP) Configuration/i.test(first)) return true;
+  if (/^Manual Configuration/i.test(first)) return false;
+  return null;
+}
+
+/** NetworkManager: a family whose DNS was typed in, with its address typed in too (method manual), has no automatic DNS. */
+export function nmDhcp(v4dns: boolean, v6dns: boolean, m4 = '', m6 = ''): boolean | null {
+  const manual = (m: string) => /^(manual|disabled|link-local|shared)$/.test(m.trim());
+  if ((v4dns && manual(m4)) || (v6dns && manual(m6))) return false;
+  if (!m4.trim() && !m6.trim()) return null;
+  return true;
+}
+
 async function macFacts(base: HijackFacts): Promise<HijackFacts> {
   const f: HijackFacts = { ...base, proxies: [], dns: [], shortcuts: null, certs: [], cron: [] };
   const ns = '/usr/sbin/networksetup';
@@ -203,7 +233,7 @@ async function macFacts(base: HijackFacts): Promise<HijackFacts> {
     const server = [on(web) && `web ${web.server}:${web.port}`, on(secure) && `secure web ${secure.server}:${secure.port}`, on(socks) && `SOCKS ${socks.server}:${socks.port}`].filter(Boolean).join(', ');
     f.proxies!.push({ id: `mac:${svc}`, where: `${svc} (network service)`, enabled, server, bypass: '', pac: on(pac) ? pac.url ?? '' : '', autodetect: /on/i.test(wpad['auto proxy discovery'] ?? ''), fix: enabled || on(pac) ? fix : undefined, admin: true });
     const dns = (await run(ns, ['-getdnsservers', svc])).out.split('\n').map((s) => s.trim()).filter((s) => isIPv4(s) || isIPv6(s));
-    if (dns.length) f.dns!.push({ id: `mac:${svc}`, where: `${svc} (network service)`, manual: dns, auto: [], fix: { kind: 'mac-dns', service: svc, servers: dns }, admin: true });
+    if (dns.length) f.dns!.push({ id: `mac:${svc}`, where: `${svc} (network service)`, manual: dns, auto: [], dhcp: macDhcp((await run(ns, ['-getinfo', svc])).out), fix: { kind: 'mac-dns', service: svc, servers: dns }, admin: true });
   }
   // DNS servers in use (from the router unless typed in), for spotting a changed router.
   const scutil = (await run('/usr/sbin/scutil', ['--dns'])).out;
@@ -300,14 +330,15 @@ async function linuxFacts(base: HijackFacts, browsers: string[]): Promise<Hijack
     for (const line of active.out.split('\n').filter(Boolean)) {
       const [name, uuid, type, device] = nmFields(line);
       if (!uuid || /loopback|bridge|tun|wireguard|vpn/.test(type)) continue;
-      const vals = (await run('nmcli', ['-t', '-g', 'ipv4.dns,ipv4.ignore-auto-dns,ipv6.dns,ipv6.ignore-auto-dns', 'connection', 'show', uuid])).out.split('\n');
-      const ips = (s: string | undefined) => (s ?? '').split(/[,\s|]+/).filter((x) => isIPv4(x) || isIPv6(x));
+      // -e no: IPv6 addresses come without their colons escaped.
+      const vals = (await run('nmcli', ['-e', 'no', '-t', '-g', 'ipv4.dns,ipv4.ignore-auto-dns,ipv6.dns,ipv6.ignore-auto-dns,ipv4.method,ipv6.method', 'connection', 'show', uuid])).out.split('\n');
+      const ips = (s: string | undefined) => (s ?? '').replace(/\\:/g, ':').split(/[,\s|]+/).filter((x) => isIPv4(x) || isIPv6(x));
       const dns4 = ips(vals[0]);
       const dns6 = ips(vals[2]);
       const cur = (await run('nmcli', ['-t', '-g', 'IP4.DNS,IP6.DNS', 'device', 'show', device])).out;
       const manual = [...dns4, ...dns6];
       const fix: Fix | undefined = manual.length ? { kind: 'nm-dns', uuid, name, device, v4: dns4.length ? { dns: dns4.join(','), ignore: (vals[1] ?? 'no').trim() || 'no' } : undefined, v6: dns6.length ? { dns: dns6.join(','), ignore: (vals[3] ?? 'no').trim() || 'no' } : undefined } : undefined;
-      f.dns!.push({ id: uuid, where: `${name} (${device})`, manual, auto: ips(cur).filter((x) => !manual.includes(x)), fix, admin: true });
+      f.dns!.push({ id: uuid, where: `${name} (${device})`, manual, auto: ips(cur).filter((x) => !manual.includes(x)), dhcp: nmDhcp(dns4.length > 0, dns6.length > 0, vals[4], vals[5]), fix, admin: true });
     }
   } else {
     const ns = [...(readText('/etc/resolv.conf') ?? '').matchAll(/^nameserver\s+(\S+)/gm)].map((m) => m[1]);

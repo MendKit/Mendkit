@@ -107,7 +107,7 @@ function windowsChecks(f: EncryptionFacts): EncCheck[] {
       continue;
     }
     if (clearKey(v)) {
-      out.push({ id: `vol:${v.mount}`, level: 'info', title: `${name}: encryption is waiting to be switched on`, message: 'The drive is encrypted but not locked yet (device encryption waits for someone to sign in with a Microsoft account). Files can still be read if the drive is moved, and no recovery key is needed.', mount: v.mount, actions: [] });
+      out.push({ id: `vol:${v.mount}`, level: 'info', title: `Encryption on ${name} is waiting to be switched on`, message: 'The drive is encrypted but not locked yet (device encryption waits for someone to sign in with a Microsoft account). Files can still be read if the drive is moved, and no recovery key is needed.', mount: v.mount, actions: [] });
       continue;
     }
     if (/EncryptionInProgress|DecryptionInProgress/i.test(v.status)) {
@@ -121,7 +121,7 @@ function windowsChecks(f: EncryptionFacts): EncCheck[] {
     const paused = /Off/i.test(v.protection);
     if (paused) {
       const n = v.suspendCount;
-      out.push({ id: `vol:${v.mount}:paused`, level: 'attention', title: `${name}: protection is paused`, message: `The drive is encrypted but unlocks without checking${n ? `, for ${n} more restart${n === 1 ? '' : 's'}` : n === 0 ? ' until protection is resumed' : ''}. That is right during a firmware update. Resume protection before the computer goes back to the customer.`, mount: v.mount, actions: ['resume', 'show-key', 'save-key'] });
+      out.push({ id: `vol:${v.mount}:paused`, level: 'attention', title: `Protection is paused on ${name}`, message: `The drive is encrypted but unlocks without checking${n ? `, for ${n} more restart${n === 1 ? '' : 's'}` : n === 0 ? ' until protection is resumed' : ''}. That is right during a firmware update. Resume protection before the computer goes back to the customer.`, mount: v.mount, actions: ['resume', 'show-key', 'save-key'] });
     } else {
       out.push({
         id: `vol:${v.mount}:key`,
@@ -131,7 +131,8 @@ function windowsChecks(f: EncryptionFacts): EncCheck[] {
           ? 'Windows recorded saving the key to an account (listed below). Before firmware or hardware work, make sure the customer can get to it, or save a copy now. Pause protection for one restart before a firmware update.'
           : `MendKit found no record on this computer of the key being saved to an account. That does not prove it was not saved${w.microsoftAccount ? ' (this computer is signed in with a Microsoft account, which usually keeps it)' : ''}. Save a copy now, or check account.microsoft.com/devices/recoverykey while signed in as the customer.`,
         mount: v.mount,
-        actions: ['show-key', 'save-key', 'suspend', 'open-msa'],
+        // Pausing for a number of restarts only exists for the Windows drive; a data drive would stay paused.
+        actions: sys ? ['show-key', 'save-key', 'suspend', 'open-msa'] : ['show-key', 'save-key', 'open-msa'],
       });
     }
     if (!sys && v.autoUnlock) out.push({ id: `vol:${v.mount}:auto`, level: 'info', title: `${name} unlocks by itself`, message: 'This drive unlocks automatically once Windows has started. Moved to another computer it needs its own recovery key, so save that too.', mount: v.mount, actions: ['show-key', 'save-key'] });
@@ -246,7 +247,9 @@ const ps = (id: string, name: string, script: string, ok: string, problem: strin
 /** Pauses BitLocker for one restart, so a firmware update does not ask for the recovery key. */
 export function suspendCommand(mount: string): CommandDef {
   if (!isMount(mount)) throw new Error('Not a drive letter');
-  return ps('bitlocker-suspend', `Pause BitLocker on ${mount} for one restart`, `Suspend-BitLocker -MountPoint '${mount}' -RebootCount 1 -ErrorAction Stop | Out-Null; 'PAUSED'`, `Protection is paused until the next restart; it then resumes by itself. Update the firmware or do the hardware work now. The Drive encryption screen can resume it straight away.`, 'Protection could not be paused. The log has the reason.');
+  // Windows counts restarts only for the Windows drive (DisableKeyProtectors: "only available on OS volumes"):
+  // paused on a data drive it would stay paused, so only the Windows drive is paused.
+  return ps('bitlocker-suspend', `Pause BitLocker on ${mount} for one restart`, `$v = Get-BitLockerVolume -MountPoint '${mount}' -ErrorAction Stop; if ("$($v.VolumeType)" -ne 'OperatingSystem') { 'NOT_WINDOWS_DRIVE'; exit 3 }; Suspend-BitLocker -MountPoint '${mount}' -RebootCount 1 -ErrorAction Stop | Out-Null; 'PAUSED'`, `Protection is paused until the next restart; it then resumes by itself. Update the firmware or do the hardware work now. The Drive encryption screen can resume it straight away.`, 'Protection could not be paused. The log has the reason.', [{ pattern: 'NOT_WINDOWS_DRIVE', level: 'attention', message: 'Not paused: only the Windows drive is paused for one restart. Other drives do not need it for a firmware update.' }]);
 }
 
 export function resumeCommand(mount: string): CommandDef {
@@ -260,10 +263,52 @@ export function addKeyCommand(mount: string): CommandDef {
   return ps('bitlocker-add-key', `Add a recovery key to ${mount}`, `$before = @((Get-BitLockerVolume -MountPoint '${mount}' -ErrorAction Stop).KeyProtector | ForEach-Object { $_.KeyProtectorId }); Add-BitLockerKeyProtector -MountPoint '${mount}' -RecoveryPasswordProtector -ErrorAction Stop -WarningAction SilentlyContinue | Out-Null; $new = @((Get-BitLockerVolume -MountPoint '${mount}').KeyProtector | Where-Object { $_.KeyProtectorType -eq 'RecoveryPassword' -and $before -notcontains $_.KeyProtectorId }); "NEW_KEY_ID: $($new[0].KeyProtectorId)"`, 'A recovery key was added. Show it and save it now (to a USB stick or on paper), and tell the customer where it is.', 'A recovery key could not be added. The log has the reason.');
 }
 
-/** Removes only the recovery key MendKit added (by its ID), never the last way to unlock the drive. */
+/**
+ * Removes only the recovery key MendKit added (by its ID), never the last way to unlock the drive. The key is
+ * looked for on every drive, because a drive letter can change (a USB or data drive plugged in elsewhere).
+ */
 export function removeAddedKeyCommand(mount: string, id: string): CommandDef {
   if (!isMount(mount) || !/^\{[0-9A-F-]{36}\}$/i.test(id)) throw new Error('Not a drive letter or key ID');
-  return ps('bitlocker-remove-added-key', `Remove the recovery key MendKit added to ${mount}`, `$v = Get-BitLockerVolume -MountPoint '${mount}' -ErrorAction Stop; if (@($v.KeyProtector).Count -lt 2) { 'ONLY_KEY_LEFT'; exit 3 }; if (-not ($v.KeyProtector | Where-Object { $_.KeyProtectorId -eq '${id}' })) { 'ALREADY_GONE'; exit 0 }; Remove-BitLockerKeyProtector -MountPoint '${mount}' -KeyProtectorId '${id}' -ErrorAction Stop | Out-Null; 'REMOVED'`, 'The recovery key MendKit added was removed. The drive unlocks as it did before.', 'The key could not be removed. The log has the reason.', [{ pattern: 'ONLY_KEY_LEFT', level: 'attention', message: 'Not removed: it is the only way left to unlock the drive.' }, { pattern: 'ALREADY_GONE', level: 'good', message: 'That key had already been removed.' }]);
+  return ps(
+    'bitlocker-remove-added-key',
+    `Remove the recovery key MendKit added to ${mount}`,
+    `$id = '${id}'; $v = @(Get-BitLockerVolume -ErrorAction Stop | Where-Object { @($_.KeyProtector | Where-Object { $_.KeyProtectorId -eq $id -and "$($_.KeyProtectorType)" -eq 'RecoveryPassword' }).Count })[0]; if (-not $v) { $was = Get-BitLockerVolume -MountPoint '${mount}' -ErrorAction SilentlyContinue; if ($was -and "$($was.LockStatus)" -eq 'Unlocked') { 'ALREADY_GONE'; exit 0 }; 'KEY_DRIVE_MISSING'; exit 3 }; if (@($v.KeyProtector).Count -lt 2) { 'ONLY_KEY_LEFT'; exit 3 }; Remove-BitLockerKeyProtector -MountPoint $v.MountPoint -KeyProtectorId $id -ErrorAction Stop | Out-Null; "REMOVED from $($v.MountPoint)"`,
+    'The recovery key MendKit added was removed. The drive unlocks as it did before.',
+    'The key could not be removed. The log has the reason.',
+    [
+      { pattern: 'ONLY_KEY_LEFT', level: 'attention', message: 'Not removed: it is the only way left to unlock the drive.' },
+      { pattern: 'KEY_DRIVE_MISSING', level: 'attention', message: 'Not removed: the drive with that key is not connected, or is locked. Connect and unlock it, then try again.' },
+      { pattern: 'ALREADY_GONE', level: 'good', message: 'That key had already been removed.' },
+    ],
+  );
+}
+
+/** Watches a job's output for the ID of the key just added, even when the line arrives in pieces. */
+export function keyIdWatcher(): { feed: (text: string) => void; id: () => string } {
+  let buf = '';
+  let found = '';
+  return {
+    feed: (text: string) => {
+      buf = (buf + text).slice(-4000);
+      const m = /NEW_KEY_ID: (\{[0-9A-F-]{36}\})/i.exec(buf);
+      if (m) found = m[1];
+    },
+    id: () => found,
+  };
+}
+
+/**
+ * Why a recovery key must not be saved on the chosen drive, or null when it may. A key is useless where it can
+ * only be read once the drive it unlocks is open: on that drive itself, on another drive that is encrypted and
+ * unlocks by itself with it, or on the encrypted Windows drive (if Windows asks for its key, nothing on it can
+ * be read). An encrypted USB stick with its own password is fine.
+ */
+export function saveKeyRefusal(mount: string, target: string, info: { encrypted: boolean; autoUnlock: boolean; system: boolean } | null): string | null {
+  const letter = /^([A-Z]:)/i.exec(target)?.[1]?.toUpperCase();
+  if (!letter) return null;
+  if (letter === mount.toUpperCase()) return `Choose another drive, such as a USB stick: a key saved on ${mount} cannot be read when ${mount} is locked.`;
+  if (info?.encrypted && (info.autoUnlock || info.system)) return `Choose another drive, such as a USB stick: ${letter} is encrypted with BitLocker too and only opens once this computer has started, so a key saved there cannot be read when ${mount} is locked or the computer stops working.`;
+  return null;
 }
 
 /** The text file saved for the customer: which computer and drive, the key's ID and the key. */

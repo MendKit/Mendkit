@@ -20,14 +20,14 @@ G('mk-hijack',MK,'Hijacked settings','Finding and putting back the settings adwa
   S('On Windows, click Restart as administrator first if MendKit offers it.',see='Without administrator rights the Microsoft Defender exclusions and the hidden WMI tasks cannot be read, and most fixes are skipped.'),
   S('Click Scan.',see='Up to a minute later, one box per check with Fine, For information, Look at this, Problem or Not checked. Under each, what was found, in plain words, and why it matters.')],'steps'),
  sec('Choose what to put back',[
-  S('Read each item marked Problem or Look at this.',tip='Clear problems are ticked for you, such as a website sent to another server, criminal DNS servers, or a redirect that stops an antivirus tool opening. Items that are often set on purpose (a work proxy, a chosen DNS service, an exclusion for a game) are left unticked.'),
+  S('Read each item marked Problem or Look at this.',tip='Clear problems are ticked for you, such as a bank or Google sent to another server, criminal DNS servers, a browser\'s own shortcut with a website added, or a redirect that stops an antivirus tool opening. Items that are often set on purpose (a work proxy, a chosen DNS service, an exclusion for a game, a shortcut someone made for a website, a company\'s own server in the hosts file) are left unticked.'),
   S('Ask the customer about anything they may have set up themselves, then tick or untick.',warn='On a work or school computer, leave proxy, DNS and certificate settings alone unless its IT department agrees.'),
   S('Close the web browsers, then click Put back selected, read the question and click Yes.',see='The results screen, with one line per change. "Not changed: this setting is no longer what MendKit saw" means it changed after the scan, so MendKit left it alone. Scan again and decide from what is there now.'),
   S('Restart the browsers and check the problem has gone. Scan again to confirm.')],'steps'),
  sec('What each check looks at',[
   'Hosts file: names sent to another server, and antivirus or update sites blocked. Lines are kept as comments rather than deleted, so you can see what was there.',
   'Proxy: a proxy for this account, for the whole computer, for Windows services (WinHTTP), on each Mac network service, or in GNOME and KDE. One on this computer itself (127.0.0.1) is the usual adware pattern.',
-  'DNS: servers typed in by hand, named when they are a well-known public service, and known criminal servers (DNSChanger) even when the router hands them out.',
+  'DNS: servers typed in by hand, named when they are a well-known public service, and known criminal servers (DNSChanger) even when the router hands them out. When the connection\'s own address is typed in by hand too, there is no automatic DNS to go back to, so MendKit only reports it.',
   'Windows only: Microsoft Defender exclusions and policies that switch it off, programs redirected at start (Image File Execution Options, including the sign-in screen back door), the sign-in shell and Userinit, and hidden WMI tasks.',
   'Browser shortcuts (Windows and Linux) with a website added, and shortcuts named like a browser that start something else.',
   'Root certificates added by hand or by adware, SSH keys that can sign in with no password, cron lines that download and run code, and /etc/ld.so.preload on Linux.']),
@@ -44,7 +44,7 @@ G('mk-encryption',MK,'Drive encryption and recovery key','Checking BitLocker, Fi
  sec('Check it at check-in',[
   S('On Windows, click Restart as administrator on the Dashboard first.',see='Without administrator rights MendKit shows which drives are encrypted but cannot read or show the key.'),
   S('Tick Technician mode, open Repair, and click Open beside Drive encryption and recovery key.',see='One line per drive: not encrypted, encrypted with a recovery key, encrypted with no recovery key, protection paused, or locked.'),
-  S('If a drive is encrypted, click Save the key to a file and choose a USB stick.',warn='Do not save it on the drive it unlocks: MendKit refuses, because the file cannot be read when that drive is locked.',tip='Show the recovery key puts it on screen so you can write it on the job sheet. Hide it again when you are done; anyone with the key can read the drive.'),
+  S('If a drive is encrypted, click Save the key to a file and choose a USB stick.',warn='Do not save it on the drive it unlocks, or on another encrypted drive in the same computer: MendKit refuses both, because the file cannot be read when that drive is locked.',tip='Show the recovery key puts it on screen so you can write it on the job sheet. Hide it again when you are done; anyone with the key can read the drive.'),
   S('If it says "has no recovery key", click Add a recovery key and confirm, then save it.',see='BitLocker makes a new key. Nothing else changes; the drive still unlocks as before. The Undo Center can remove that key again.')],'steps'),
  sec('Before a BIOS update or hardware work (Windows)',[
   S('Save or write down the recovery key first.'),
@@ -176,10 +176,10 @@ G('phone-storage',CP,'Freeing up space on a phone','Making room on an iPhone, iP
   S('Open Settings, General, iPhone Storage.',see='A bar of what uses the space, suggestions such as "Offload Unused Apps", and every app by size.'),
   S('Tap Offload Unused Apps.',tip='Offloading removes the app but keeps its documents and data, so it comes back as it was when it is reinstalled.'),
   S('Tap Photos: if iCloud Photos is on, turn on Optimize iPhone Storage. Otherwise copy the photos off first, then delete large videos.',warn='Photos deleted go to Recently Deleted for 30 days. Only empty that album once the copies are checked.'),
-  S('Tap Messages, Review Large Attachments, and delete videos nobody needs. Turn on Keep Messages: 1 Year if the customer agrees.')],'steps'),
+  S('Tap Messages, Review Large Attachments, and delete videos nobody needs.',warn='Do not change Keep Messages (Settings, Messages) to 30 Days or 1 Year unless the customer asks: it deletes every older message and attachment for good, on every device signed in to Messages in iCloud.')],'steps'),
  sec('Android',[
   S('Open the Files by Google app (or Files on Samsung) and tap Clean.',see='Suggestions: junk files, duplicates, large files, old screenshots and apps not used for weeks.'),
-  S('In Google Photos, tap the profile picture, then Free up space.',see='It removes only photos and videos already backed up to the Google Account.'),
+  S('In Google Photos, tap the profile picture, then Free up space.',see='It removes only photos and videos already backed up to the Google Account.',warn='Check the backup quality first (Google Photos, profile picture, Photos settings, Backup quality). If it is Storage saver, the copies in the account are smaller than the originals on the phone, and Free up space deletes the originals: copy them to a computer first (MendKit\'s Phone photos and backups).'),
   S('In Settings, Apps, pick a large app such as a browser or social app, then Storage, Clear cache.',warn='Clear cache is safe. Clear storage (or Clear data) signs the app out and deletes what it kept on the phone.')],'steps')],
  systems=PHONE, time='15 minutes', level='Easy', related=['phone-iphone-backup','phone-android-backup']),
 
@@ -199,6 +199,6 @@ G('phone-reset',CP,'Before resetting, selling or giving away a phone or tablet',
   S('Remove the SIM and any memory card.')],'steps'),
  sec('If a phone is already locked',[
   'iPhone: the previous owner can remove it at icloud.com/find (All Devices, choose it, Remove This Device). With the original receipt, Apple can remove Activation Lock.',
-  'Android: the previous owner signs in with the same Google Account on the setup screen, or removes the phone at myaccount.google.com, Security, Your devices, then waits 24 hours.'])],
+  'Android: the phone must be set up with a Google Account that was on it before the reset. The previous owner signs in on the setup screen. If they cannot be reached, only the phone\'s maker can help, with proof of purchase.'])],
  systems=PHONE, time='20 minutes', level='Needs care', related=['phone-iphone-backup','phone-android-backup','mk-phone']),
 ]
