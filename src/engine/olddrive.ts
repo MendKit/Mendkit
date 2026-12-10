@@ -237,7 +237,8 @@ export function isLiveProfile(home: string, myHome: string, platform: string = p
  */
 export function grantAccessCommand(platform: string, home: string, who: { user: string; uid: number; sid?: string }, backup?: string): CommandDef {
   const ok = 'This account can now read the old files. The files themselves were not changed, only who may read them. The Undo Center can take the permission away again.';
-  const base = { id: 'old-access', name: 'Get permission to read the old user folder', description: '', admin: true, typicalMinutes: 3, timeoutMinutes: 60 };
+  // The folder's name comes from the old drive: run as written, so a name with %NAME% in it is not changed.
+  const base = { id: 'old-access', name: 'Get permission to read the old user folder', description: '', admin: true, typicalMinutes: 3, timeoutMinutes: 60, literalArgs: true };
   const notes = [{ pattern: 'ACCESS_PARTIAL', level: 'attention' as const, message: 'Most folders can now be read, but some still refused. Files in those are skipped when copying.' }];
   if (platform === 'win32') {
     const sid = who.sid ? `*${who.sid}` : who.user;
@@ -279,7 +280,7 @@ export function grantRecord(platform: string, home: string, who: { user: string;
 
 /** The command that takes back what grantAccessCommand gave. It is built from the record's fields, never from saved command text. */
 export function revokeAccessCommand(g: AccessGrant): CommandDef {
-  const base = { id: 'old-access-undo', name: 'Take back permission to read the old user folder', description: '', admin: true, typicalMinutes: 3, timeoutMinutes: 60 };
+  const base = { id: 'old-access-undo', name: 'Take back permission to read the old user folder', description: '', admin: true, typicalMinutes: 3, timeoutMinutes: 60, literalArgs: true };
   const friendly = { title: base.name, ok: 'The permission MendKit added was taken away again.', problem: 'The permission could not be taken away. If the old drive is not connected, connect it and try again.' };
   if (g.platform === 'win32') {
     const sid = g.sid ? `*${g.sid}` : g.user;

@@ -397,12 +397,12 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "$cut = (Get-Date).AddDays(-1); $n = 0\nGet-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut -and (-not $env:MENDKIT_KEEP -or $_.Name -ne (Split-Path $env:MENDKIT_KEEP -Leaf)) } | ForEach-Object {\n  if ($_.PSIsContainer -and (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $cut } | Select-Object -First 1)) { return }\n  Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue; $n++\n}\nWrite-Output \"Temp folders cleaned: $n items older than a day were deleted. Newer files were left.\"; exit 0"
+   "function MkDel($i) { try { if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { if ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName) } else { [IO.File]::Delete($i.FullName) } } elseif ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName, $true) } else { Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop }; $true } catch { $false } }\n$cut = (Get-Date).AddDays(-1); $n = 0\nGet-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut -and (-not $env:MENDKIT_KEEP -or $_.Name -ne (Split-Path $env:MENDKIT_KEEP -Leaf)) } | ForEach-Object {\n  if ($_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $cut } | Select-Object -First 1)) { return }\n  if (MkDel $_) { $n++ }\n}\nWrite-Output \"Temp folders cleaned: $n items older than a day were deleted. Newer files were left.\"; exit 0"
   ],
   "admin": true,
   "safety": {
    "level": "remove",
-   "warn": "Deletes temporary files that have not been changed for a day or more, from your temp folder and the Windows temp folder.",
+   "warn": "Old temporary files are deleted for good. A program that kept something there for later, such as an unfinished download, starts it again. Files from the last day and files in use are left.",
    "undo": "Cannot be undone. Only temporary files are deleted; newer ones and files in use are left.",
    "noNet": "Only temporary files older than a day are deleted, and a restore point does not hold them anyway."
   },
@@ -1213,7 +1213,7 @@
   "admin": true,
   "safety": {
    "level": "change",
-   "warn": "Sets the Windows Update download cache, the update signature store (catroot2) and the background download queue aside, and restarts the update services. The update history list in Settings starts again from empty.",
+   "warn": "The update history list in Settings starts again from empty, and updates that were half downloaded are downloaded again. Updates stop for a moment while the services restart.",
    "undo": "The old folders are kept beside the new ones as SoftwareDistribution.old and catroot2.old with the date; Windows rebuilds what it needs.",
    "backup": "The folders and queue files are renamed, not deleted."
   },
@@ -1804,7 +1804,7 @@
   "admin": true,
   "safety": {
    "level": "change",
-   "warn": "Unpauses Windows Update, removes the policy that blocks automatic updates and turns the update service back on. Updates may start downloading.",
+   "warn": "Updates may start downloading straight away, and the computer may then want to restart. A pause or block that someone set on purpose (a school or work policy, for example) is lifted.",
    "undo": "Pause updates again in Settings, Windows Update, or use the restore point."
   },
   "typicalMinutes": 1,
@@ -2091,7 +2091,7 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; if (-not (Get-Service WSearch)) { 'NO_SEARCH_SERVICE'; exit 0 }; if ((Get-Service WSearch).StartType -eq 'Disabled') { 'SEARCH_DISABLED'; exit 1 }; Stop-Service WSearch -Force; Start-Sleep -Seconds 2; $d = Join-Path $env:ProgramData 'Microsoft\\Search\\Data\\Applications\\Windows'; if (Test-Path $d) { Rename-Item -LiteralPath $d -NewName ('Windows.old-' + (Get-Date -Format yyyyMMddHHmmss)) -ErrorAction Stop }; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Search' -Name SetupCompletedSuccessfully -Value 0 -Type DWord; Start-Service WSearch; if ((Get-Service WSearch).Status -ne 'Running') { exit 1 }; 'INDEX_RESET'"
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; if (-not (Get-Service WSearch)) { 'NO_SEARCH_SERVICE'; exit 0 }; if ((Get-Service WSearch).StartType -eq 'Disabled') { 'SEARCH_DISABLED'; exit 1 }; Stop-Service WSearch -Force; Start-Sleep -Seconds 2; $d = Join-Path $env:ProgramData 'Microsoft\\Search\\Data\\Applications\\Windows'; $moved = $true; if (Test-Path $d) { try { Rename-Item -LiteralPath $d -NewName ('Windows.old-' + (Get-Date -Format yyyyMMddHHmmss)) -ErrorAction Stop } catch { $moved = $false } }; if ($moved) { Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Search' -Name SetupCompletedSuccessfully -Value 0 -Type DWord }; Start-Service WSearch; if ((Get-Service WSearch).Status -ne 'Running') { exit 1 }; if (-not $moved) { 'INDEX_IN_USE'; exit 1 }; 'INDEX_RESET'"
   ],
   "admin": true,
   "safety": {
@@ -2115,6 +2115,11 @@
      "pattern": "NO_SEARCH_SERVICE",
      "level": "info",
      "message": "Windows Search is not installed on this computer."
+    },
+    {
+     "pattern": "INDEX_IN_USE",
+     "level": "attention",
+     "message": "The old search index was in use and could not be set aside, so it was kept and Windows Search was started again. Restart the computer, then run this again."
     }
    ]
   }

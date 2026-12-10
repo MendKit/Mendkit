@@ -481,7 +481,7 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 110px; overflow: hid
             <div><dt>Security checkup</dt><dd>Firewall, disk encryption, automatic security updates, remote login and other settings, with fixes for the ones that are off.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Browser cleanup</dt><dd>Unwanted extensions, sites allowed to show fake virus pop-ups, and settings forced in by adware, in Chrome, Edge, Brave, Vivaldi and Firefox.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Hijacked settings</dt><dd>What scammers and malware change behind the scenes: the hosts file, proxy, DNS, antivirus exclusions, program redirects, sign-in settings, shortcuts, certificates, SSH keys and scheduled jobs. Fix only what you tick, and undo any of it.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
-            <div><dt>Remove preinstalled apps</dt><dd>Clears the junk that comes on a new PC. Only obvious junk is ticked, system apps are never offered, and each app can be installed again from the Store.</dd><div class="os"><b>Windows</b><s>Mac</s><s>Linux</s></div></div>
+            <div><dt>Remove preinstalled apps</dt><dd>Clears the junk that comes on a new PC. Only obvious junk is ticked, system apps are never offered, and removed apps can be installed again from the Store, except the few Microsoft has retired, which say so first.</dd><div class="os"><b>Windows</b><s>Mac</s><s>Linux</s></div></div>
             <div><dt>Drive encryption</dt><dd>Whether BitLocker, FileVault or LUKS is on, and whether the recovery key is somewhere the owner can find it, before a repair that could ask for it.</dd><div class="os"><b>Windows</b><b>Mac</b><b>Linux</b></div></div>
             <div><dt>Drivers</dt><dd>Finds hardware with no driver and installs the right one, including NVIDIA graphics and Broadcom Wi-Fi on Linux.</dd><div class="os"><b>Windows</b><s>Mac</s><b>Linux</b></div></div>
             <div><dt>Fix an app that will not open</dt><dd>For apps macOS calls "damaged": clears the download block and can re-sign the app for that Mac.</dd><div class="os"><s>Windows</s><b>Mac</b><s>Linux</s></div></div>
@@ -648,11 +648,11 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 110px; overflow: hid
       </div>
       <ul class="promises">
         <li class="lit rise"><strong>you see the steps first.</strong><span>Nothing runs until you press Start, and anything risky asks again.</span></li>
-        <li class="lit rise" style="--d: 60ms"><strong>changes can be undone.</strong><span>Settings are recorded before they change, and a restore point or system snapshot is made before repairs and app updates.</span></li>
+        <li class="lit rise" style="--d: 60ms"><strong>changes can be undone.</strong><span>Settings are recorded before they change. Before repairs that change something, Windows gets a restore point and a Mac or Linux computer a system snapshot where it can make one; on Windows, app updates get a restore point too when MendKit runs as administrator.</span></li>
         <li class="lit rise" style="--d: 120ms"><strong>files are never overwritten.</strong><span>When moving or restoring, a different file with the same name is kept alongside, not replaced. Contents are compared, not just sizes.</span></li>
-        <li class="lit rise" style="--d: 180ms"><strong>removed items are set aside.</strong><span>Programs and startup items MendKit removes go to a quarantine folder, and can be put back.</span></li>
+        <li class="lit rise" style="--d: 180ms"><strong>removed items are set aside.</strong><span>Program files MendKit sets aside go to a quarantine folder and can be put back. Apps it removes can be installed again, and the few that cannot say so before they go.</span></li>
         <li class="lit rise" style="--d: 240ms"><strong>erasing asks you to type erase.</strong><span>The drive the computer runs from, and the backup drive, are never offered for wiping.</span></li>
-        <li class="lit rise" style="--d: 300ms"><strong>no account and no tracking.</strong><span>It only checks for a newer version and whether the internet works. Passwords are never read or copied.</span></li>
+        <li class="lit rise" style="--d: 300ms"><strong>no account and no tracking.</strong><span>Nothing about you or the computer is sent unless you send a report yourself with Get help. On its own it only checks for a newer version and whether the internet works. A password is read only when you ask to see a saved Wi-Fi password, and is never saved or sent.</span></li>
       </ul>
     </div>
   </section>

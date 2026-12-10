@@ -1,3 +1,4 @@
+import { PS_DELETE_NO_LINKS } from './safety';
 import { CommandDef } from './types';
 
 /** One app with an update waiting, as winget or Homebrew lists it. */
@@ -122,7 +123,8 @@ export function wingetUpdateScript(u: AppUpdate): string {
     "  $dl = try { (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path } catch { $null }",
     "  if (-not $dl) { $dl = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads' }",
     "  $dir = Join-Path $dl ('MendKit installers\\' + ($id -replace '[^\\w.-]', '_'))",
-    "  New-Item -ItemType Directory -Force -Path $dir | Out-Null; Get-ChildItem -LiteralPath $dir | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
+    // Last time's download is cleared first, without following any link that something put in the folder.
+    `  ${PS_DELETE_NO_LINKS}; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { [void](MkDel $_) }`,
     "  $d = Run 'download' @('--download-directory', $dir); $d",
     "  if ($code -ne 0) { winget.exe source update --disable-interactivity 2>&1 | Out-String; $d = Run 'download' @('--download-directory', $dir); $d }",
     "  $f = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -notmatch '^\\.ya?ml$' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1",

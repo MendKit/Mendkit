@@ -2856,11 +2856,33 @@ async function renderSetup(view, editing) {
     if (p.tweakPreset) parts.push(`Tweaks: ${nameOf(data.presets, p.tweakPreset)} preset${p.tweaks.length ? ` plus ${p.tweaks.length} more` : ''}`);
     else if (p.tweaks.length) parts.push(`Tweaks: ${p.tweaks.length}`);
     const apply = el('button', { className: 'run', textContent: 'Apply to this computer' });
-    apply.onclick = () => run(async () => {
-      const r = await api.profileApply(p.id);
-      showResults(r.summary);
-      if (r.unmatched.length) $('#view').append(el('div', { className: 'notice' }, el('span', { textContent: `Not available on this kind of computer, so not installed: ${r.unmatched.join(', ')}.` })));
-    });
+    // It installs programs and changes settings, so it lists each one and asks first.
+    apply.onclick = async () => {
+      let plan;
+      try {
+        plan = await api.profilePlan(p.id);
+      } catch (err) {
+        return migSafeStatus(errText(err));
+      }
+      if (plan.nothing) return migSafeStatus('Nothing in this profile applies to this computer, or it is all in place already.');
+      const list = (names) => `${names.slice(0, 15).join(', ')}${names.length > 15 ? `, and ${names.length - 15} more` : ''}.`;
+      confirmFirst(apply, {
+        title: `Apply "${p.name}" to this computer?`,
+        lines: [
+          plan.apps.length ? `Installs these apps: ${list(plan.apps)}` : '',
+          plan.tools.length ? `Installs these tools: ${list(plan.tools)}` : '',
+          ...(plan.tweaks.length ? [`Changes ${plan.tweaks.length} setting${plan.tweaks.length === 1 ? '' : 's'}:`, ...plan.tweaks.map((t) => `${t.name}: ${t.description}`)] : []),
+          plan.unmatched.length ? `Not available on this kind of computer, so not installed: ${plan.unmatched.join(', ')}.` : '',
+        ],
+        undo: `${plan.tweaks.length ? 'Tweaks, Undo all MendKit tweaks (or untick one and Apply) puts each setting back as it was. ' : ''}${plan.apps.length || plan.tools.length ? 'Apps and tools can be uninstalled afterwards (Tools screen, or the system\'s own list of installed apps).' : ''}`.trim(),
+        yes: 'Yes, apply it',
+        danger: false,
+      }, () => run(async () => {
+        const r = await api.profileApply(p.id, true);
+        showResults(r.summary);
+        if (r.unmatched.length) $('#view').append(el('div', { className: 'notice' }, el('span', { textContent: `Not available on this kind of computer, so not installed: ${r.unmatched.join(', ')}.` })));
+      }));
+    };
     const edit = el('button', { className: 'ghost', textContent: p.builtin ? 'Copy and edit' : 'Edit' });
     edit.onclick = () => renderSetup(view, p.builtin ? { ...p, name: `${p.name} (copy)` } : p);
     const exp = el('button', { className: 'ghost', textContent: 'Export' });

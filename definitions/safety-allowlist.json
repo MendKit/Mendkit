@@ -580,7 +580,8 @@
     "snapshot-take",
     "snapshot-forget",
     "debloat-remove",
-    "toolbox-run"
+    "toolbox-run",
+    "profile-apply"
    ]
   },
   "explicit": {
@@ -615,7 +616,6 @@
   "adds": {
    "reason": "Installs, downloads or copies. Nothing is uninstalled, and copies never replace a file that is already there.",
    "channels": [
-    "profile-apply",
     "driver-tool-install",
     "usb-build",
     "tools-install-many",
@@ -815,7 +815,8 @@
     "sysinfo-wifi",
     "sysinfo-wifi-password",
     "sysinfo-programs",
-    "toolbox-groups"
+    "toolbox-groups",
+    "profile-plan"
    ]
   }
  }

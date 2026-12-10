@@ -10,7 +10,7 @@ import { loadCatalog } from '../engine/catalog';
 import { Engine } from '../engine/runner';
 import { Catalog } from '../engine/types';
 import { loadTweaks, memoryRegistry, TweakManager } from '../engine/tweaks';
-import { globMatch, InstalledPackage, isProtected, loadBloatLists, offers, reinstallCommand, removeCommand, safeName } from '../engine/debloat';
+import { globMatch, InstalledPackage, isProtected, loadBloatLists, offers, reinstallCommand, removeCommand, removedApps, safeName } from '../engine/debloat';
 import { dangerProblems, loadAllowlist } from '../engine/safety';
 import { decodeProductKey, describeActivation, encodeProductKey, inventoryCsv, isGenericKey, parseWlanXml, programsFromMac, programsFromTabs, programsFromUninstall, specsText, toCsv } from '../engine/sysinfo';
 import { loadToolbox, toolboxGroups, toolboxPlan, toolboxProblems } from '../engine/toolbox';
@@ -169,6 +169,24 @@ function debloat(defs: string): void {
   };
   for (const n of ['Microsoft.WindowsStore', 'Microsoft.DesktopAppInstaller', 'Microsoft.MicrosoftEdge.Stable', 'Contoso.Unknown', "Microsoft.BingNews'; Remove-Item C:\\ -Recurse; '", 'Microsoft.BingNews*']) must(refuse(n), `removing ${n} must be refused`);
   must(removeCommand({ name: 'Microsoft.BingNews', title: 'News' }, lists, true).literalArgs && reinstallCommand('News', '9WZDNCRFHVFW').literalArgs, 'app removal and reinstall commands must be run as written, without %NAME% replacement');
+  // A removal for this account that worked, followed by a failure for new accounts, still gets its Undo Center record.
+  const picked = [
+    { name: 'Microsoft.BingNews', user: true, provisioned: true },
+    { name: 'Microsoft.Getstarted', user: true, provisioned: false },
+    { name: 'Microsoft.Todos', user: true, provisioned: false },
+    { name: 'Microsoft.GetHelp', user: false, provisioned: true },
+  ];
+  const st: Record<string, string> = { 'Microsoft.BingNews': 'failed', 'Microsoft.Getstarted': 'ok', 'Microsoft.Todos': 'failed', 'Microsoft.GetHelp': 'needs-admin' };
+  const afterScan: InstalledPackage[] = [
+    { name: 'Microsoft.BingNews', fullName: '', user: false, provisioned: true, system: false, nonRemovable: false },
+    { name: 'Microsoft.Todos', fullName: 'x', user: true, provisioned: false, system: false, nonRemovable: false },
+    { name: 'Microsoft.GetHelp', fullName: '', user: false, provisioned: true, system: false, nonRemovable: false },
+  ];
+  const rec = removedApps(picked, (o) => st[o.name], afterScan).map((o) => o.name);
+  must(rec.join() === 'Microsoft.BingNews,Microsoft.Getstarted', `removed apps recorded for the Undo Center: ${rec}`);
+  must(removedApps(picked, (o) => st[o.name], null).map((o) => o.name).join() === 'Microsoft.Getstarted', 'without a scan afterwards only finished removals may be recorded');
+  // Mail and Calendar and People can hold the only copy of a customer's mail and contacts (POP accounts).
+  for (const m of ['microsoft.windowscommunicationsapps', 'Microsoft.People']) must(/only copy/.test(lists.apps.find((a) => a.match === m)?.note ?? ''), `${m} must warn that it can hold the only copy of mail or contacts`);
   must(reinstallCommand('News', '9WZDNCRFHVFW').args.join(' ') === 'install --id 9WZDNCRFHVFW --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity', 'reinstalling must use the Store ID from the msstore source');
   let bad = false;
   try {
@@ -266,6 +284,22 @@ function toolbox(root: string, defs: string): void {
   const lin = loadCatalog(defs, 'linux', (bin) => bin !== 'dnf' && bin !== 'pacman' && bin !== 'zypper' && bin !== 'pacman-key' && bin !== 'paccache');
   const linIds = toolboxGroups(tb, lin).flatMap((g) => g.items.map((i) => i.id));
   must(linIds.includes('apt-configure') && !linIds.includes('dnf-check'), 'the Linux toolbox must only show this system\'s package manager');
+  // Each system sees its own wording, and a row's warning says something its description does not already say.
+  const mac = loadCatalog(defs, 'darwin', () => true);
+  const allLin = loadCatalog(defs, 'linux', () => true);
+  for (const [cat, name] of [[win, 'Windows'], [mac, 'Mac'], [allLin, 'Linux']] as const) {
+    for (const g of toolboxGroups(tb, cat)) {
+      if (cat !== win) must(!/windows/i.test(`${g.title} ${g.about}`), `the ${name} toolbox group "${g.title}" talks about Windows: ${g.about}`);
+      for (const it of g.items) {
+        const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2));
+        const d = words(it.description);
+        const w = words(it.warn);
+        if (!w.size) continue;
+        const shared = [...d].filter((x) => w.has(x)).length / Math.min(d.size, w.size);
+        must(shared < 0.8, `${name} toolbox: "${it.name}" shows nearly the same words twice (description "${it.description}", warning "${it.warn}")`);
+      }
+    }
+  }
 
   // The screens ask before anything that changes the computer, and never show a password or key outside the screen.
   const r = (f: string) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8');

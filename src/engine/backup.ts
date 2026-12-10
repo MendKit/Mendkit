@@ -213,7 +213,18 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
           /* not readable now */
         }
       }
-      for (const [key, e] of old) if (chosen.has(e.item) && !seen.has(key)) next.delete(key);
+      // Only a file that is really gone leaves the list. One that was not reached (inside a subfolder that could
+      // not be read this time, or now behind a link) keeps its saved copy listed, so it can still be restored.
+      const roots = new Map(opts.items.map((i) => [i.id, i.root]));
+      for (const [key, e] of old) {
+        if (!chosen.has(e.item) || seen.has(key)) continue;
+        try {
+          await fs.promises.lstat(path.join(roots.get(e.item)!, ...e.rel.split('/')));
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === 'ENOENT' || code === 'ENOTDIR') next.delete(key);
+        }
+      }
     }
     const lines = [...next.values()].map((e) => JSON.stringify(e));
     // Folders saved by an earlier run and not part of this one stay listed, counted from what the index holds.

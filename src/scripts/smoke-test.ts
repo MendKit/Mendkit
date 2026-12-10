@@ -396,6 +396,8 @@ async function main(): Promise<void> {
   assert(svcOn.exec === 'sc.exe' && svcOn.admin && svcOn.args.join(' ') === 'config FooSvc start= delayed-auto', 'service restore wrong');
   const taskOff = startupToggle(wi('task', { scope: 'all', taskPath: '\\Vendor\\', taskName: 'Updater' }), false);
   assert(taskOff.args.join(' ') === '/Change /TN \\Vendor\\Updater /DISABLE', `task toggle wrong: ${taskOff.args.join(' ')}`);
+  // Names read from the computer reach reg.exe, schtasks and sc as written: %NAME% in them is not replaced.
+  assert([runOff, svcOn, taskOff].every((c) => c.literalArgs), 'startup toggles must be run as written (literalArgs)');
   const cats = winSpaceCategories({ local: '/nonexistent', temp: '/nonexistent' });
   assert(new Set(cats.map((c) => c.id)).size === cats.length, 'two space categories share an id');
   const userLevel = cats.filter((c) => c.step && !c.step.admin).map((c) => c.id).sort().join();

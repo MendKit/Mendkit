@@ -18,7 +18,9 @@ export const OLD_KERNELS_SCRIPT = [
   'list=; [ "$1" = --list ] && list=1',
   'run=$(uname -r)',
   'if command -v dpkg-query >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then pm=apt',
-  "  vers=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-image-[0-9]*' 'linux-image-unsigned-[0-9]*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | sed -e 's/^linux-image-unsigned-//' -e 's/^linux-image-//' | sort -uV)",
+  // Debian's debug-symbol and unsigned image packages (linux-image-6.1.0-25-amd64-dbg) are not kernels of their
+  // own: counted as one, the running kernel's own packages matched it and the real spare could be removed.
+  "  vers=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-image-[0-9]*' 'linux-image-unsigned-[0-9]*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | sed -e 's/^linux-image-unsigned-//' -e 's/^linux-image-//' | grep -vE -- '-(dbg|dbgsym|unsigned)$' | sort -uV)",
   'elif command -v rpm >/dev/null 2>&1 && command -v dnf >/dev/null 2>&1; then pm=dnf',
   '  run=${run%%+*}',
   "  vers=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\\n' kernel-core kernel 2>/dev/null | grep -v 'not installed' | sort -uV)",
@@ -35,7 +37,8 @@ export const OLD_KERNELS_SCRIPT = [
   'if [ "$pm" = apt ]; then',
   // The packages of exactly those versions, and the shared headers or tools of a version no kept kernel uses.
   // (Case patterns are written "(pattern)": an older bash ends a $(...) at a bare "pattern)".)
-  "  pkgs=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | while read -r p; do for v in $old; do a=${v%-*}; case \"$p\" in (*-\"$v\") echo \"$p\" ;; (*-\"$a\"|*-\"$a\"-common) k=1; for x in $run $spare; do [ \"${x%-*}\" = \"$a\" ] && k=0; done; [ $k = 1 ] && echo \"$p\" ;; esac; done; done | sort -u)",
+  // A package named for the running or spare kernel is never on the list, whatever else matched it.
+  "  pkgs=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 'linux-*' 2>/dev/null | awk '$1 ~ /^.i/ {print $2}' | while read -r p; do keep=0; for x in $run $spare; do case \"$p\" in (*-\"$x\"|*-\"$x\"-*) keep=1 ;; esac; done; [ $keep = 1 ] && continue; for v in $old; do a=${v%-*}; case \"$p\" in (*-\"$v\") echo \"$p\" ;; (*-\"$a\"|*-\"$a\"-common) k=1; for x in $run $spare; do [ \"${x%-*}\" = \"$a\" ] && k=0; done; [ $k = 1 ] && echo \"$p\" ;; esac; done; done | sort -u)",
   '  [ -n "$pkgs" ] || { echo "KERNELS_NOT_REMOVED: their packages could not be found"; exit 1; }',
   '  sim=$(LC_ALL=C apt-get -s purge $pkgs 2>&1) || { echo "$sim"; echo "KERNELS_NOT_REMOVED: apt would not remove them as asked (the log has its message)"; exit 1; }',
   "  extra=$(printf '%s\\n' \"$sim\" | awk -v want=\"$(echo $pkgs)\" 'BEGIN { n = split(want, w, \" \"); for (i = 1; i <= n; i++) ok[w[i]] = 1 } /^(Purg|Remv) / { if (!($2 in ok)) print $2 }')",

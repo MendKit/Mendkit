@@ -6,6 +6,7 @@ import * as path from 'path';
 import { Worker } from 'worker_threads';
 import { AppDef, installPlan } from '../engine/apps';
 import { onPath } from '../engine/catalog';
+import { requireConfirmed } from '../engine/safety';
 import { ActionStep, Engine, toolCommand } from '../engine/runner';
 import { TweakManager, TweakPreset } from '../engine/tweaks';
 import { Catalog, CommandDef, Level, RunSummary, StepResult } from '../engine/types';
@@ -94,23 +95,46 @@ export function registerBatch3(ctx: { engine: Engine; catalog: Catalog; tweakMgr
     fs.writeFileSync(profilesFile, JSON.stringify([...saved(), prof], null, 2));
     return prof;
   });
-  ipcMain.handle('profile-apply', async (_e, id: string) => {
+  /** What applying a profile would install and change here, and the steps that do it. */
+  const profilePlan = async (id: string) => {
     const p = all().find((x) => x.id === String(id));
     if (!p) throw new Error('Unknown profile');
     const steps: (CommandDef | ActionStep)[] = [];
     const plan = installPlan({ format: 2, platform: '', winget: null, apps: p.apps, other: [] }, appTable, catalog.manager, ctx.hasFlatpak, ctx.unavailable);
     plan.installs.forEach((i, n) => steps.push(toolCommand({ id: `profile-app-${n}`, name: i.app.name, job: '', description: `Installs ${i.app.name}.`, license: 'free', packages: { [i.manager]: i.pkg } }, 'install', i.manager)));
+    const tools: string[] = [];
     for (const tid of p.tools) {
       const t = catalog.tools.find((x) => x.id === tid);
-      if (t) steps.push(toolCommand(t, 'install', catalog.manager));
+      if (t) {
+        steps.push(toolCommand(t, 'install', catalog.manager));
+        tools.push(t.name);
+      }
     }
     const preset = ctx.presets.find((x) => x.id === p.tweakPreset)?.tweaks ?? [];
     const status = await tweakMgr.status();
-    for (const tw of new Set([...preset, ...p.tweaks])) if (tweakMgr.defs.some((d) => d.id === tw) && !status[tw]) steps.push(tweakMgr.step(tw, true));
+    const tweaks: { name: string; description: string }[] = [];
+    for (const tw of new Set([...preset, ...p.tweaks])) {
+      const def = tweakMgr.defs.find((d) => d.id === tw);
+      if (def && !status[tw]) {
+        steps.push(tweakMgr.step(tw, true));
+        tweaks.push({ name: def.name, description: def.description });
+      }
+    }
+    return { p, steps, apps: plan.installs.map((i) => i.app.name), tools, tweaks, unmatched: plan.unmatched };
+  };
+  // Shown before anything runs: every app and tool it installs and every setting it changes.
+  ipcMain.handle('profile-plan', async (_e, id: string) => {
+    const { steps, apps, tools, tweaks, unmatched } = await profilePlan(id);
+    return { apps, tools, tweaks, unmatched, nothing: !steps.length };
+  });
+  ipcMain.handle('profile-apply', async (_e, id: string, confirmed?: boolean) => {
+    // It installs programs and changes settings, so it runs only after the screen has shown the list and asked.
+    requireConfirmed(confirmed, 'Applying a setup profile');
+    const { p, steps, unmatched } = await profilePlan(id);
     if (!steps.length) throw new Error('Nothing in this profile applies to this computer, or it is all in place already');
     const s = await engine.runSteps('setup-profile', `Set up: ${p.name}`, 'recipe', steps, { elevated: isElevated() });
     ctx.noteToolRun(s);
-    return { summary: s, unmatched: plan.unmatched };
+    return { summary: s, unmatched };
   });
 
   // ---------- Scheduled light maintenance ----------

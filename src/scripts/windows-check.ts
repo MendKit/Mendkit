@@ -427,12 +427,36 @@ async function main() {
     fs.writeFileSync(path.join(temp, 'new.tmp'), 'x');
     const past = new Date(Date.now() - 3 * 86400000);
     for (const f of ['old.tmp', path.join('old folder', 'x.tmp'), 'old folder', 'installer in use']) fs.utimesSync(path.join(temp, f), past, past);
+    // Links planted in the temp folder (by an installer, or by anything that wants an elevated clean-up to delete
+    // for it): an old junction straight in it, and one inside an old folder. Their targets must survive.
+    const victims = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-victim-'));
+    const victim = (name: string) => {
+      const d = path.join(victims, name);
+      fs.mkdirSync(d);
+      fs.writeFileSync(path.join(d, 'customer file.docx'), 'precious');
+      fs.utimesSync(path.join(d, 'customer file.docx'), past, past);
+      fs.utimesSync(d, past, past);
+      return d;
+    };
+    const v1 = victim('linked'), v2 = victim('nested');
+    fs.symlinkSync(v1, path.join(temp, 'old link'), 'junction');
+    fs.mkdirSync(path.join(temp, 'old folder with link'));
+    fs.symlinkSync(v2, path.join(temp, 'old folder with link', 'inner link'), 'junction');
+    for (const f of ['old link', path.join('old folder with link', 'inner link'), 'old folder with link']) fs.lutimesSync(path.join(temp, f), past, past);
+    if (fs.lstatSync(path.join(temp, 'old link')).mtimeMs > Date.now() - 86400000) throw new Error('could not backdate the junction for the test');
     const tc = cmds.find((c) => c.id === 'temp-cleanup')!;
     // TEMP points at a scratch folder. The machine's own Windows temp folder is cleaned by the same rule, which is fine on a test machine.
     const r = spawnSync(tc.exec, tc.args, { encoding: 'utf8', env: { ...process.env, TEMP: temp, PSModulePath: undefined } as NodeJS.ProcessEnv });
     const left = fs.readdirSync(temp).sort().join(',');
     if (left !== 'installer in use,new.tmp' || !fs.existsSync(path.join(temp, 'installer in use', 'setup.msi'))) throw new Error(`left behind: ${left}; ${r.stdout} ${r.stderr}`);
-    console.log(`temp cleanup: old files deleted, files from the last day kept (${r.stdout.trim()})`);
+    for (const v of [v1, v2]) if (!fs.existsSync(path.join(v, 'customer file.docx'))) throw new Error(`a junction in the temp folder made the clean-up delete what it points at (${v}); ${r.stdout} ${r.stderr}`);
+    console.log(`temp cleanup: old files and old links deleted, what the links point at kept, files from the last day kept (${r.stdout.trim()})`);
+    // For the record: what plain Remove-Item -Recurse (as 0.19.6 used) does with a junction on this machine.
+    const probe = path.join(temp, 'probe link');
+    const v3 = victim('probe');
+    fs.symlinkSync(v3, probe, 'junction');
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Remove-Item -LiteralPath '${probe.replace(/'/g, "''")}' -Recurse -Force -ErrorAction SilentlyContinue`], { encoding: 'utf8' });
+    console.log(`  (Windows PowerShell's Remove-Item -Recurse on a junction ${fs.existsSync(path.join(v3, 'customer file.docx')) ? 'left the target alone' : 'DELETED the files in the target'} on this machine)`);
   } catch (e) {
     fail(`temp cleanup: ${(e as Error).message}`);
   }

@@ -550,9 +550,10 @@ export function toolCommand(tool: ToolDef, action: 'install' | 'remove', manager
   if (!install && (manager === 'apt' || manager === 'dnf' || manager === 'zypper')) {
     // apt, dnf and zypper also remove every package that depends on the one removed, without asking. Removing a
     // tool must never take anything else with it (a desktop meta-package, which a later autoremove would follow):
-    // if it would, nothing is removed and the log names what depends on it.
+    // if it would, nothing is removed and the log names what depends on it. rpm's own test removal is asked on
+    // dnf and zypper: it counts packages that need the tool's files and libraries, not only its name.
     const sq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
-    const others = manager === 'apt' ? `LC_ALL=C apt-get -s remove ${sq(name)} | awk '/^Remv /{print $2}' | grep -vx ${sq(name)}` : `rpm -q --whatrequires ${sq(name)} 2>/dev/null | grep -v '^no package'`;
+    const others = manager === 'apt' ? `LC_ALL=C apt-get -s remove ${sq(name)} | awk '/^Remv /{print $2}' | grep -vx ${sq(name)}` : `LC_ALL=C rpm -e --test ${sq(name)} 2>&1 | sed -n 's/.* is needed by (installed) //p' | sort -u`;
     args = ['-c', `others=$(${others}); [ -z "$others" ] || { echo "MK_NEEDED_BY: Not removed, because removing it would also remove: $(echo $others). Remove it by hand if that is intended."; exit 1; }; exec ${[exec, ...args].map(sq).join(' ')}`];
     exec = 'sh';
   }

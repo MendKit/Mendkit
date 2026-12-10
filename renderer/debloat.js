@@ -57,7 +57,7 @@ function paintDebloat(f, r) {
     const gone = chosen.filter((o) => o.gone);
     confirmFirst(go, {
       title: `Remove ${chosen.length} app${chosen.length === 1 ? '' : 's'}?`,
-      lines: [chosen.slice(0, 12).map((o) => o.title).join(', ') + (chosen.length > 12 ? `, and ${chosen.length - 12} more` : '') + '.', all.checked ? 'They are removed for this account and will not install for accounts made from now on.' : 'They are removed for this account only.', 'Their own data (such as game progress) goes with them.', gone.length ? `${gone.map((o) => o.title).join(', ')} cannot be installed again: Microsoft no longer offers ${gone.length === 1 ? 'it' : 'them'}.` : ''],
+      lines: [chosen.slice(0, 12).map((o) => o.title).join(', ') + (chosen.length > 12 ? `, and ${chosen.length - 12} more` : '') + '.', all.checked ? 'They are removed for this account and will not install for accounts made from now on.' : 'They are removed for this account only.', 'Their own data (such as game progress) goes with them.', ...chosen.filter((o) => /only copy/.test(o.note || '')).map((o) => `${o.title}: ${o.note}`), gone.length ? `${gone.map((o) => o.title).join(', ')} cannot be installed again: Microsoft no longer offers ${gone.length === 1 ? 'it' : 'them'}.` : ''],
       undo: 'Undo Center, "Apps MendKit removed": Install again, or Open in the Store.',
       yes: 'Yes, remove them',
     }, () => run(async () => showResults(await api.debloatRemove(chosen.map((o) => o.name), all.checked, true))));

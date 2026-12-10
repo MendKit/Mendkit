@@ -4,7 +4,7 @@ import * as path from 'path';
 import { Engine } from '../engine/runner';
 import { requireConfirmed } from '../engine/safety';
 import { RunSummary } from '../engine/types';
-import { loadBloatLists, Offer, offers, reinstallCommand, removeCommand, RemovedApp } from '../engine/debloat';
+import { loadBloatLists, Offer, offers, reinstallCommand, removeCommand, RemovedApp, removedApps } from '../engine/debloat';
 import { scanInstalledApps } from './debloatprobe';
 import { isElevated } from './system';
 
@@ -42,7 +42,11 @@ export function registerDebloat(ctx: { engine: Engine }): void {
     if (!pick.length) throw new Error('Nothing was ticked. Scan again, then tick the apps to remove.');
     const steps = pick.map((o) => removeCommand(o, lists, !!alsoNewAccounts && isElevated()));
     const s = await engine.runSteps('debloat-remove', `Remove ${pick.length} preinstalled app${pick.length === 1 ? '' : 's'}`, 'command', steps, { elevated: isElevated() });
-    const done = pick.filter((_o, i) => s.steps.find((st) => st.command === steps[i].id)?.status === 'ok');
+    const status = (o: Offer) => s.steps.find((st) => st.command === steps[pick.indexOf(o)].id)?.status;
+    // A removal that failed part-way may have removed the app for this account already: look again, so it still
+    // gets its Undo Center record.
+    const unsure = pick.some((o) => status(o) === 'failed' || status(o) === 'cancelled');
+    const done = removedApps(pick, status, unsure ? await scanInstalledApps().catch(() => null) : null);
     if (done.length) write([...read().filter((r) => !done.some((d) => d.name === r.name)), ...done.map((d) => ({ name: d.name, title: d.title, store: d.store, gone: d.gone, when: new Date().toISOString(), newAccounts: !!alsoNewAccounts && isElevated() }))]);
     last = last.filter((o) => !done.includes(o));
     return s;

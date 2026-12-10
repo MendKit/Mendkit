@@ -219,6 +219,25 @@ async function testBackupKeeps(tmp: string): Promise<void> {
   await runBackup({ dir, computer: 'pc', items: [items[0], { ...items[1], root: path.join(root, 'offline-share') }], apps: null, onEvent: () => undefined }).done;
   assert(lines() === 42 && readBackup(dir).items.some((i) => i.id === 'pictures'), `a folder that was offline lost its saved files from the list: ${lines()} listed`);
 
+  // A subfolder that cannot be read this time (permissions, a cloud folder that is offline) keeps its saved files
+  // listed after a complete run: they are not gone from the computer, only out of reach.
+  fs.mkdirSync(path.join(docs, 'Taxes'));
+  fs.writeFileSync(path.join(docs, 'Taxes', '2025.pdf'), 'tax return');
+  await runBackup({ dir, computer: 'pc', items, apps: null, onEvent: () => undefined }).done;
+  assert(lines() === 43, `the Taxes folder was not saved: ${lines()} listed`);
+  const realReaddir = fs.promises.readdir;
+  const locked = path.join(docs, 'Taxes');
+  (fs.promises as any).readdir = (p: fs.PathLike, ...rest: any[]) => (path.resolve(String(p)) === locked ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })) : (realReaddir as any)(p, ...rest));
+  try {
+    await runBackup({ dir, computer: 'pc', items, apps: null, onEvent: () => undefined }).done;
+  } finally {
+    (fs.promises as any).readdir = realReaddir;
+  }
+  assert(lines() === 43, `a subfolder that could not be read lost its saved files from the backup's list: ${lines()} listed, expected 43`);
+  fs.rmSync(path.join(docs, 'Taxes'), { recursive: true });
+  await runBackup({ dir, computer: 'pc', items, apps: null, onEvent: () => undefined }).done;
+  assert(lines() === 42, `a deleted subfolder stayed listed: ${lines()} listed, expected 42`);
+
   // 4. Restore: every file comes back, and a file the person changed after an earlier restore is kept.
   const out = path.join(root, 'restore');
   fs.mkdirSync(path.join(out, 'Pictures'), { recursive: true });
@@ -521,6 +540,20 @@ function testOldKernels(defs: string, tmp: string): void {
   const d = run({ ...env, FAKE_RUNNING: '6.9.0-custom' });
   assert(!d.removed && /KERNELS_RUNNING_UNLISTED/.test(d.out), `with an unknown running kernel something was removed: ${d.removed}`);
 
+  // Debian with the running kernel's debug symbols (linux-image-...-dbg) installed: that package is not a kernel.
+  // Counted as one, the running kernel's own image was asked to be purged, or the only real spare was removed.
+  const deb = (v: string) => [`ii linux-image-6.1.0-${v}-amd64`, `ii linux-headers-6.1.0-${v}-amd64`, `ii linux-headers-6.1.0-${v}-common`];
+  fs.writeFileSync(dpkg, [...deb('25'), 'ii linux-image-6.1.0-25-amd64-dbg', 'ii linux-image-6.1.0-26-amd64-unsigned', ...deb('26')].join('\n') + '\n');
+  for (const running of ['6.1.0-25-amd64', '6.1.0-26-amd64']) {
+    const r = run({ ...env, FAKE_RUNNING: running });
+    const p = parseKernelPlan(run({ ...env, FAKE_RUNNING: running }, true).out);
+    assert(!r.removed && /KERNELS_NONE_OLD/.test(r.out) && p.spare && !/dbg|unsigned/.test(p.spare), `debug-symbol packages counted as kernels (running ${running}): removed "${r.removed.trim()}", plan ${JSON.stringify(p)}`);
+  }
+  fs.writeFileSync(dpkg, [...deb('24'), ...deb('25'), 'ii linux-image-6.1.0-25-amd64-dbg', ...deb('26')].join('\n') + '\n');
+  const e = run({ ...env, FAKE_RUNNING: '6.1.0-25-amd64' });
+  const eAsked = e.removed.split(/\s+/).filter((w) => w.startsWith('linux-')).sort();
+  assert(eAsked.join() === ['linux-headers-6.1.0-24-amd64', 'linux-headers-6.1.0-24-common', 'linux-image-6.1.0-24-amd64'].join(), `with a -dbg package apt was asked to remove: ${e.removed} (script said: ${e.out})`);
+
   // Fedora (dnf): the same rules, the kernel packages of each old version, and rpm's own check first.
   fs.rmSync(path.join(fake, 'dpkg-query'));
   fs.rmSync(path.join(fake, 'apt-get'));
@@ -769,6 +802,98 @@ async function testWipeGuards(tmp: string): Promise<void> {
   console.log('erase: a swapped drive is refused, leftover fill files are removed, protected Mac folders in any letter case OK');
 }
 
+/**
+ * The release bucket clean-up (.github/scripts/prune-r2.sh) against a stand-in for "aws s3" over a local folder:
+ * it never removes the fixed "latest" files, the feeds, version.json, keys or the apt/ and rpm/ folders; it
+ * keeps every version a feed or version.json offers (Mac and Linux feeds can lag after a publish that stopped
+ * part-way) and the version being published; a feed it cannot read means nothing is removed; DRY_RUN removes nothing.
+ */
+function testPruneR2(tmp: string): void {
+  if (process.platform !== 'linux') return;
+  const { spawnSync } = require('child_process');
+  const script = path.join(__dirname, '..', '..', '.github', 'scripts', 'prune-r2.sh');
+  const dir = fs.mkdtempSync(path.join(tmp, 'r2-'));
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'aws'), [
+    '#!/usr/bin/env bash',
+    'B="$FAKE_BUCKET"; shift; cmd="$1"; shift',
+    'case "$cmd" in',
+    '  ls) (cd "$B" && find . -type f | sed "s|^\\./||" | sort | while read -r k; do printf "2026-01-01 00:00:00 %10d %s\\n" "$(wc -c < "$k")" "$k"; done) ;;',
+    '  cp) key="${1#s3://*/}"; [ "$key" = "${FAIL_READ:-}" ] && exit 1; [ -f "$B/$key" ] || exit 1; cat "$B/$key" ;;',
+    '  rm) key="${1#s3://*/}"; rm -f "$B/$key" ;;',
+    'esac',
+  ].join('\n') + '\n', { mode: 0o755 });
+  const bucket = path.join(dir, 'bucket');
+  const fill = (feeds: Record<string, string>) => {
+    fs.rmSync(bucket, { recursive: true, force: true });
+    for (const d of ['apt/dists', 'rpm']) fs.mkdirSync(path.join(bucket, d), { recursive: true });
+    for (const v of ['0.19.5', '0.19.6', '0.20.0'])
+      for (const f of [`MendKit-Setup-${v}.exe`, `MendKit-Setup-${v}.exe.blockmap`, `MendKit-${v}-arm64.dmg`, `MendKit-${v}-x86_64.AppImage`, `MendKit-Portable-${v}.exe`]) fs.writeFileSync(path.join(bucket, f), 'x'.repeat(100));
+    for (const f of ['MendKit-Setup-latest.exe', 'MendKit-latest-arm64.dmg', 'apt/dists/Release', 'rpm/repomd.xml', 'mendkit-archive-keyring.gpg', 'KEY.asc']) fs.writeFileSync(path.join(bucket, f), 'x');
+    for (const [f, v] of Object.entries(feeds)) fs.writeFileSync(path.join(bucket, f), f.endsWith('.json') ? `{\n  "version": "${v}"\n}\n` : `version: ${v}\npath: x\n`);
+  };
+  const run = (env: Record<string, string>) => {
+    const r = spawnSync('bash', [script], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, FAKE_BUCKET: bucket, R2_ACCOUNT_ID: 'x', R2_BUCKET: 'b', KEEP: '1', ...env } });
+    assert(r.status === 0, `prune-r2.sh failed: ${r.stdout}${r.stderr}`);
+    return { out: `${r.stdout}${r.stderr}`, left: new Set(fs.readdirSync(bucket)) };
+  };
+  const fixed = ['MendKit-Setup-latest.exe', 'MendKit-latest-arm64.dmg', 'apt', 'rpm', 'mendkit-archive-keyring.gpg', 'KEY.asc', 'latest.yml', 'latest-mac.yml', 'latest-linux.yml', 'version.json'];
+  // An earlier publish stopped after latest.yml: the Mac and Linux feeds still offer 0.19.6.
+  const lagging = { 'latest.yml': '0.20.0', 'latest-mac.yml': '0.19.6', 'latest-linux.yml': '0.19.6', 'version.json': '0.19.6' };
+  fill(lagging);
+  const a = run({ VERSION: '0.20.1' });
+  for (const f of fixed) assert(a.left.has(f), `prune-r2.sh removed ${f}`);
+  assert(a.left.has('MendKit-0.19.6-arm64.dmg') && a.left.has('MendKit-0.19.6-x86_64.AppImage') && a.left.has('MendKit-Setup-0.20.0.exe'), `prune-r2.sh removed a version an update feed offers: ${[...a.left]}`);
+  assert(!a.left.has('MendKit-Setup-0.19.5.exe') && !a.left.has('MendKit-0.19.5-arm64.dmg'), 'prune-r2.sh kept a version nothing offers');
+  // A feed that cannot be read: nothing is removed, and the release goes on.
+  fill(lagging);
+  const b = run({ FAIL_READ: 'latest-mac.yml' });
+  assert(b.left.has('MendKit-Setup-0.19.5.exe') && /nothing|no old versions are removed/i.test(b.out), `prune-r2.sh removed files although a feed could not be read: ${b.out}`);
+  // DRY_RUN only says what it would do.
+  fill(lagging);
+  const c = run({ DRY_RUN: 'true' });
+  assert(c.left.has('MendKit-Setup-0.19.5.exe') && /Dry run/.test(c.out), 'DRY_RUN removed files');
+  // The version being published is kept even when it is older than another one in the bucket.
+  fill({ 'latest.yml': '0.20.0', 'latest-mac.yml': '0.20.0', 'latest-linux.yml': '0.20.0', 'version.json': '0.20.0' });
+  const d = run({ VERSION: '0.19.6' });
+  assert(d.left.has('MendKit-Setup-0.19.6.exe') && !d.left.has('MendKit-Setup-0.19.5.exe'), 'prune-r2.sh removed the version being published');
+  // An empty bucket (the first release) is not an error.
+  fs.rmSync(bucket, { recursive: true, force: true });
+  fs.mkdirSync(bucket);
+  run({ VERSION: '0.20.0' });
+  console.log('release bucket clean-up: fixed files, feeds, keys and repositories kept; every offered version and the one being published kept; unreadable feed and DRY_RUN remove nothing OK');
+}
+
+/**
+ * Removing a tool with dnf or zypper: rpm's own test removal decides whether anything else would go with it,
+ * so a package that needs one of the tool's libraries (not its name) stops the removal too.
+ */
+function testToolRemovalGuard(tmp: string): void {
+  if (process.platform === 'win32') return;
+  const { spawnSync } = require('child_process');
+  const { toolCommand } = require('../engine/runner');
+  const dir = fs.mkdtempSync(path.join(tmp, 'rpmguard-'));
+  const log = path.join(dir, 'removed.log');
+  const put = (name: string, body: string) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  // rpm -q --whatrequires only knows the package name: nothing asks for "smartmontools" by name here.
+  put('rpm', `case "$1" in -q) echo "no package requires $3" ;; -e) [ -n "$FAKE_NEEDED" ] && { echo "error: Failed dependencies:"; printf '\\tlibsmart.so.7()(64bit) is needed by (installed) %s\\n' "$FAKE_NEEDED"; exit 1; } ;; esac; exit 0`);
+  put('dnf', `echo "dnf $*" >> '${log}'`);
+  put('zypper', `echo "zypper $*" >> '${log}'`);
+  const tool = { id: 'smart', name: 'smartmontools', job: '', description: '', license: 'open-source', packages: { dnf: 'smartmontools', zypper: 'smartmontools' } };
+  for (const m of ['dnf', 'zypper']) {
+    const cmd = toolCommand(tool, 'remove', m);
+    for (const needed of ['udisks2-smart-2.10-1.x86_64', '']) {
+      fs.rmSync(log, { force: true });
+      const r = spawnSync(cmd.exec, cmd.args, { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, FAKE_NEEDED: needed } });
+      const removed = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+      if (needed) assert(!removed && r.status !== 0 && /MK_NEEDED_BY: .*udisks2-smart/.test(r.stdout), `${m}: removing a tool another package needs went ahead: ${removed} ${r.stdout}`);
+      else assert(/remove|smartmontools/.test(removed) && r.status === 0, `${m}: removing a tool nothing needs did not run: ${r.stdout}${r.stderr}`);
+    }
+  }
+  console.log('tool removal (dnf, zypper): a package that needs the tool\'s files or libraries stops the removal OK');
+}
+
 export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
   const tests: [string, () => void | Promise<void>][] = [
     ['parsers', () => testParsers(defs)],
@@ -785,6 +910,8 @@ export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
     ['old kernels', () => testOldKernels(defs, tmp)],
     ['channel', () => testChannelClose()],
     ['root shell', () => testRootShellStops(tmp)],
+    ['release bucket', () => testPruneR2(tmp)],
+    ['tool removal', () => testToolRemovalGuard(tmp)],
   ];
   // MENDKIT_TEST_KEEP_GOING=1 runs every test and lists all the failures, instead of stopping at the first.
   const failed: string[] = [];

@@ -107,7 +107,7 @@ export async function runSafetyChecks(root: string): Promise<void> {
   }
   // The screens must pass that confirmation only from inside a question (confirmFirst) or the typed ERASE box.
   const ui = fs.readdirSync(path.join(root, 'renderer')).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8')).join('\n');
-  for (const call of ['runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true']) {
+  for (const call of ['runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true', 'profileApply(p.id, true']) {
     const at = ui.indexOf(`api.${call}`);
     if (at < 0) problems.push(`The screen no longer calls api.${call}`);
     else if (!/confirmFirst\(|twoStep\(|const act = async/.test(ui.slice(Math.max(0, at - 1500), at))) problems.push(`api.${call} is not behind a question`);
@@ -190,6 +190,8 @@ export async function runSafetyChecks(root: string): Promise<void> {
     must(isLiveProfile('C:/Users/Bob/', 'D:\\Profiles\\Tech', 'win32', 'C:') && isLiveProfile('/home/bob', '/root', 'linux') && isLiveProfile('/root', '/home/tech', 'linux') && isLiveProfile('/Users/bob', '/var/root', 'darwin'), 'a user of this computer was not recognised when MendKit runs as root or from an account kept elsewhere');
     must(isLiveProfile('/home/bob', '/home/tech', 'linux') && !isLiveProfile('/media/tech/disk/home/bob', '/home/tech', 'linux') && isLiveProfile('/Users/bob', '/Users/tech', 'darwin') && !isLiveProfile('/Volumes/Old/Users/bob', '/Users/tech', 'darwin'), 'live profiles not told apart from old ones');
     const gw = grantAccessCommand('win32', 'E:\\Users\\Ann', who, 'C:\\b\\acl.txt').args[3];
+    // Folder names come from the old drive: they reach the command as written, %NAME% included.
+    must(['win32', 'darwin', 'linux'].every((pf) => grantAccessCommand(pf, '/x/Users/%HOME%', who).literalArgs && revokeAccessCommand(grantRecord(pf, '/x/Users/%HOME%', who, '')).literalArgs), 'old-drive permission commands must be run as written (literalArgs)');
     must(/icacls \$h \/save 'C:\\b\\acl.txt'/.test(gw) && gw.indexOf('/save') < gw.indexOf('/grant'), 'Windows permissions are not saved before they are changed');
     must(/\/remove:g '\*S-1-5-21-1-2-3-1001'/.test(revokeAccessCommand(grantRecord('win32', 'E:\\Users\\Ann', who, '')).args[3]), 'Windows permission undo wrong');
     must(/diskutil enableOwnership '\/Volumes\/Old'/.test(revokeAccessCommand(grantRecord('darwin', '/Volumes/Old/Users/ann', who, '')).args[1]), 'Mac permission undo wrong');

@@ -205,19 +205,36 @@ export const REMOTE_ACT_SCRIPT = `
 $ErrorActionPreference='Continue'
 $job = Get-Content -LiteralPath $env:MENDKIT_JOB -Raw | ConvertFrom-Json
 function Stopping { $job.stop -and (Test-Path -LiteralPath $job.stop) }
+# What a process started after $since, and what those started, leaving out programs that stay open by design
+# (File Explorer restarted by an uninstaller, a browser opened on a "sorry to see you go" page).
+function Kids($id, $since) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" -ErrorAction SilentlyContinue | Where-Object { $_.CreationDate -ge $since -and $_.Name -notmatch '^(explorer|msedge|chrome|firefox|iexplore|opera|brave)\\.exe$' }) | ForEach-Object { $_.ProcessId; Kids $_.ProcessId $since } }
 function Start-Waited($file, $argList, $hidden, $seconds) {
   # Start-Process -Wait waits for the process and everything it starts; it runs beside this script so the
   # time limit and the stop file can be checked while it waits.
   $ps = [PowerShell]::Create()
-  [void]$ps.AddCommand('Start-Process').AddParameter('FilePath', $file).AddParameter('ArgumentList', $argList).AddParameter('Wait')
+  [void]$ps.AddCommand('Start-Process').AddParameter('FilePath', $file).AddParameter('ArgumentList', $argList).AddParameter('Wait').AddParameter('PassThru')
   if ($hidden) { [void]$ps.AddParameter('WindowStyle', 'Hidden') }
+  $since = (Get-Date).AddSeconds(-2)
   $h = $ps.BeginInvoke()
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while (-not $h.AsyncWaitHandle.WaitOne(1000)) {
     if (Stopping) { return 'stopped' }
     if ($sw.Elapsed.TotalSeconds -ge $seconds) { return 'timeout' }
   }
-  try { [void]$ps.EndInvoke($h) } catch { "Could not start it: $($_.Exception.Message)" }
+  $p = $null
+  try { $p = @($ps.EndInvoke($h))[0] } catch { "Could not start it: $($_.Exception.Message)" }
+  # Start-Process -Wait tracks what the program starts only from a moment after it has started, so a program
+  # it hands over to straight away (or one that leaves Windows' tracking) is not waited for. Those are found
+  # by their parent and waited for too, within the same limit.
+  if ($p) {
+    for (;;) {
+      $left = @(Kids $p.Id $since | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+      if (-not $left.Count) { break }
+      if (Stopping) { return 'stopped' }
+      if ($sw.Elapsed.TotalSeconds -ge $seconds) { return 'timeout' }
+      Start-Sleep -Seconds 1
+    }
+  }
   return 'done'
 }
 if ($job.action -eq 'stop') {

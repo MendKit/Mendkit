@@ -221,7 +221,7 @@
    "match": "Microsoft.People",
    "name": "People",
    "junk": false,
-   "note": "Mail and Calendar on Windows 10 use it for contacts."
+   "note": "Mail and Calendar on Windows 10 use it for contacts. Contacts saved only on this computer can be the only copy, and are deleted with it: move them to the new Outlook first."
   },
   {
    "match": "MicrosoftTeams",
@@ -398,7 +398,8 @@
    "match": "microsoft.windowscommunicationsapps",
    "name": "Mail and Calendar",
    "junk": false,
-   "store": "9WZDNCRFHVQM"
+   "store": "9WZDNCRFHVQM",
+   "note": "Microsoft stopped supporting it at the end of 2024. Mail from POP accounts, and events and contacts kept only on this computer, can be the only copy, and are deleted with it: move them to the new Outlook first."
   },
   {
    "match": "MicrosoftCorporationII.QuickAssist",

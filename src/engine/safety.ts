@@ -15,6 +15,17 @@ export function isRisky(def: { safety?: SafetyDef }): boolean {
   return def.safety?.level === 'change' || def.safety?.level === 'remove';
 }
 
+/**
+ * A PowerShell function, MkDel, that deletes one item from Get-ChildItem without ever following a link: a
+ * junction or symbolic link is removed as a link and its target is left alone, and a folder is deleted with
+ * .NET's Directory.Delete, which does not recurse through links inside it either. Windows PowerShell 5.1's
+ * Remove-Item -Recurse is not used for folders others can write to (temp folders, error reports), where a
+ * planted junction could otherwise point an elevated clean-up at the customer's files or Windows itself.
+ * Returns true when the item was deleted.
+ */
+export const PS_DELETE_NO_LINKS =
+  "function MkDel($i) { try { if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { if ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName) } else { [IO.File]::Delete($i.FullName) } } elseif ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName, $true) } else { Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop }; $true } catch { $false } }";
+
 /** The command that saves a way back on each system, run before risky steps. */
 export const SAFETY_NET: Record<Platform, string> = { win32: 'restore-point', darwin: 'snapshot', linux: 'snapshot' };
 
@@ -41,7 +52,7 @@ export function safetyProblems(c: CommandDef): string[] {
  * command cannot be passed off as harmless.
  */
 const MUTATES =
-  /\b(Set-(ItemProperty|Service|NetFirewallProfile|SmbServerConfiguration|MpPreference)|Remove-Item(Property)?|Rename-Item|Move-Item|New-ItemProperty|(Stop|Restart|Start)-Service|(Enable|Disable)-(PnpDevice|LocalUser|NetFirewallRule|WindowsOptionalFeature|ComputerRestore)|Clear-RecycleBin|Checkpoint-Computer|reg(\.exe)? (add|delete|import)|netsh(\.exe)? .*\breset\b|sc(\.exe)? (config|delete)|schtasks(\.exe)? \/(Change|Delete|Create)|rm -|mv |cp -n|sed -i|chmod |chown |setfacl|killall|pkill|kill |systemctl( --user)? (restart|enable|disable|stop|start)|(apt-get|dnf|zypper|pacman|brew|flatpak|snap|winget(\.exe)?)\b[^|;&]*\b(install|remove|uninstall|autoremove|upgrade --all|full-upgrade|-S\b|-Syu|-R\b|refresh$|set )|nvram |pmset -[abc] |pmset restoredefaults|defaults write|tccutil reset|launchctl (kickstart|bootout)|mdutil -E|ufw (allow|default|--force|enable|disable)|tmutil (localsnapshot|thinlocalsnapshots|delete)|timeshift --(create|delete|restore)|diskutil (resetUserPermissions|erase|secureErase|repairVolume)|fwupdmgr update|update-grub|grub2?-mkconfig|update-initramfs|softwareupdate (-i|--install|--fetch))/;
+  /\b(Set-(ItemProperty|Service|NetFirewallProfile|SmbServerConfiguration|MpPreference)|Remove-Item(Property)?|\[IO\.(Directory|File)\]::Delete|Rename-Item|Move-Item|New-ItemProperty|(Stop|Restart|Start)-Service|(Enable|Disable)-(PnpDevice|LocalUser|NetFirewallRule|WindowsOptionalFeature|ComputerRestore)|Clear-RecycleBin|Checkpoint-Computer|reg(\.exe)? (add|delete|import)|netsh(\.exe)? .*\breset\b|sc(\.exe)? (config|delete)|schtasks(\.exe)? \/(Change|Delete|Create)|rm -|mv |cp -n|sed -i|chmod |chown |setfacl|killall|pkill|kill |systemctl( --user)? (restart|enable|disable|stop|start)|(apt-get|dnf|zypper|pacman|brew|flatpak|snap|winget(\.exe)?)\b[^|;&]*\b(install|remove|uninstall|autoremove|upgrade --all|full-upgrade|-S\b|-Syu|-R\b|refresh$|set )|nvram |pmset -[abc] |pmset restoredefaults|defaults write|tccutil reset|launchctl (kickstart|bootout)|mdutil -E|ufw (allow|default|--force|enable|disable)|tmutil (localsnapshot|thinlocalsnapshots|delete)|timeshift --(create|delete|restore)|diskutil (resetUserPermissions|erase|secureErase|repairVolume)|fwupdmgr update|update-grub|grub2?-mkconfig|update-initramfs|softwareupdate (-i|--install|--fetch))/;
 
 export function looksMutating(c: CommandDef): boolean {
   return MUTATES.test([c.exec, ...c.args].join(' '));
@@ -52,7 +63,7 @@ export const DANGEROUS: { id: string; pattern: RegExp }[] = [
   // An update that is allowed to remove packages to get its way counts as uninstalling (apt full-upgrade, dnf --allowerasing).
   { id: 'uninstall', pattern: /\buninstall\b|\bautoremove\b|\b(apt-get|apt|dnf|zypper)\b[^|;&]*\b(remove|purge)\b|\bpacman\b[^|;&]* -R|\bsnap remove\b|msiexec[^|;&]*\/x|\b(full|dist)-upgrade\b|--allowerasing|\bdistro-sync\b|Remove-Appx(Provisioned)?Package/i },
   { id: 'format', pattern: /\b(format (fs=|[a-z]:)|Format-Volume|diskpart|select disk|mkfs|wipefs|Clear-Disk|Initialize-Disk|diskutil (erase|secureErase|partitionDisk)|shred |dd if=|cipher(\.exe)? \/w|sdelete)/i },
-  { id: 'delete-recursive', pattern: /\brm\s+-[a-z]*r|Remove-Item[^|;]*-Recurse|\|\s*Remove-Item|\brd\s+\/s|\brmdir\s+\/s|del\s+\/[sq]|Clear-RecycleBin|Delete-DeliveryOptimizationCache|docker system prune|timeshift --delete|tmutil (thinlocalsnapshots|delete)|journalctl --vacuum/i },
+  { id: 'delete-recursive', pattern: /\brm\s+-[a-z]*r|Remove-Item[^|;]*-Recurse|\[IO\.Directory\]::Delete\([^)]*\$true|\bMkDel \$|\|\s*Remove-Item|\brd\s+\/s|\brmdir\s+\/s|del\s+\/[sq]|Clear-RecycleBin|Delete-DeliveryOptimizationCache|docker system prune|timeshift --delete|tmutil (thinlocalsnapshots|delete)|journalctl --vacuum/i },
   { id: 'registry-delete', pattern: /reg(\.exe)? delete|Remove-ItemProperty|Remove-Item[^|;]*HK(LM|CU)/i },
   { id: 'ownership', pattern: /\btakeown\b|\bicacls\b[^|;]*\/(grant|reset|setowner|deny)|chmod -R|chown -R|setfacl -R|diskutil (disableOwnership|resetUserPermissions)/i },
   { id: 'boot', pattern: /\bbcdedit\b|\bmbr2gpt\b[^|;]*\/convert|grub2?-install|\bnvram\b|efibootmgr -[bB]/i },

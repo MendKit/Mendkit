@@ -121,6 +121,22 @@ export function reinstallCommand(title: string, store: string): CommandDef {
   };
 }
 
+/**
+ * The picked apps that were removed, so each one gets its Undo Center record. A step that succeeded removed its
+ * app. A step that failed or was stopped may still have removed it for this account before the part for new
+ * accounts failed: `after` (a scan taken after the run, null if it could not be read) tells, and such an app
+ * is recorded too, so it can be installed again.
+ */
+export function removedApps<T extends Pick<Offer, 'name' | 'user' | 'provisioned'>>(pick: T[], status: (o: T) => string | undefined, after: InstalledPackage[] | null): T[] {
+  return pick.filter((o) => {
+    const s = status(o);
+    if (s === 'ok') return true;
+    if ((s !== 'failed' && s !== 'cancelled') || !after) return false;
+    const now = after.filter((p) => p.name === o.name);
+    return (o.user && !now.some((p) => p.user)) || (o.provisioned && !now.some((p) => p.provisioned) && after.some((p) => p.provisioned));
+  });
+}
+
 /** What the Undo Center keeps for each removed app. */
 export interface RemovedApp {
   name: string;

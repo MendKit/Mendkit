@@ -1,5 +1,5 @@
 {
- "note": "The repair toolbox: catalog commands grouped for ticking and running in one go, in this order. Ids must exist in that system's catalog (commands whose program is missing are left out on that computer). The restore point or snapshot is added by itself before any change, so it is not listed. Checked by src/scripts/winsuite-test.ts.",
+ "note": "The repair toolbox: catalog commands grouped for ticking and running in one go, in this order. A group's \"text\" gives its title and line for one system where the shared ones do not fit. Ids must exist in that system's catalog (commands whose program is missing are left out on that computer). The restore point or snapshot is added by itself before any change, so it is not listed. Checked by src/scripts/winsuite-test.ts.",
  "groups": [
   {
    "id": "cleanup",
@@ -21,6 +21,16 @@
    "id": "files",
    "title": "System files and the drive",
    "about": "Repairs damaged Windows files and checks the drive. Run these first when Windows misbehaves in many ways at once.",
+   "text": {
+    "darwin": {
+     "title": "The startup disk",
+     "about": "Checks the Mac's startup disk for damage. Run this first when the Mac misbehaves in many ways at once."
+    },
+    "linux": {
+     "title": "The drive",
+     "about": "Keeps solid-state drives fast by telling them which space is free."
+    }
+   },
    "win32": [
     "dism-restore",
     "sfc",
@@ -55,6 +65,16 @@
    "id": "components",
    "title": "Windows parts",
    "about": "The pieces other programs rely on: the management service (WMI), icons, fonts, the clock and the runtimes many programs need.",
+   "text": {
+    "darwin": {
+     "title": "macOS parts",
+     "about": "The pieces apps rely on: which app opens which file, fonts, Spotlight search, the Dock and Finder, the clock, iCloud and the clipboard."
+    },
+    "linux": {
+     "title": "Startup",
+     "about": "The startup menu and the startup files each kernel loads. For a computer that leaves out a kernel or another system, or stops early while starting."
+    }
+   },
    "win32": [
     "wmi-check",
     "wmi-salvage",
@@ -124,6 +144,17 @@
    "id": "devices",
    "title": "Devices and drivers",
    "about": "Printing, sound, Bluetooth, the camera and the graphics driver.",
+   "text": {
+    "win32": {
+     "about": "Printing, sound, Bluetooth and the graphics driver, and a copy of the installed drivers."
+    },
+    "darwin": {
+     "about": "Printing, sound, Bluetooth and the camera."
+    },
+    "linux": {
+     "about": "Printing, sound and Bluetooth."
+    }
+   },
    "win32": [
     "printer-reset",
     "sound-restart",

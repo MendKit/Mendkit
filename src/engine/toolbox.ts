@@ -14,6 +14,8 @@ export interface ToolboxGroup {
   win32: string[];
   darwin: string[];
   linux: string[];
+  /** The title and line for one system, where the shared ones do not fit it ("Windows parts" on a Mac). */
+  text?: Partial<Record<Platform, { title?: string; about?: string }>>;
 }
 
 export interface Toolbox {
@@ -42,8 +44,8 @@ export function toolboxGroups(tb: Toolbox, catalog: Catalog): { id: string; titl
   return tb.groups
     .map((g) => ({
       id: g.id,
-      title: g.title,
-      about: g.about,
+      title: g.text?.[catalog.platform]?.title ?? g.title,
+      about: g.text?.[catalog.platform]?.about ?? g.about,
       items: (g[catalog.platform] ?? [])
         .map((id) => catalog.commands.get(id))
         .filter((c): c is CommandDef => !!c)
@@ -84,6 +86,12 @@ export function toolboxProblems(tb: Toolbox, ids: Record<Platform, Set<string>>)
     if (seenGroups.has(g.id)) out.push(`group "${g.id}" is listed twice`);
     seenGroups.add(g.id);
     if (!g.title || !g.about) out.push(`group "${g.id}" needs a title and a line about it`);
+    // A Mac or Linux computer must not be told about Windows.
+    for (const p of ['darwin', 'linux'] as Platform[]) {
+      if (!(g[p] ?? []).length) continue;
+      const shown = `${g.text?.[p]?.title ?? g.title} ${g.text?.[p]?.about ?? g.about}`;
+      if (/windows/i.test(shown)) out.push(`group "${g.id}" talks about Windows on ${p}: give it its own "text" there`);
+    }
   }
   return out;
 }
