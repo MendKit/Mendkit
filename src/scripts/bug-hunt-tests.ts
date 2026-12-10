@@ -815,14 +815,15 @@ function testPruneR2(tmp: string): void {
   const dir = fs.mkdtempSync(path.join(tmp, 'r2-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
+  // Written in Node, so it needs nothing the distribution may lack (find is not in every container).
   fs.writeFileSync(path.join(bin, 'aws'), [
-    '#!/usr/bin/env bash',
-    'B="$FAKE_BUCKET"; shift; cmd="$1"; shift',
-    'case "$cmd" in',
-    '  ls) (cd "$B" && find . -type f | sed "s|^\\./||" | sort | while read -r k; do printf "2026-01-01 00:00:00 %10d %s\\n" "$(wc -c < "$k")" "$k"; done) ;;',
-    '  cp) key="${1#s3://*/}"; [ "$key" = "${FAIL_READ:-}" ] && exit 1; [ -f "$B/$key" ] || exit 1; cat "$B/$key" ;;',
-    '  rm) key="${1#s3://*/}"; rm -f "$B/$key" ;;',
-    'esac',
+    `#!${process.execPath}`,
+    "const fs = require('fs'), path = require('path');",
+    "const B = process.env.FAKE_BUCKET, [, cmd, arg] = process.argv.slice(2), key = (arg || '').replace(/^s3:\\/\\/[^/]*\\/?/, '');",
+    "const walk = (d, pre = '') => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name), pre + e.name + '/') : [pre + e.name]));",
+    "if (cmd === 'ls') for (const k of walk(B).sort()) process.stdout.write(`2026-01-01 00:00:00 ${String(fs.statSync(path.join(B, k)).size).padStart(10)} ${k}\\n`);",
+    "else if (cmd === 'cp') { if (key === process.env.FAIL_READ || !fs.existsSync(path.join(B, key))) process.exit(1); process.stdout.write(fs.readFileSync(path.join(B, key))); }",
+    "else if (cmd === 'rm') fs.rmSync(path.join(B, key), { force: true });",
   ].join('\n') + '\n', { mode: 0o755 });
   const bucket = path.join(dir, 'bucket');
   const fill = (feeds: Record<string, string>) => {

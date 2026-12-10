@@ -17,14 +17,15 @@ export function isRisky(def: { safety?: SafetyDef }): boolean {
 
 /**
  * A PowerShell function, MkDel, that deletes one item from Get-ChildItem without ever following a link: a
- * junction or symbolic link is removed as a link and its target is left alone, and a folder is deleted with
- * .NET's Directory.Delete, which does not recurse through links inside it either. Windows PowerShell 5.1's
+ * junction or symbolic link is removed as a link (RemoveDirectory or DeleteFile) and its target is left alone,
+ * and a folder is emptied one level at a time the same way, then removed. Windows PowerShell 5.1's
  * Remove-Item -Recurse is not used for folders others can write to (temp folders, error reports), where a
- * planted junction could otherwise point an elevated clean-up at the customer's files or Windows itself.
- * Returns true when the item was deleted.
+ * planted junction could otherwise point an elevated clean-up at the customer's files or Windows itself. (.NET
+ * Framework's recursive Directory.Delete is not used either: it treats every junction as a volume mount point
+ * and fails on it.) Returns true when the item was deleted.
  */
 export const PS_DELETE_NO_LINKS =
-  "function MkDel($i) { try { if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { if ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName) } else { [IO.File]::Delete($i.FullName) } } elseif ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName, $true) } else { Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop }; $true } catch { $false } }";
+  "function MkDel($i) { try { if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { if ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName) } else { [IO.File]::Delete($i.FullName) } } elseif ($i.PSIsContainer) { foreach ($c in @(Get-ChildItem -LiteralPath $i.FullName -Force -ErrorAction Stop)) { [void](MkDel $c) }; [IO.Directory]::Delete($i.FullName) } else { Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop }; $true } catch { $false } }";
 
 /** The command that saves a way back on each system, run before risky steps. */
 export const SAFETY_NET: Record<Platform, string> = { win32: 'restore-point', darwin: 'snapshot', linux: 'snapshot' };

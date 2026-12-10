@@ -397,7 +397,7 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "function MkDel($i) { try { if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { if ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName) } else { [IO.File]::Delete($i.FullName) } } elseif ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName, $true) } else { Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop }; $true } catch { $false } }\n$cut = (Get-Date).AddDays(-1); $n = 0\nGet-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut -and (-not $env:MENDKIT_KEEP -or $_.Name -ne (Split-Path $env:MENDKIT_KEEP -Leaf)) } | ForEach-Object {\n  if ($_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $cut } | Select-Object -First 1)) { return }\n  if (MkDel $_) { $n++ }\n}\nWrite-Output \"Temp folders cleaned: $n items older than a day were deleted. Newer files were left.\"; exit 0"
+   "function MkDel($i) { try { if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { if ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName) } else { [IO.File]::Delete($i.FullName) } } elseif ($i.PSIsContainer) { foreach ($c in @(Get-ChildItem -LiteralPath $i.FullName -Force -ErrorAction Stop)) { [void](MkDel $c) }; [IO.Directory]::Delete($i.FullName) } else { Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop }; $true } catch { $false } }\n$cut = (Get-Date).AddDays(-1); $n = 0\nGet-ChildItem -Path $env:TEMP, \"$env:SystemRoot\\Temp\" -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut -and (-not $env:MENDKIT_KEEP -or $_.Name -ne (Split-Path $env:MENDKIT_KEEP -Leaf)) } | ForEach-Object {\n  if ($_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $cut } | Select-Object -First 1)) { return }\n  if (MkDel $_) { $n++ }\n}\nWrite-Output \"Temp folders cleaned: $n items older than a day were deleted. Newer files were left.\"; exit 0"
   ],
   "admin": true,
   "safety": {
@@ -2278,7 +2278,7 @@
    "-ExecutionPolicy",
    "Bypass",
    "-Command",
-   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $d = $env:SystemDrive; 'Y' | chkdsk.exe $d /f 2>&1 | Select-Object -Last 3; $b = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager').BootExecute -join ' '; if ($b -match [regex]::Escape($d)) { 'CHECK_SCHEDULED' } else { \"BOOTEXECUTE: $b\"; exit 1 }"
+   "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'; $d = $env:SystemDrive; $q = 'N' | chkdsk.exe $d /f 2>&1 | Out-String; $m = [regex]::Matches($q, '(?i)\\((\\w)\\s*/\\s*N\\)'); $y = if ($m.Count) { $m[$m.Count - 1].Groups[1].Value } else { 'Y' }; $y | chkdsk.exe $d /f 2>&1 | Select-Object -Last 3; $b = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager').BootExecute -join ' '; if ($b -match [regex]::Escape($d)) { 'CHECK_SCHEDULED' } else { \"BOOTEXECUTE: $b\"; exit 1 }"
   ],
   "admin": true,
   "safety": {

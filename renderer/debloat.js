@@ -2,7 +2,7 @@
 // Remove preinstalled apps (Windows). Loaded after app.js and uses its helpers.
 
 async function showDebloat() {
-  const f = macFrame('Remove preinstalled apps', 'Apps that came with Windows or the computer maker and are rarely wanted: games, news, adverts for other services. Apps that are usually not wanted are ticked; look at the rest. Windows itself, the Store, Edge, security and anything Windows needs are never listed. Removed apps can be installed again from the Undo Center, except the few Microsoft no longer offers, which say so.');
+  const f = macFrame('Remove preinstalled apps', 'Apps that came with Windows or the computer maker and are rarely wanted: games, news, adverts for other services. Apps that are usually not wanted are ticked; look at the rest. Windows itself, the Store, Edge, security and anything Windows needs are never listed. Removed apps can be installed again from the Undo Center, except the ones Microsoft no longer offers, which say so; for some, MendKit can only search the Store.');
   const scan = el('button', { className: 'big', textContent: 'Find apps' });
   f.bar.append(scan, f.back);
   scan.onclick = async () => {
@@ -55,9 +55,10 @@ function paintDebloat(f, r) {
     const chosen = picks.filter((p) => p.box.checked).map((p) => p.o);
     if (!chosen.length) return migSafeStatus('Tick at least one app to remove.');
     const gone = chosen.filter((o) => o.gone);
+    const unsure = chosen.filter((o) => !o.gone && !o.store);
     confirmFirst(go, {
       title: `Remove ${chosen.length} app${chosen.length === 1 ? '' : 's'}?`,
-      lines: [chosen.slice(0, 12).map((o) => o.title).join(', ') + (chosen.length > 12 ? `, and ${chosen.length - 12} more` : '') + '.', all.checked ? 'They are removed for this account and will not install for accounts made from now on.' : 'They are removed for this account only.', 'Their own data (such as game progress) goes with them.', ...chosen.filter((o) => /only copy/.test(o.note || '')).map((o) => `${o.title}: ${o.note}`), gone.length ? `${gone.map((o) => o.title).join(', ')} cannot be installed again: Microsoft no longer offers ${gone.length === 1 ? 'it' : 'them'}.` : ''],
+      lines: [chosen.slice(0, 12).map((o) => o.title).join(', ') + (chosen.length > 12 ? `, and ${chosen.length - 12} more` : '') + '.', all.checked ? 'They are removed for this account and will not install for accounts made from now on.' : 'They are removed for this account only.', 'Their own data (such as game progress) goes with them.', ...chosen.filter((o) => /only copy/.test(o.note || '')).map((o) => `${o.title}: ${o.note}`), gone.length ? `${gone.map((o) => o.title).join(', ')} cannot be installed again: Microsoft no longer offers ${gone.length === 1 ? 'it' : 'them'}.` : '', unsure.length ? `${unsure.map((o) => o.title).join(', ')}: MendKit can only search the Store for ${unsure.length === 1 ? 'it' : 'them'} afterwards, and Microsoft may no longer offer ${unsure.length === 1 ? 'it' : 'them'}.` : ''],
       undo: 'Undo Center, "Apps MendKit removed": Install again, or Open in the Store.',
       yes: 'Yes, remove them',
     }, () => run(async () => showResults(await api.debloatRemove(chosen.map((o) => o.name), all.checked, true))));

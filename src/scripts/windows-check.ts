@@ -440,9 +440,12 @@ async function main() {
     };
     const v1 = victim('linked'), v2 = victim('nested');
     fs.symlinkSync(v1, path.join(temp, 'old link'), 'junction');
-    fs.mkdirSync(path.join(temp, 'old folder with link'));
+    fs.mkdirSync(path.join(temp, 'old folder with link', 'sub'), { recursive: true });
     fs.symlinkSync(v2, path.join(temp, 'old folder with link', 'inner link'), 'junction');
-    for (const f of ['old link', path.join('old folder with link', 'inner link'), 'old folder with link']) fs.lutimesSync(path.join(temp, f), past, past);
+    // A read-only file deeper in, as installers leave them.
+    fs.writeFileSync(path.join(temp, 'old folder with link', 'sub', 'setup.log'), 'x');
+    fs.chmodSync(path.join(temp, 'old folder with link', 'sub', 'setup.log'), 0o444);
+    for (const f of ['old link', path.join('old folder with link', 'inner link'), path.join('old folder with link', 'sub', 'setup.log'), path.join('old folder with link', 'sub'), 'old folder with link']) fs.lutimesSync(path.join(temp, f), past, past);
     if (fs.lstatSync(path.join(temp, 'old link')).mtimeMs > Date.now() - 86400000) throw new Error('could not backdate the junction for the test');
     const tc = cmds.find((c) => c.id === 'temp-cleanup')!;
     // TEMP points at a scratch folder. The machine's own Windows temp folder is cleaned by the same rule, which is fine on a test machine.

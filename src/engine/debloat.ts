@@ -87,7 +87,11 @@ const ps = (script: string): Pick<CommandDef, 'exec' | 'args'> => ({ exec: 'powe
  */
 export function removeCommand(o: Pick<Offer, 'name' | 'title'>, lists: BloatLists, alsoNewAccounts: boolean): CommandDef {
   if (!safeName(o.name) || isProtected(o.name, lists) || !lists.apps.some((a) => globMatch(a.match, o.name))) throw new Error(`"${o.title}" cannot be removed by MendKit`);
-  const gone = lists.apps.find((a) => globMatch(a.match, o.name))?.gone;
+  const listed = lists.apps.find((a) => globMatch(a.match, o.name));
+  const gone = listed?.gone;
+  // Without a Store ID MendKit can only open a Store search, and Microsoft may have retired the app.
+  const way = gone ? 'Cannot be undone: Microsoft no longer offers this app.' : listed?.store ? 'Undo Center, Apps MendKit removed, Install again (from the Microsoft Store).' : 'Undo Center, Apps MendKit removed, Open in the Store, then search for it. Microsoft may no longer offer it.';
+  const after = gone ? '' : listed?.store ? ' The Undo Center can install it again from the Microsoft Store.' : ' The Undo Center can open the Microsoft Store to look for it.';
   const user = `$p = @(Get-AppxPackage -Name '${o.name}'); foreach ($x in $p) { Remove-AppxPackage -Package $x.PackageFullName -ErrorAction Stop }; "REMOVED_FOR_THIS_ACCOUNT: $($p.Count)"`;
   const all = `$q = @(Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq '${o.name}' }); foreach ($x in $q) { Remove-AppxProvisionedPackage -Online -PackageName $x.PackageName -ErrorAction Stop | Out-Null }; "REMOVED_FOR_NEW_ACCOUNTS: $($q.Count)"`;
   return {
@@ -98,9 +102,9 @@ export function removeCommand(o: Pick<Offer, 'name' | 'title'>, lists: BloatList
     // The package name is written into the script as it is; the engine must not replace %NAME% in it.
     literalArgs: true,
     admin: alsoNewAccounts,
-    safety: { level: 'remove', warn: `Removes ${o.title}${alsoNewAccounts ? ' for this account and for accounts made from now on' : ' for this account'}.`, undo: gone ? 'Cannot be undone: Microsoft no longer offers this app.' : 'Undo Center, Apps MendKit removed, Install again (from the Microsoft Store).' },
+    safety: { level: 'remove', warn: `Removes ${o.title}${alsoNewAccounts ? ' for this account and for accounts made from now on' : ' for this account'}.`, undo: way },
     typicalMinutes: 1,
-    friendly: { title: `Remove ${o.title}`, ok: `${o.title} was removed. The Undo Center can install it again from the Microsoft Store.`, problem: `${o.title} could not be removed. Close it if it is open, then try again.`, notes: [{ pattern: 'REMOVED_FOR_THIS_ACCOUNT: 0\\b', level: 'info', message: `${o.title} was not installed for this account, so there was nothing to remove here.` }] },
+    friendly: { title: `Remove ${o.title}`, ok: `${o.title} was removed.${after}`, problem: `${o.title} could not be removed. Close it if it is open, then try again.`, notes: [{ pattern: 'REMOVED_FOR_THIS_ACCOUNT: 0\\b', level: 'info', message: `${o.title} was not installed for this account, so there was nothing to remove here.` }] },
   };
 }
 

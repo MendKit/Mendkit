@@ -8,11 +8,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { loadCatalog } from '../engine/catalog';
 import { Engine } from '../engine/runner';
-import { Catalog } from '../engine/types';
+import { Catalog, CommandDef } from '../engine/types';
 import { loadTweaks, memoryRegistry, TweakManager } from '../engine/tweaks';
 import { globMatch, InstalledPackage, isProtected, loadBloatLists, offers, reinstallCommand, removeCommand, removedApps, safeName } from '../engine/debloat';
-import { dangerProblems, loadAllowlist } from '../engine/safety';
+import { dangerProblems, loadAllowlist, PS_DELETE_NO_LINKS } from '../engine/safety';
 import { decodeProductKey, describeActivation, encodeProductKey, inventoryCsv, isGenericKey, parseWlanXml, programsFromMac, programsFromTabs, programsFromUninstall, specsText, toCsv } from '../engine/sysinfo';
+import { winSpaceCategories } from '../engine/wintools';
 import { loadToolbox, toolboxGroups, toolboxPlan, toolboxProblems } from '../engine/toolbox';
 import { installedFromScan } from '../main/debloatprobe';
 import * as ENC from '../engine/encryption';
@@ -58,6 +59,27 @@ function repairs(defs: string): void {
   must(/catroot2/.test(script) && /qmgr/.test(script) && !/Remove-Item/.test(script), 'the Windows Update reset must set catroot2 and the download queue aside, never delete them');
   // Every repair that keeps a copy says where it is.
   for (const c of cat.commands.values()) if (c.safety?.backup) must(c.safety.undo && c.safety.undo.length > 20, `${c.id} keeps a copy but does not say where`);
+  // Temp, error-report and crash-dump folders others can write to are cleared with the shared link-safe delete.
+  must(cat.commands.get('temp-cleanup')!.args.slice(-1)[0].includes(PS_DELETE_NO_LINKS), 'temp-cleanup must hold the shared link-safe delete (PS_DELETE_NO_LINKS in src/engine/safety.ts) exactly as written there');
+  for (const c of winSpaceCategories({ local: 'L', temp: 'T' }).filter((x) => ['win-temp', 'wer', 'dumps'].includes(x.id))) {
+    const text = (c.step as CommandDef).args.join(' ');
+    must(text.includes(PS_DELETE_NO_LINKS) && !/\| ?Remove-Item[^;|]*-Recurse/.test(text), `Free up space "${c.id}" must clear its folders with MkDel, never Remove-Item -Recurse`);
+  }
+  // The disk check answers chkdsk's question in the system's own language: the letter for yes is read from the
+  // question it asks (J/N in German, O/N in French, S/N in Spanish), since a "Y" is refused there.
+  const ck = cat.commands.get('chkdsk-schedule')!.args.slice(-1)[0];
+  const pat = /\[regex\]::Matches\(\$q, '\(\?i\)([^']+)'\)/.exec(ck)?.[1];
+  must(pat && !/'Y' \| chkdsk/.test(ck), 'the disk check must read the yes letter from chkdsk\'s own question');
+  const yes = (q: string) => [...q.matchAll(new RegExp(pat!, 'gi'))].pop()?.[1] ?? 'Y';
+  const prompts: [string, string][] = [
+    ['Chkdsk cannot run because the volume is in use by another process.  Would you like to schedule this volume to be checked the next time the system restarts? (Y/N) N', 'Y'],
+    ['CHKDSK kann nicht ausgeführt werden, da das Volume von einem anderen Prozess verwendet wird. Soll die Überprüfung beim nächsten Neustart des Systems ausgeführt werden? (J/N) N', 'J'],
+    ['Voulez-vous que ce volume soit vérifié au prochain redémarrage du système ? (O/N) N', 'O'],
+    ['¿Desea programar la comprobación de este volumen la próxima vez que se reinicie el sistema? (S/N) N', 'S'],
+    ['Czy chcesz zaplanować sprawdzenie tego woluminu przy następnym ponownym uruchomieniu systemu? (T/N) N', 'T'],
+    ['Выполнить проверку этого тома при следующей перезагрузке системы? [Y(да)/N(нет)] N', 'Y'],
+  ];
+  for (const [q, want] of prompts) must(yes(q) === want, `the disk check would answer "${yes(q)}" to: ${q}`);
 }
 
 async function tweaks(defs: string, tmp: string): Promise<void> {
@@ -136,6 +158,10 @@ function debloat(defs: string): void {
   }
   const paint3d = removeCommand({ name: 'Microsoft.MSPaint', title: 'Paint 3D' }, lists, false);
   must(/^Cannot be undone/.test(paint3d.safety?.undo ?? ''), 'removing an app Microsoft no longer offers must say it cannot be undone');
+  // An app MendKit has no Store ID for is not promised an "Install again": only a Store search, which may find nothing.
+  const money = removeCommand({ name: 'Microsoft.BingFinance', title: 'Money' }, lists, false);
+  must(/Open in the Store/.test(money.safety?.undo ?? '') && !/Install again/.test(money.safety?.undo ?? '') && !/install it again/.test(money.friendly?.ok ?? ''), `removing an app without a Store ID promises a reinstall: ${money.safety?.undo} / ${money.friendly?.ok}`);
+  must(/can only search the Store/.test(fs.readFileSync(path.join(defs, '..', 'renderer', 'debloat.js'), 'utf8')), 'the removal question must say which apps MendKit can only search the Store for');
   must(/cannot be installed again: Microsoft no longer offers/.test(fs.readFileSync(path.join(defs, '..', 'renderer', 'debloat.js'), 'utf8')), 'the removal question must name apps that cannot be installed again');
   const ticked = lists.apps.filter((a) => a.junk).map((a) => a.match);
   for (const keep of ['Microsoft.WindowsCalculator', 'Microsoft.WindowsCamera', 'Microsoft.WindowsAlarms', 'Microsoft.MicrosoftOfficeHub', 'Microsoft.OutlookForWindows', 'Microsoft.YourPhone', 'MicrosoftCorporationII.QuickAssist', 'MSTeams', 'MicrosoftTeams', 'Facebook.Facebook', 'BytedanceU.TikTok', 'Disney.37853FC22B2CE', 'SpotifyAB.SpotifyMusic', '5319275A.WhatsAppDesktop'])
