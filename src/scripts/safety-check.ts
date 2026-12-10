@@ -14,6 +14,7 @@ import { Engine, toolCommand } from '../engine/runner';
 import { Catalog, CommandDef, PackageManager, ToolDef } from '../engine/types';
 import { dangerProblems, isRisky, loadAllowlist, looksMutating, recipeProblems, requireConfirmed, safetyProblems, sourceProblems } from '../engine/safety';
 import { appUpdateCommands } from '../engine/appupdates';
+import { OLD_KERNELS_SCRIPT } from '../engine/kernels';
 import { winSpaceCategories } from '../engine/wintools';
 import { regRemoveArgs } from '../engine/browsers';
 import { linuxDownloadCommand } from '../engine/offline';
@@ -76,6 +77,9 @@ export async function runSafetyChecks(root: string): Promise<void> {
     const line = linuxDownloadCommand(m, 'gparted', '/tmp/mk cache/gparted/files');
     if (line) built.push({ id: `offline-download-${m}`, name: '', description: '', exec: line[0], args: line.slice(1), admin: true });
   }
+  // Free up space, Old kernels (Linux): kernel packages only, never apt autoremove (which removes any unneeded package).
+  built.push({ id: 'space-kernels', name: '', description: '', exec: 'sh', args: ['-c', OLD_KERNELS_SCRIPT], admin: true });
+  if (/autoremove/.test(OLD_KERNELS_SCRIPT) || !/uname -r/.test(OLD_KERNELS_SCRIPT) || !/apt-get -s purge/.test(OLD_KERNELS_SCRIPT) || !/rpm -e --test/.test(OLD_KERNELS_SCRIPT)) problems.push('The old-kernel removal must keep the running kernel and check with the package manager first, and must never use autoremove');
   for (const c of built) problems.push(...dangerProblems(c, allow.commands, 'built '));
 
   // Tweak presets and setup profiles are applied in one go, so none may switch on a tweak that deletes files for good.

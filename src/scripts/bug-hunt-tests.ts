@@ -362,6 +362,91 @@ function testRemoteLooseCopies(defs: string, tmp: string): void {
   console.log('remote audit: a folder named "TeamViewer invoices" is left alone, real program copies are listed OK');
 }
 
+/**
+ * Old kernels: only kernel packages go, never the running kernel, and one other is always kept. Runs the real
+ * script with stand-in uname, dpkg-query, apt-get, rpm and dnf that record what they were asked to remove.
+ */
+function testOldKernels(defs: string, tmp: string): void {
+  if (process.platform === 'win32') return;
+  const { spawnSync } = require('child_process');
+  const { OLD_KERNELS_SCRIPT, OLD_KERNELS_NOTES, parseKernelPlan } = require('../engine/kernels');
+  const { friendlyFor } = require('../engine/runner');
+  const dir = fs.mkdtempSync(path.join(tmp, 'kernels-'));
+  // Only the real tools the script needs, so the computer's own dpkg-query or rpm cannot answer instead.
+  const tools = path.join(dir, 'tools');
+  fs.mkdirSync(tools);
+  for (const t of ['awk', 'sed', 'sort', 'grep', 'tail', 'cat']) {
+    const at = spawnSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim();
+    assert(at, `${t} is needed for this test`);
+    fs.symlinkSync(at, path.join(tools, t));
+  }
+  const log = path.join(dir, 'removed.log');
+  const fake = path.join(dir, 'fake');
+  fs.mkdirSync(fake);
+  const script = (name: string, body: string) => fs.writeFileSync(path.join(fake, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  script('uname', 'echo "$FAKE_RUNNING"');
+  script('dpkg-query', 'shift 2; while read -r st name; do for pat in "$@"; do case "$name" in $pat) echo "$st $name"; break;; esac; done; done < "$FAKE_DPKG"');
+  script('apt-get', `if [ "$1" = -s ]; then shift 2; for p in "$@"; do echo "Purg $p [1]"; done; [ -n "$FAKE_EXTRA" ] && echo "Remv $FAKE_EXTRA [1]"; exit 0; fi; echo "apt-get $*" >> '${log}'`);
+  const run = (env: Record<string, string>, list = false) => {
+    fs.rmSync(log, { force: true });
+    const r = spawnSync('/bin/sh', ['-c', OLD_KERNELS_SCRIPT, 'mendkit', ...(list ? ['--list'] : [])], { encoding: 'utf8', env: { PATH: `${fake}:${tools}`, ...env } });
+    const removed = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+    return { out: `${r.stdout}${r.stderr}`, code: r.status, removed };
+  };
+  const say = (out: string, code: number) => friendlyFor({ id: 'k', name: 'k', description: '', exec: 'sh', args: [], admin: true, friendly: { title: 'k', ok: 'ok', problem: 'problem', notes: OLD_KERNELS_NOTES } }, code === 0 ? 'ok' : 'failed', out);
+
+  // Ubuntu with four kernels, running the second newest (a newer one is waiting for a restart).
+  const dpkg = path.join(dir, 'dpkg.txt');
+  const k = (v: string) => [`ii linux-image-6.8.0-${v}-generic`, `ii linux-modules-6.8.0-${v}-generic`, `ii linux-headers-6.8.0-${v}-generic`, `ii linux-headers-6.8.0-${v}`];
+  fs.writeFileSync(dpkg, [...k('31'), ...k('40'), ...k('45'), ...k('49'), 'rc linux-image-6.8.0-20-generic', 'ii linux-image-generic', 'ii linux-generic', 'ii linux-firmware', 'ii linux-libc-dev'].join('\n') + '\n');
+  const env = { FAKE_DPKG: dpkg, FAKE_RUNNING: '6.8.0-45-generic' };
+  const plan = parseKernelPlan(run(env, true).out);
+  assert(plan.running === '6.8.0-45-generic' && plan.spare === '6.8.0-49-generic' && plan.old.join() === '6.8.0-31-generic,6.8.0-40-generic', `kernel plan: ${JSON.stringify(plan)}`);
+  assert(!run(env, true).removed, 'listing the old kernels removed something');
+  const a = run(env);
+  const asked = a.removed.split(/\s+/).filter((w) => w.startsWith('linux-')).sort();
+  const want = ['linux-headers-6.8.0-31', 'linux-headers-6.8.0-31-generic', 'linux-headers-6.8.0-40', 'linux-headers-6.8.0-40-generic', 'linux-image-6.8.0-31-generic', 'linux-image-6.8.0-40-generic', 'linux-modules-6.8.0-31-generic', 'linux-modules-6.8.0-40-generic'];
+  assert(asked.join() === want.join() && /purge -y/.test(a.removed) && !/autoremove/.test(a.removed), `apt was asked to remove: ${a.removed}`);
+  assert(/Removed the old kernels 6\.8\.0-31-generic 6\.8\.0-40-generic\. Kept 6\.8\.0-45-generic \(running\) and 6\.8\.0-49-generic \(spare\)/.test(say(a.out, a.code ?? 1).message), `result does not name the kernels: ${say(a.out, a.code ?? 1).message}`);
+  // Running the newest: the one before it is the spare.
+  assert(parseKernelPlan(run({ ...env, FAKE_RUNNING: '6.8.0-49-generic' }, true).out).spare === '6.8.0-45-generic', 'the spare is not the newest kernel that is not running');
+  // Something else would go with them: nothing is removed, and the result says why.
+  const b = run({ ...env, FAKE_EXTRA: 'ubuntu-desktop' });
+  assert(!b.removed && b.code !== 0 && /would also remove ubuntu-desktop/.test(say(b.out, b.code ?? 1).message), `extra package guard: ${b.removed} / ${b.out}`);
+  // Only the running kernel and one other: nothing to remove.
+  fs.writeFileSync(dpkg, [...k('45'), ...k('49')].join('\n') + '\n');
+  const c = run(env);
+  assert(!c.removed && /KERNELS_NONE_OLD/.test(c.out), `with two kernels something was removed: ${c.removed}`);
+  // A running kernel that is not an installed package (a custom one): nothing is removed.
+  fs.writeFileSync(dpkg, [...k('31'), ...k('40'), ...k('49')].join('\n') + '\n');
+  const d = run({ ...env, FAKE_RUNNING: '6.9.0-custom' });
+  assert(!d.removed && /KERNELS_RUNNING_UNLISTED/.test(d.out), `with an unknown running kernel something was removed: ${d.removed}`);
+
+  // Fedora (dnf): the same rules, the kernel packages of each old version, and rpm's own check first.
+  fs.rmSync(path.join(fake, 'dpkg-query'));
+  fs.rmSync(path.join(fake, 'apt-get'));
+  const all = path.join(dir, 'rpm.txt');
+  const f = (v: string) => ['kernel', 'kernel-core', 'kernel-modules', 'kernel-modules-core'].map((n) => `${n} ${v}.fc40.x86_64 ${n}-${v}.fc40.x86_64`);
+  fs.writeFileSync(all, [...f('6.10.3-200'), ...f('6.11.4-201'), ...f('6.11.5-300'), 'kernel-headers 6.11.4-201.fc40.x86_64 kernel-headers-6.11.4-201.fc40.x86_64', 'kernel-tools 6.11.4-201.fc40.x86_64 kernel-tools-6.11.4-201.fc40.x86_64', 'bash 5.2.26-3.fc40.x86_64 bash-5.2.26-3.fc40.x86_64'].join('\n') + '\n');
+  script('rpm', `case "$1" in -q) awk '$1=="kernel-core"{print $2}' "$FAKE_RPM" ;; -qa) cat "$FAKE_RPM" ;; -e) if [ -n "$FAKE_NEEDED" ]; then echo "error: Failed dependencies:"; echo "  kernel-core is needed by (installed) $FAKE_NEEDED"; exit 1; fi ;; esac`);
+  script('dnf', `echo "dnf $*" >> '${log}'`);
+  const fenv = { FAKE_RPM: all, FAKE_RUNNING: '6.11.4-201.fc40.x86_64' };
+  const fp = parseKernelPlan(run(fenv, true).out);
+  assert(fp.running === '6.11.4-201.fc40.x86_64' && fp.spare === '6.11.5-300.fc40.x86_64' && fp.old.join() === '6.10.3-200.fc40.x86_64', `dnf kernel plan: ${JSON.stringify(fp)}`);
+  const g = run(fenv);
+  const gone = g.removed.split(/\s+/).filter((w) => /^kernel/.test(w)).sort();
+  assert(gone.join() === ['kernel-6.10.3-200.fc40.x86_64', 'kernel-core-6.10.3-200.fc40.x86_64', 'kernel-modules-6.10.3-200.fc40.x86_64', 'kernel-modules-core-6.10.3-200.fc40.x86_64'].join() && /clean_requirements_on_remove=False/.test(g.removed), `dnf was asked to remove: ${g.removed}`);
+  const h = run({ ...fenv, FAKE_NEEDED: 'akmod-nvidia' });
+  assert(!h.removed && /other packages need them/.test(say(h.out, h.code ?? 1).message), `rpm's check was ignored: ${h.removed}`);
+  // A debug kernel's "+debug" ending is not a different version.
+  assert(parseKernelPlan(run({ ...fenv, FAKE_RUNNING: '6.11.4-201.fc40.x86_64+debug' }, true).out).running === '6.11.4-201.fc40.x86_64', 'a +debug running kernel was not recognised');
+
+  // The dnf catalog command runs the very same script.
+  const lx = loadCatalog(defs, 'linux', () => true).commands.get('dnf-old-kernels')!;
+  assert(lx.args[1] === OLD_KERNELS_SCRIPT && !/autoremove|latest-limit/.test(lx.args.join(' ')), 'the dnf catalog command does not use the shared old-kernel script');
+  console.log('old kernels: only old kernel packages go, the running kernel and a spare stay, nothing else is removed OK');
+}
+
 /** A transfer must end, not hang, when the other computer goes away while this one is waiting to send. */
 async function testChannelClose(): Promise<void> {
   const { Channel } = require('../engine/migrate');
@@ -517,6 +602,7 @@ export async function bugHuntTests(defs: string, tmp: string): Promise<void> {
     ['names', () => testOddNames(tmp)],
     ['same size', () => testSameSizeDifferent(tmp)],
     ['remote audit', () => testRemoteLooseCopies(defs, tmp)],
+    ['old kernels', () => testOldKernels(defs, tmp)],
     ['channel', () => testChannelClose()],
     ['root shell', () => testRootShellStops(tmp)],
   ];
