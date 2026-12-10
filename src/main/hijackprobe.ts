@@ -24,16 +24,16 @@ const readText = (f: string): string | null => {
 
 export const WIN_HIJACK = `
 $ErrorActionPreference = 'SilentlyContinue'
-function RV($k, $n) { try { $key = Get-Item -LiteralPath $k -ErrorAction Stop; $v = $key.GetValue($n, $null, 'DoNotExpandEnvironmentNames'); if ($null -eq $v) { return $null }; $t = [string]$key.GetValueKind($n); if ($v -is [byte[]]) { $v = [Convert]::ToBase64String($v) } elseif ($v -is [array]) { $v = $v -join ';' }; return @{ v = $v; t = $t } } catch { return $null } }
+function Get-MkRegValue($k, $n) { try { $key = Get-Item -LiteralPath $k -ErrorAction Stop; $v = $key.GetValue($n, $null, 'DoNotExpandEnvironmentNames'); if ($null -eq $v) { return $null }; $t = [string]$key.GetValueKind($n); if ($v -is [byte[]]) { $v = [Convert]::ToBase64String($v) } elseif ($v -is [array]) { $v = $v -join ';' }; return @{ v = $v; t = $t } } catch { return $null } }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $o = @{ admin = $admin }
-$o.dataBasePath = RV 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters' 'DataBasePath'
+$o.dataBasePath = Get-MkRegValue 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters' 'DataBasePath'
 $is = 'Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
-$o.proxy = @(foreach ($h in 'HKCU', 'HKLM') { $k = "$($h):\\$is"; @{ hive = $h; key = $k; enable = (RV $k 'ProxyEnable'); server = (RV $k 'ProxyServer'); override = (RV $k 'ProxyOverride'); pac = (RV $k 'AutoConfigURL'); blob = (RV "$k\\Connections" 'DefaultConnectionSettings') } })
-$o.perUser = RV 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' 'ProxySettingsPerUser'
-$o.winhttp = RV "HKLM:\\$is\\Connections" 'WinHttpSettings'
-$o.env = @(foreach ($s in @(@{ w = 'this account''s environment variables'; k = 'HKCU:\\Environment' }, @{ w = 'the computer''s environment variables'; k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment' })) { foreach ($n in 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY') { $v = RV $s.k $n; if ($v) { @{ where = $s.w; name = $n; value = [string]$v.v } } } })
-$o.dns = @(foreach ($a in @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' })) { $g = $a.InterfaceGuid; @{ alias = $a.Name; desc = $a.InterfaceDescription; static4 = [string](RV "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$g" 'NameServer').v; static6 = [string](RV "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces\\$g" 'NameServer').v; current = @((Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex).ServerAddresses) } })
+$o.proxy = @(foreach ($h in 'HKCU', 'HKLM') { $k = "$($h):\\$is"; @{ hive = $h; key = $k; enable = (Get-MkRegValue $k 'ProxyEnable'); server = (Get-MkRegValue $k 'ProxyServer'); override = (Get-MkRegValue $k 'ProxyOverride'); pac = (Get-MkRegValue $k 'AutoConfigURL'); blob = (Get-MkRegValue "$k\\Connections" 'DefaultConnectionSettings') } })
+$o.perUser = Get-MkRegValue 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' 'ProxySettingsPerUser'
+$o.winhttp = Get-MkRegValue "HKLM:\\$is\\Connections" 'WinHttpSettings'
+$o.env = @(foreach ($s in @(@{ w = 'this account''s environment variables'; k = 'HKCU:\\Environment' }, @{ w = 'the computer''s environment variables'; k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment' })) { foreach ($n in 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY') { $v = Get-MkRegValue $s.k $n; if ($v) { @{ where = $s.w; name = $n; value = [string]$v.v } } } })
+$o.dns = @(foreach ($a in @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' })) { $g = $a.InterfaceGuid; @{ alias = $a.Name; desc = $a.InterfaceDescription; static4 = [string](Get-MkRegValue "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$g" 'NameServer').v; static6 = [string](Get-MkRegValue "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces\\$g" 'NameServer').v; current = @((Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex).ServerAddresses) } })
 $o.defender = $null
 if (Get-Command Get-MpPreference -ErrorAction SilentlyContinue) {
   $mp = Get-MpPreference
@@ -43,8 +43,8 @@ if (Get-Command Get-MpPreference -ErrorAction SilentlyContinue) {
     foreach ($p in @(@{ t = 'Path'; v = $mp.ExclusionPath }, @{ t = 'Process'; v = $mp.ExclusionProcess }, @{ t = 'Extension'; v = $mp.ExclusionExtension }, @{ t = 'IpAddress'; v = $mp.ExclusionIpAddress })) { foreach ($x in @($p.v)) { if (-not $x) { continue }; if ("$x" -match '^N/A') { $na = $true } else { $ex += @{ type = $p.t; value = [string]$x; policy = $false } } } }
     foreach ($p in @(@{ t = 'Path'; k = 'Paths' }, @{ t = 'Process'; k = 'Processes' }, @{ t = 'Extension'; k = 'Extensions' }, @{ t = 'IpAddress'; k = 'IpAddresses' })) { $key = Get-Item -LiteralPath "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Exclusions\\$($p.k)"; if ($key) { foreach ($n in $key.GetValueNames()) { $ex += @{ type = $p.t; value = [string]$n; policy = $true } } } }
     $off = @()
-    foreach ($n in 'DisableAntiSpyware', 'DisableAntiVirus') { if ((RV 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender' $n).v -eq 1) { $off += $n } }
-    foreach ($n in 'DisableRealtimeMonitoring', 'DisableBehaviorMonitoring', 'DisableOnAccessProtection', 'DisableIOAVProtection', 'DisableScriptScanning') { if ((RV 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection' $n).v -eq 1) { $off += "Real-Time Protection: $n" } }
+    foreach ($n in 'DisableAntiSpyware', 'DisableAntiVirus') { if ((Get-MkRegValue 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender' $n).v -eq 1) { $off += $n } }
+    foreach ($n in 'DisableRealtimeMonitoring', 'DisableBehaviorMonitoring', 'DisableOnAccessProtection', 'DisableIOAVProtection', 'DisableScriptScanning') { if ((Get-MkRegValue 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection' $n).v -eq 1) { $off += "Real-Time Protection: $n" } }
     $o.defender = @{ exclusions = $ex; na = $na; off = $off; mode = [string]$st.AMRunningMode }
   }
 }
@@ -54,8 +54,8 @@ $spe = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExi
 foreach ($k in @(Get-ChildItem -LiteralPath $spe)) { $m = $k.GetValue('MonitorProcess'); if ($m) { $o.ifeo += @{ key = "$spe\\$($k.PSChildName)"; exe = $k.PSChildName; name = 'MonitorProcess'; value = [string]$m } } }
 $wl = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
 $wu = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'
-$o.winlogon = @(@{ hive = 'HKLM'; key = $wl; name = 'Shell'; value = (RV $wl 'Shell') }, @{ hive = 'HKLM'; key = $wl; name = 'Userinit'; value = (RV $wl 'Userinit') }, @{ hive = 'HKCU'; key = $wu; name = 'Shell'; value = (RV $wu 'Shell') })
-$o.appinit = @(foreach ($k in 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows') { @{ dlls = [string](RV $k 'AppInit_DLLs').v; load = ((RV $k 'LoadAppInit_DLLs').v -eq 1) } })
+$o.winlogon = @(@{ hive = 'HKLM'; key = $wl; name = 'Shell'; value = (Get-MkRegValue $wl 'Shell') }, @{ hive = 'HKLM'; key = $wl; name = 'Userinit'; value = (Get-MkRegValue $wl 'Userinit') }, @{ hive = 'HKCU'; key = $wu; name = 'Shell'; value = (Get-MkRegValue $wu 'Shell') })
+$o.appinit = @(foreach ($k in 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows') { @{ dlls = [string](Get-MkRegValue $k 'AppInit_DLLs').v; load = ((Get-MkRegValue $k 'LoadAppInit_DLLs').v -eq 1) } })
 $o.shortcuts = @()
 $ws = New-Object -ComObject WScript.Shell
 $dirs = @(@{ p = [Environment]::GetFolderPath('Desktop'); a = $false }, @{ p = [Environment]::GetFolderPath('CommonDesktopDirectory'); a = $true }, @{ p = [Environment]::GetFolderPath('Programs'); a = $false }, @{ p = [Environment]::GetFolderPath('CommonPrograms'); a = $true }, @{ p = (Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch'); a = $false })

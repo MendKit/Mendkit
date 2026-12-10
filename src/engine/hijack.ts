@@ -704,8 +704,8 @@ export function regScript(ops: RegOp[], direction: 'apply' | 'undo'): string {
   const miss = direction === 'apply' ? 'CHANGED_SINCE_SCAN' : 'NOT_AS_MENDKIT_LEFT_IT';
   return [
     `$ops = @(${list.join(', ')})`,
-    'function Now($k, $n) { try { $key = Get-Item -LiteralPath $k -ErrorAction Stop; $v = $key.GetValue($n, $null, \'DoNotExpandEnvironmentNames\'); if ($null -eq $v) { return $null }; if ($v -is [byte[]]) { return [Convert]::ToBase64String($v) }; return "$v" } catch { return $null } }',
-    `$off = @($ops | Where-Object { $c = Now $_.k $_.n; if ($null -eq $_.e) { $null -ne $c } else { $null -eq $c -or $c -cne "$($_.e)" } })`,
+    'function Get-MkCurrentValue($k, $n) { try { $key = Get-Item -LiteralPath $k -ErrorAction Stop; $v = $key.GetValue($n, $null, \'DoNotExpandEnvironmentNames\'); if ($null -eq $v) { return $null }; if ($v -is [byte[]]) { return [Convert]::ToBase64String($v) }; return "$v" } catch { return $null } }',
+    `$off = @($ops | Where-Object { $c = Get-MkCurrentValue $_.k $_.n; if ($null -eq $_.e) { $null -ne $c } else { $null -eq $c -or $c -cne "$($_.e)" } })`,
     `if ($off.Count) { "${miss}: $(($off | ForEach-Object { $_.n }) -join ', ')"; exit 3 }`,
     'foreach ($o in $ops) { if ($null -eq $o.p) { Remove-ItemProperty -LiteralPath $o.k -Name $o.n -ErrorAction Stop } else { if (-not (Test-Path -LiteralPath $o.k)) { New-Item -Path $o.k -Force | Out-Null }; $v = $o.p; if ($o.t -eq \'Binary\') { $v = [Convert]::FromBase64String($o.p) } elseif ($o.t -eq \'DWord\') { $v = [int]$o.p }; New-ItemProperty -LiteralPath $o.k -Name $o.n -PropertyType $o.t -Value $v -Force | Out-Null } }',
     // Running programs re-read the proxy settings now rather than at their next start.

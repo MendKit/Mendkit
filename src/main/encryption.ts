@@ -97,6 +97,7 @@ export function registerEncryption(ctx: { engine: Engine; getWin: () => BrowserW
 
   ipcMain.handle('encryption-remove-added-key', async (_e, id: string, confirmed?: boolean) => {
     requireConfirmed(confirmed, 'Removing the recovery key MendKit added');
+    if (!win) throw new Error('This is for Windows drives encrypted with BitLocker.');
     const rec = readAdded().find((a) => a.id === String(id));
     if (!rec) throw new Error('MendKit has no record of adding that key.');
     const s = await runOne('bitlocker-remove-added-key', `Remove the recovery key MendKit added to ${rec.mount}`, removeAddedKeyCommand(rec.mount, rec.id));

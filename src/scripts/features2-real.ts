@@ -76,6 +76,12 @@ export async function features2Real(o: RealOptions): Promise<void> {
 
   try {
     // 1. Every probe reads this machine.
+    if (process.platform === 'win32') {
+      const facts = await readHijackFacts({ elevated: o.elevated, browsers: [] });
+      if (!facts.proxies?.some((p) => p.id === 'win-user')) fail(`this account's proxy settings were not read: ${JSON.stringify(facts.proxies)}`);
+      if (!facts.winlogon?.some((w) => w.hive === 'HKLM' && w.name === 'Shell' && w.value)) fail(`the sign-in shell was not read: ${JSON.stringify(facts.winlogon)}`);
+      if (!facts.dns?.length) fail('no network adapter was read for DNS');
+    }
     const checks = await scan();
     for (const c of checks) say(`${c.level.padEnd(9)} ${c.name}: ${c.findings.map((f) => `${f.title} [${f.level}]`).join('; ') || c.message}`);
     const hosts = checks.find((c) => c.id === 'hosts');

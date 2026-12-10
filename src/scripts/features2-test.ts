@@ -363,6 +363,18 @@ function buildJudgements(): void {
   must(pci.length === 2 && pci[0].driver === 'i915' && pci[0].name === 'Intel Corporation UHD Graphics 630' && pci[1].driver === null && pci[1].cls === 'Network controller', `lspci read wrong: ${JSON.stringify(pci)}`);
 }
 
+/**
+ * PowerShell runs a built-in alias before a function of the same name (rv is Remove-Variable), so a helper
+ * named like one silently does something else. No script function may share a name with a built-in alias.
+ */
+function powershellNames(root: string): void {
+  const ALIASES = 'ac asnp cat cd chdir clc clear clhy cli clp cls clv cnsn compare copy cp cpi cpp curl cvpa dbp del diff dir dnsn ebp echo epal epcsv epsn erase etsn exsn fc fhx fl foreach ft fw gal gbp gc gcb gci gcm gcs gdr ghy gi gin gjb gl gm gmo gp gps gpv group gsn gsnp gsv gtz gu gv gwmi h history icm iex ihy ii ipal ipcsv ipmo ipsn irm ise iwmi iwr kill lp ls man md measure mi mount move mp mv nal ndr ni nmo npssc nsn nv ogv oh popd ps pushd pwd r rbp rcjb rcsn rd rdr ren ri rjb rm rmdir rmo rni rnp rp rsn rsnp rujb rv rvpa rwmi sajb sal saps sasv sbp sc scb select set shcm si sl sleep sls sort sp spjb spps spsv start stz sujb sv swmi tee trcm type wget where wjb write'.split(' ');
+  const sources = ['src/main/hijackprobe.ts', 'src/main/encryptionprobe.ts', 'src/main/newbuildprobe.ts', 'src/engine/hijack.ts', 'src/engine/encryption.ts'].map((f) => fs.readFileSync(path.join(root, f), 'utf8'));
+  const names = sources.flatMap((t) => [...t.matchAll(/function ([A-Za-z][\w-]*)\s*\(\$/g)].map((m) => m[1]));
+  must(names.length >= 2, `no PowerShell functions found to check (${names})`);
+  for (const n of names) must(!ALIASES.includes(n.toLowerCase()), `the PowerShell function ${n} has the name of a built-in alias, which runs instead of it`);
+}
+
 /** The screens ask before every change, and pass the confirmation only from inside the question. */
 function screens(root: string): void {
   const read = (f: string) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8');
@@ -407,6 +419,7 @@ export async function features2Tests(root: string): Promise<void> {
     console.log('new build check: memory speed and channels, graphics port and driver, drives, devices, firmware and network speed judged OK');
     screens(root);
     wording(root);
+    powershellNames(root);
     console.log('features2 screens: every change asks first, the Undo Center shows the new sections, the wording is plain OK');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
