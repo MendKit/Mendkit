@@ -84,6 +84,11 @@ function paintEncryption(f, r) {
         b.onclick = () => api.encryptionOpen('filevault');
         return b;
       }
+      case 'open-bitlocker': {
+        const b = el('button', { className: 'ghost', textContent: 'Open BitLocker settings' });
+        b.onclick = () => api.encryptionOpen('bitlocker').catch((err) => migSafeStatus(errText(err)));
+        return b;
+      }
       case 'restart-admin': {
         if (r.elevated) return '';
         const b = el('button', { className: 'ghost', textContent: 'Restart as administrator' });
@@ -103,7 +108,7 @@ function paintEncryption(f, r) {
     list.append(el('div', { className: `result ${c.level}` }, el('div', { className: `icon ${c.level}`, textContent: ICONS[c.level] }), el('div', {}, el('strong', { textContent: c.title }), el('p', { textContent: c.message }), ...(acts.length ? [el('div', { className: 'toolbar' }, ...acts)] : []))));
   }
   f.holder.append(list, keyBox);
-  if (r.platform === 'win32') f.holder.append(el('p', { className: 'lead note', textContent: 'Before a BIOS update: save or show the key, then pause protection for one restart, then update. After hardware work: check here that protection is back on before the computer goes home.' }));
+  if (r.platform === 'win32') f.holder.append(el('p', { className: 'lead note', textContent: 'Before a BIOS update: save the key, then pause (suspend) protection, then update. After hardware work: check here that protection is back on before the computer goes home.' }));
   syncButtons();
 }
 
@@ -127,5 +132,5 @@ async function encryptionUndoSection(view) {
   syncButtons();
 }
 
-ALL_TOOLS.push(['Drive encryption and recovery key', 'Before a BIOS update, motherboard or drive repair, or a reinstall: is the drive encrypted (BitLocker, FileVault, LUKS), is there a recovery key, and where is it? Shows and saves the BitLocker key, pauses protection for one restart, and checks Activation Lock on a Mac.', () => showEncryption()]);
+ALL_TOOLS.push(['Drive encryption and recovery key', 'Before a BIOS update, motherboard or drive repair, or a reinstall: is the drive encrypted (BitLocker, FileVault, LUKS), is there a recovery key, and where is it kept? Also checks Activation Lock on a Mac.', () => showEncryption()]);
 UNDO_EXTRAS.push(encryptionUndoSection);

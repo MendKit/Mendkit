@@ -50,7 +50,7 @@ export function looksMutating(c: CommandDef): boolean {
 /** Command text that can destroy data or programs. Each use must be on the allowlist with a reason. */
 export const DANGEROUS: { id: string; pattern: RegExp }[] = [
   // An update that is allowed to remove packages to get its way counts as uninstalling (apt full-upgrade, dnf --allowerasing).
-  { id: 'uninstall', pattern: /\buninstall\b|\bautoremove\b|\b(apt-get|apt|dnf|zypper)\b[^|;&]*\b(remove|purge)\b|\bpacman\b[^|;&]* -R|\bsnap remove\b|msiexec[^|;&]*\/x|\b(full|dist)-upgrade\b|--allowerasing|\bdistro-sync\b/i },
+  { id: 'uninstall', pattern: /\buninstall\b|\bautoremove\b|\b(apt-get|apt|dnf|zypper)\b[^|;&]*\b(remove|purge)\b|\bpacman\b[^|;&]* -R|\bsnap remove\b|msiexec[^|;&]*\/x|\b(full|dist)-upgrade\b|--allowerasing|\bdistro-sync\b|Remove-Appx(Provisioned)?Package/i },
   { id: 'format', pattern: /\b(format (fs=|[a-z]:)|Format-Volume|diskpart|select disk|mkfs|wipefs|Clear-Disk|Initialize-Disk|diskutil (erase|secureErase|partitionDisk)|shred |dd if=|cipher(\.exe)? \/w|sdelete)/i },
   { id: 'delete-recursive', pattern: /\brm\s+-[a-z]*r|Remove-Item[^|;]*-Recurse|\|\s*Remove-Item|\brd\s+\/s|\brmdir\s+\/s|del\s+\/[sq]|Clear-RecycleBin|Delete-DeliveryOptimizationCache|docker system prune|timeshift --delete|tmutil (thinlocalsnapshots|delete)|journalctl --vacuum/i },
   { id: 'registry-delete', pattern: /reg(\.exe)? delete|Remove-ItemProperty|Remove-Item[^|;]*HK(LM|CU)/i },

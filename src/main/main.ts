@@ -413,7 +413,7 @@ function registerIpc(): void {
   registerUpdater({ getWin: () => win, busy: () => engine.isBusy() || job !== null });
   registerOffline({ engine, catalog, getWin: () => win });
   registerBatch5({ engine, getWin: () => win, portable });
-  registerFeatures2({ engine, getWin: () => win });
+  registerFeatures2({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' });
   // The job behind a check-in (snapshots, hand-back checks, job report), Before and after, and Check a copy.
   registerJob({ catalog, logDir, tweakMgr, getWin: () => win, settings });
   registerCopyCheck({ getWin: () => win });

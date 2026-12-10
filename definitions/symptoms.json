@@ -83,5 +83,55 @@
   "id": "scanner",
   "label": "The scanner does not work",
   "recipe": "scanner-fix"
+ },
+ {
+  "id": "start-search",
+  "label": "Start menu or search does not work",
+  "recipe": "start-search-fix"
+ },
+ {
+  "id": "store-apps",
+  "label": "Store or apps will not open",
+  "recipe": "store-fix"
+ },
+ {
+  "id": "missing-file",
+  "label": "A program says a file is missing",
+  "recipe": "missing-runtime"
+ },
+ {
+  "id": "empty-desktop",
+  "label": "The desktop is empty after signing in",
+  "recipe": "temp-profile"
+ },
+ {
+  "id": "clock",
+  "label": "The clock is wrong",
+  "recipe": "clock-fix"
+ },
+ {
+  "id": "icons",
+  "label": "Icons or text look wrong",
+  "recipe": "icons-fix"
+ },
+ {
+  "id": "onedrive",
+  "label": "OneDrive is not syncing",
+  "recipe": "onedrive-fix"
+ },
+ {
+  "id": "teams",
+  "label": "Teams will not start or sign in",
+  "recipe": "teams-fix"
+ },
+ {
+  "id": "office",
+  "label": "Word, Excel or Outlook keeps crashing",
+  "recipe": "office-fix"
+ },
+ {
+  "id": "security-app",
+  "label": "Windows Security is blank",
+  "recipe": "security-app-fix"
  }
 ]

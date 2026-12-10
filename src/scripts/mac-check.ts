@@ -25,6 +25,7 @@ import { CommandDef, ToolDef } from '../engine/types';
 import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED, tail } from './real-lib';
 import { features2Real, sudoShell } from './features2-real';
 import { jobsReal } from './jobs-real';
+import { infoReal } from './winsuite-real';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -443,5 +444,6 @@ async function main() {
   await features2Real({ root: path.join(__dirname, '..', '..'), elevated: false, privileged: sudoShell('/usr/bin/sudo'), change: !!process.env.CI });
   // Before and after, the hand-back checks and Check a copy, read and compared on this Mac.
   await jobsReal({ root: path.join(__dirname, '..', '..') });
+  await infoReal(path.join(__dirname, '..', '..'), 'darwin');
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

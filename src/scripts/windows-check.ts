@@ -24,6 +24,7 @@ import { runSafetyChecks } from './safety-check';
 import { backdate } from './bug-hunt-tests';
 import { features2Real } from './features2-real';
 import { jobsReal } from './jobs-real';
+import { winsuiteReal } from './winsuite-real';
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -513,5 +514,8 @@ async function main() {
   await features2Real({ root, elevated: windowsElevated(), change: !!process.env.CI });
   // Before and after, the hand-back checks and Check a copy, read and compared on this machine.
   await jobsReal({ root });
+
+  // The Windows repair suite: every tweak on and off, and the safe repairs for real.
+  if (process.env.CI) await winsuiteReal(root);
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

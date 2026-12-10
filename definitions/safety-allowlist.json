@@ -204,6 +204,13 @@
     "registry-delete"
    ],
    "reason": "Putting back a Hijacked settings fix: removes only a value MendKit itself wrote (for example ProxyEnable it set to 0 is set back, a value it added is taken away), and only while it is still what MendKit left."
+  },
+  {
+   "command": "debloat-*",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "Removes only the preinstalled apps the technician ticked on the Remove preinstalled apps screen, from MendKit's own list (definitions/bloatware.json). The Store, App Installer, Edge, security and system apps are refused even if asked for. Marked remove, asks first, and the Undo Center installs each one again from the Microsoft Store."
   }
  ],
  "sources": [
@@ -518,6 +525,30 @@
    "kind": "boot",
    "lines": 1,
    "reason": "Reads only: bcdedit /enum shows whether Windows is set to start in Safe Mode, for the hand-back checks. No boot setting is changed."
+  },
+  {
+   "file": "src/engine/debloat.ts",
+   "kind": "uninstall",
+   "lines": 2,
+   "reason": "Builds the removal for one listed preinstalled app (this account, and new accounts when ticked). removeCommand refuses protected, unlisted and oddly named apps, and the screen asks first."
+  },
+  {
+   "file": "src/main/sysinfoprobe.ts",
+   "kind": "uninstall",
+   "lines": 1,
+   "reason": "Only reads Windows' Uninstall registry keys to list installed programs for the inventory file. Nothing is uninstalled."
+  },
+  {
+   "file": "src/main/sysinfoprobe.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Deletes only its own private temporary folder of Wi-Fi profile exports, straight after reading them, so saved passwords do not stay on disk."
+  },
+  {
+   "file": "src/engine/encryption.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "Only text on the screen: while MendKit's BitLocker buttons are held, it tells the technician how to add a recovery key with Windows' own manage-bde. MendKit runs nothing here."
   }
  ],
  "handlers": {
@@ -547,7 +578,9 @@
     "checkin-delete",
     "job-snapshot",
     "snapshot-take",
-    "snapshot-forget"
+    "snapshot-forget",
+    "debloat-remove",
+    "toolbox-run"
    ]
   },
   "explicit": {
@@ -600,7 +633,11 @@
     "upgrade-start",
     "wipe-free-start",
     "cache-download",
-    "encryption-save-key"
+    "encryption-save-key",
+    "debloat-reinstall",
+    "sysinfo-save-programs",
+    "sysinfo-save-specs",
+    "sysinfo-driver-backup"
    ]
   },
   "ownData": {
@@ -674,7 +711,8 @@
     "self-update-download",
     "encryption-open",
     "build-open",
-    "copy-pick"
+    "copy-pick",
+    "debloat-open-store"
    ]
   },
   "reads": {
@@ -769,7 +807,15 @@
     "job-cancel",
     "snapshot-get",
     "copy-check",
-    "copy-check-cancel"
+    "copy-check-cancel",
+    "debloat-scan",
+    "debloat-removed",
+    "sysinfo-activation",
+    "sysinfo-product-key",
+    "sysinfo-wifi",
+    "sysinfo-wifi-password",
+    "sysinfo-programs",
+    "toolbox-groups"
    ]
   }
  }
