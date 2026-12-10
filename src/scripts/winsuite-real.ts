@@ -22,7 +22,7 @@ import * as path from 'path';
 import { loadCatalog } from '../engine/catalog';
 import { Engine } from '../engine/runner';
 import { loadTweaks, TweakManager, windowsRegistry } from '../engine/tweaks';
-import { isProtected, loadBloatLists, offers, removeCommand } from '../engine/debloat';
+import { isProtected, loadBloatLists, offers, reinstallCommand, removeCommand } from '../engine/debloat';
 import { describeActivation, inventoryCsv } from '../engine/sysinfo';
 import { loadToolbox, toolboxGroups, toolboxPlan } from '../engine/toolbox';
 import { scanInstalledApps } from '../main/debloatprobe';
@@ -159,6 +159,20 @@ export async function winsuiteReal(root: string): Promise<void> {
       if (s.steps[0].status !== 'ok' || !/REMOVED_FOR_THIS_ACCOUNT: 0/.test(out) || !/REMOVED_FOR_NEW_ACCOUNTS: 0/.test(out)) fail(`removing ${absent.match} (not installed) did not run cleanly: ${out.slice(-1500)}`);
       else say(`app removal script: ran for real on ${absent.match} (not installed here), removed nothing, said so: ${s.steps[0].friendly.message}`);
     }
+    // A real removal and reinstall, on an offered app that the Store still has (this account only).
+    const real = offered.find((o) => o.store && o.user && !o.gone);
+    if (real) {
+      const here = () => ps(`@(Get-AppxPackage -Name '${real.name}').Count`).stdout.trim() !== '0';
+      const rm = await eng.runSteps('debloat-remove', 'Remove apps', 'command', [removeCommand(real, lists, false)], opts);
+      if (rm.steps[0].status !== 'ok' || here()) fail(`removing ${real.name} did not remove it: ${fs.readFileSync(rm.logFile, 'utf8').slice(-1500)}`);
+      else {
+        const back = await eng.runSteps('debloat-reinstall', `Install ${real.title} again`, 'tool', [reinstallCommand(real.title, real.store!)], opts);
+        const log = fs.readFileSync(back.logFile, 'utf8');
+        if (back.steps[0].status === 'ok' && here()) say(`app removal: ${real.name} removed for real, then installed again from the Microsoft Store (${real.store})`);
+        else if (/0x8a15[0-9a-f]{4}|No applicable installer|not supported/i.test(log) && !here()) say(`app removal: ${real.name} removed for real; installing it again from the Store did not work on this Windows Server machine: ${log.trim().split('\n').slice(-3).join(' ')}`);
+        else fail(`installing ${real.name} again did not work: ${log.slice(-1500)}`);
+      }
+    } else say('app removal: no offered app with a Store ID is installed here, so no real removal was tried');
   }
   // Every Store ID in the list must be a real Store product, so Install again works. The Store source can be
   // missing on Windows Server; then this is skipped with a note.
