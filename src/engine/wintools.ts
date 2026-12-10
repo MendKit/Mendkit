@@ -119,9 +119,10 @@ export function winSpaceCategories(env: { local: string; temp: string; keep?: st
   };
   const emptyIn = (id: string, name: string, dirs: string[], match?: RegExp, olderThanMs = 0): ActionStep => ({
     id, name: `Delete ${name.toLowerCase()}`, admin: false, ok: `${name}: deleted. Files in use were skipped.`, problem: `${name} could not be deleted.`,
-    action: async (write) => {
+    action: async (write, signal) => {
       let skipped = 0;
       for (const d of dirs) {
+        if (signal?.aborted) break;
         let names: string[] = [];
         try {
           names = fs.readdirSync(d);
@@ -129,6 +130,7 @@ export function winSpaceCategories(env: { local: string; temp: string; keep?: st
           continue;
         }
         for (const n of names) {
+          if (signal?.aborted) break;
           if (match && !match.test(n)) continue;
           if (keep && n.toLowerCase() === keep && path.resolve(d).toLowerCase() === tempDir) continue; // MendKit's own unpacked files
           if (olderThanMs && Date.now() - newest(path.join(d, n)) < olderThanMs) continue;
@@ -139,6 +141,7 @@ export function winSpaceCategories(env: { local: string; temp: string; keep?: st
           }
         }
       }
+      if (signal?.aborted) return { ok: false, note: 'Stopped part-way: what was deleted so far stays deleted, the rest is still there.' };
       write(skipped ? `${skipped} items were in use and skipped\n` : 'cleared\n');
       return { ok: true };
     },

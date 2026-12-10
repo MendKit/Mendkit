@@ -83,7 +83,7 @@
    "allows": [
     "uninstall"
    ],
-   "reason": "Removes only kernels older than the running one and one spare; marked remove, asks first, snapshot first in recipes."
+   "reason": "Removes only the packages of kernels older than the running one and one other kept as a fallback (the shared old-kernel script, src/engine/kernels.ts); rpm's own check runs first and nothing is removed if another package needs them. Marked remove, asks first, snapshot first in recipes."
   },
   {
    "command": "snap-clean",
@@ -157,6 +157,13 @@
    "reason": "Free up space: each item is ticked by the technician from a list that says what it is. Items that cannot be made again ask first. The registry text only clears Disk Cleanup's own run flags."
   },
   {
+   "command": "space-kernels",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "Free up space, Old kernels (Linux): removes only the packages of kernels older than the running one and one other kept as a fallback, names them in the question first, and removes nothing if apt's or rpm's own dry run shows another package would go with them. Never apt autoremove."
+  },
+  {
    "command": "old-access",
    "allows": [
     "ownership"
@@ -219,8 +226,8 @@
   {
    "file": "src/engine/migrate.ts",
    "kind": "fs-delete",
-   "lines": 2,
-   "reason": "Removes only its own unfinished \".mendkit-part\" file after a failed or dropped transfer."
+   "lines": 3,
+   "reason": "Removes only its own unfinished \".mendkit-part\" file: after a failed or dropped transfer, or when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first)."
   },
   {
    "file": "src/engine/offline.ts",
@@ -253,10 +260,22 @@
    "reason": "Hands the recovered files (written by root) to the person who ran the recovery; only the chosen recovery folder."
   },
   {
+   "file": "src/engine/kernels.ts",
+   "kind": "uninstall",
+   "lines": 3,
+   "reason": "The old-kernel removal: a dry run (apt-get -s purge, rpm -e --test) that stops if anything but the old kernels' own packages would go, then the removal of exactly those packages. Never the running kernel, always one other kept."
+  },
+  {
    "file": "src/engine/remote.ts",
    "kind": "uninstall",
-   "lines": 5,
-   "reason": "Builds the plan for removing a remote-access program the technician ticked; the screen shows the plan and asks before it runs."
+   "lines": 8,
+   "reason": "Builds the plan for removing a remote-access program the technician ticked, and the Windows job script that runs the maker's uninstaller for it (moved here from src/main/remote-audit.ts so it can be tested). The screen shows the plan and asks before it runs; an uninstaller that passes its time limit or is cancelled is left running, never ended."
+  },
+  {
+   "file": "src/engine/remote.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Removes MendKit's own temporary job file and stop-signal file for the Windows remote-access removal script."
   },
   {
    "file": "src/engine/runner.ts",
@@ -369,8 +388,8 @@
   {
    "file": "src/main/linuxtools.ts",
    "kind": "uninstall",
-   "lines": 5,
-   "reason": "Free up space items for old Snap copies, old kernels and unused Flatpak parts; ticked from a list, kernels ask first."
+   "lines": 3,
+   "reason": "Free up space items for old Snap copies and unused Flatpak parts, ticked from a list; and the line that runs the shared old-kernel script (src/engine/kernels.ts), which asks first."
   },
   {
    "file": "src/main/mactools.ts",
@@ -405,13 +424,13 @@
   {
    "file": "src/main/remote-audit.ts",
    "kind": "fs-delete",
-   "lines": 3,
-   "reason": "Removes MendKit's own temporary job files, and the quarantined copy only after it has been copied back to its own place on another drive."
+   "lines": 2,
+   "reason": "Removes MendKit's own temporary scan file, and the quarantined copy only after it has been copied back to its own place on another drive."
   },
   {
    "file": "src/main/remote-audit.ts",
    "kind": "uninstall",
-   "lines": 11,
+   "lines": 9,
    "reason": "Removal of remote-access programs the technician ticked and confirmed; loose files are quarantined, not deleted."
   },
   {

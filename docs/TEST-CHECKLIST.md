@@ -33,6 +33,8 @@ things need a real computer and a person. Tick these on a bench machine before e
       for offline use. The save fails with a plain message and the folder is untouched.
 - [ ] Safety: with the weekly backup set to a USB drive, that drive is not in the "Erase a whole drive" list.
 - [ ] Migrate, network: pair two computers with the code and send a folder both ways.
+- [ ] Names: on a Mac, back up a file named "Invoice 1:2.pdf" to an exFAT USB stick and restore it on Windows.
+      It arrives as "Invoice 1：2.pdf" and the summary lists it under "Saved under another name".
 - [ ] Self-update: install the previous version, open it, and confirm it offers and installs the new one.
 
 ## Windows
@@ -41,6 +43,11 @@ things need a real computer and a person. Tick these on a bench machine before e
       appear; "Ask Windows to check" finishes.
 - [ ] Startup items: turn one off and on again; Free up space: clean the safe categories.
 - [ ] Security checkup and "Secure this computer".
+- [ ] On a Windows in another language (German or French) with Wi-Fi: Network check gives the signal as a
+      percentage, Reach the router reports lost messages when the router is unplugged part-way, and System
+      file check ends with "All Windows system files are intact" rather than "result could not be read".
+- [ ] Remote access audit: remove a test copy of a program whose uninstaller opens a window, leave the window
+      unanswered: after 15 minutes the step says the uninstaller is waiting, and the window is still open.
 
 ## Mac
 - [ ] Both disk images: Apple silicon and Intel. Each opens without "damaged" (ad-hoc signed) and, once signing
@@ -56,3 +63,5 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Updates, System updates, Install updates on an Ubuntu or Mint machine with a held-back update: nothing is
       removed, and the result names what was held back.
 - [ ] Recover deleted files asks for the password and hands the results back to the user's account.
+- [ ] Free up space on a machine with three or more kernels: Old kernels names the ones it will remove and keep;
+      afterwards the running kernel and the spare are still in the start-up menu, and no other package went.

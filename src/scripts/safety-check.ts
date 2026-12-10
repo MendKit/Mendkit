@@ -5,6 +5,7 @@
  * technician clearly choosing it, and every risky action needs a way back. These checks fail the build when
  * a command, a recipe or a piece of code breaks that. docs/SAFETY.md lists every action and its safety net.
  */
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -13,6 +14,7 @@ import { Engine, toolCommand } from '../engine/runner';
 import { Catalog, CommandDef, PackageManager, ToolDef } from '../engine/types';
 import { dangerProblems, isRisky, loadAllowlist, looksMutating, recipeProblems, requireConfirmed, safetyProblems, sourceProblems } from '../engine/safety';
 import { appUpdateCommands } from '../engine/appupdates';
+import { OLD_KERNELS_SCRIPT } from '../engine/kernels';
 import { winSpaceCategories } from '../engine/wintools';
 import { regRemoveArgs } from '../engine/browsers';
 import { linuxDownloadCommand } from '../engine/offline';
@@ -75,6 +77,9 @@ export async function runSafetyChecks(root: string): Promise<void> {
     const line = linuxDownloadCommand(m, 'gparted', '/tmp/mk cache/gparted/files');
     if (line) built.push({ id: `offline-download-${m}`, name: '', description: '', exec: line[0], args: line.slice(1), admin: true });
   }
+  // Free up space, Old kernels (Linux): kernel packages only, never apt autoremove (which removes any unneeded package).
+  built.push({ id: 'space-kernels', name: '', description: '', exec: 'sh', args: ['-c', OLD_KERNELS_SCRIPT], admin: true });
+  if (/autoremove/.test(OLD_KERNELS_SCRIPT) || !/uname -r/.test(OLD_KERNELS_SCRIPT) || !/apt-get -s purge/.test(OLD_KERNELS_SCRIPT) || !/rpm -e --test/.test(OLD_KERNELS_SCRIPT)) problems.push('The old-kernel removal must keep the running kernel and check with the package manager first, and must never use autoremove');
   for (const c of built) problems.push(...dangerProblems(c, allow.commands, 'built '));
 
   // Tweak presets and setup profiles are applied in one go, so none may switch on a tweak that deletes files for good.
@@ -148,9 +153,13 @@ export async function runSafetyChecks(root: string): Promise<void> {
     fs.mkdirSync(dest);
     fs.writeFileSync(path.join(dest, 'a.txt'), 'mine, edited');
     fs.writeFileSync(path.join(dest, 'a (restored).txt'), 'an earlier restore, edited too');
-    const t = freeTarget(path.join(dest, 'a.txt'), 3, 'restored');
+    const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
+    const t = await freeTarget(path.join(dest, 'a.txt'), 3, 'restored', sha('old'));
     must(t.target.endsWith('a (restored 2).txt') && !t.exists, `freeTarget chose ${t.target}`);
-    must(freeTarget(path.join(dest, 'a.txt'), 12, 'restored').exists, 'a file of the same size was not treated as already there');
+    must((await freeTarget(path.join(dest, 'a.txt'), 12, 'restored', sha('mine, edited'))).exists, 'a file with the same content was not treated as already there');
+    // The same size is not the same file: only the content (SHA-256) says a file is already there.
+    must(!(await freeTarget(path.join(dest, 'a.txt'), 12, 'restored', sha('MINE, EDITED'))).exists, 'a changed file of the same size was treated as already there');
+    must(!(await freeTarget(path.join(dest, 'a.txt'), 12, 'restored')).exists, 'a file of the same size was treated as already there without comparing content');
     const src = path.join(tmp, 'src');
     fs.mkdirSync(src);
     fs.writeFileSync(path.join(src, 'a.txt'), 'old');
@@ -171,7 +180,7 @@ export async function runSafetyChecks(root: string): Promise<void> {
     const cats = winSpaceCategories({ local: path.join(tmp, 'Local'), temp });
     const userTemp = cats.find((c) => c.id === 'user-temp')!.step!;
     must('action' in userTemp, 'user temp cleanup is no longer a built-in step');
-    if ('action' in userTemp) await userTemp.action(() => undefined);
+    if ('action' in userTemp) await userTemp.action(() => undefined, new AbortController().signal);
     must(!fs.existsSync(path.join(temp, 'old.tmp')) && !fs.existsSync(path.join(temp, 'old-folder')) && fs.existsSync(path.join(temp, 'installer-in-use', 'setup.msi')), 'temp cleanup deleted a file from the last day, or kept old ones');
     for (const id of ['recycle', 'dumps', 'win-old', 'component', 'hiber']) must(cats.find((c) => c.id === id)?.confirm, `Free up space item "${id}" must ask first`);
     must(cats.find((c) => c.id === 'downloads')?.step === null, 'Free up space must never delete Downloads');

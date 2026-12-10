@@ -24,11 +24,15 @@ const NEEDS_ADMIN: Record<string, string> = {
 };
 
 /** Turns a step's raw result into a plain-language line for the Simple mode results screen. */
-export function friendlyFor(def: CommandDef, status: StepStatus, output: string, exitCode: number | null = null): StepResult['friendly'] {
+export function friendlyFor(def: CommandDef, status: StepStatus, output: string, exitCode: number | null = null, note?: string): StepResult['friendly'] {
   const f = def.friendly;
   const title = f?.title ?? def.name;
   if (status === 'needs-admin') return { level: 'skipped', title, message: NEEDS_ADMIN[process.platform] ?? NEEDS_ADMIN.win32 };
-  if (status === 'cancelled') return { level: 'skipped', title, message: 'Cancelled before it finished.' };
+  // A built-in step stopped part-way says what it left behind (an uninstaller still open, for example).
+  if (status === 'cancelled') {
+    const left = note && !/^cancel|aborted/i.test(note) ? note : '';
+    return { level: left ? 'attention' : 'skipped', title, message: left ? `Cancelled before it finished. ${left}` : 'Cancelled before it finished.' };
+  }
   if (status === 'error') return { level: 'skipped', title, message: 'This step is not available on this computer.' };
   for (const n of f?.notes ?? []) {
     const m = new RegExp(n.pattern, 'i').exec(output);
@@ -41,7 +45,12 @@ export function friendlyFor(def: CommandDef, status: StepStatus, output: string,
   return why ? { level: why.level, title, message: withReason(problem, why) } : { level: 'problem', title, message: problem };
 }
 
-export type StepAction = (write: (text: string) => void) => Promise<{ ok: boolean; note?: string }>;
+/**
+ * A built-in step. `signal` is aborted when the technician presses Cancel (or the run is stopped): a step that
+ * loops or waits checks it and returns early. A step must not leave something half-done without saying so in
+ * its note.
+ */
+export type StepAction = (write: (text: string) => void, signal: AbortSignal) => Promise<{ ok: boolean; note?: string }>;
 
 interface Item {
   def: CommandDef;
@@ -71,6 +80,8 @@ export class Engine extends EventEmitter {
   /** The root shell of the run in progress (macOS and Linux), so Cancel and time limits reach admin steps too. */
   private shell: PrivilegedShell | null = null;
   private cancelled = false;
+  /** Tells the built-in step in progress that Cancel was pressed. */
+  private abort: AbortController | null = null;
   private busy = false;
 
   /**
@@ -200,6 +211,7 @@ export class Engine extends EventEmitter {
 
   cancel(): void {
     this.cancelled = true;
+    this.abort?.abort();
     this.shell?.stopCurrent();
     const child = this.child;
     if (!child || child.pid === undefined) return;
@@ -285,7 +297,7 @@ export class Engine extends EventEmitter {
         } else {
           raw = action ? await this.act(def, action, write) : await this.exec(def, write);
         }
-        const result: StepResult = { ...raw, friendly: friendlyFor(def, raw.status, stepOutput, raw.exitCode) };
+        const result: StepResult = { ...raw, friendly: friendlyFor(def, raw.status, stepOutput, raw.exitCode, raw.status === 'cancelled' ? raw.note : undefined) };
         results.push(result);
         this.send({ type: 'step-end', index: i, result });
         write(`Result: ${result.status}${result.exitCode !== null ? ` (exit code ${result.exitCode})` : ''}${result.note ? ` - ${result.note}` : ''}\n`);
@@ -372,13 +384,20 @@ export class Engine extends EventEmitter {
     const t0 = Date.now();
     let ok = false;
     let note: string | undefined;
+    const ctl = new AbortController();
+    this.abort = ctl;
+    if (this.cancelled) ctl.abort();
     try {
-      ({ ok, note } = await action(write));
+      ({ ok, note } = await action(write, ctl.signal));
     } catch (err) {
       note = (err as Error).message;
+    } finally {
+      this.abort = null;
     }
     if (!ok && note) write(`${note}\n`);
-    return { command: def.id, name: def.name, status: ok ? 'ok' : 'failed', exitCode: null, note, seconds: Math.round((Date.now() - t0) / 1000) };
+    // A step that finished its work despite Cancel counts as done; one that stopped part-way is cancelled.
+    const status: StepStatus = ok ? 'ok' : this.cancelled ? 'cancelled' : 'failed';
+    return { command: def.id, name: def.name, status, exitCode: null, note, seconds: Math.round((Date.now() - t0) / 1000) };
   }
 
   private exec(def: CommandDef, write: (t: string) => void): Promise<Omit<StepResult, 'friendly'>> {
@@ -628,6 +647,12 @@ export function installedTools(tools: ToolDef[], manager: PackageManager, output
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /**
+ * Shell functions for the root shell's watcher: `__mk_tree PID` prints every program PID started, and the ones
+ * those started, found with pgrep or, where pgrep is not installed, from /proc.
+ */
+export const CHILD_TREE_SH = `__mk_proc() { w=$1; for s in /proc/[0-9]*/stat; do l=$(cat "$s" 2>/dev/null) || continue; r=\${l##*") "}; set -- $r; [ "$2" = "$w" ] && { s=\${s#/proc/}; echo "\${s%/stat}"; }; done; }; __mk_tree() { for p in $(pgrep -P "$1" 2>/dev/null || __mk_proc "$1"); do echo "$p"; __mk_tree "$p"; done; }`;
+
+/**
  * One root shell for the length of a run on macOS and Linux, so the user is asked for their
  * password once instead of once per step. Only catalog command lines are ever written to it.
  */
@@ -695,10 +720,11 @@ export class PrivilegedShell {
       this.child.stdin?.write(`${line} </dev/null 2>&1; printf '\\n${this.marker} %d\\n' $?\n`);
     } else {
       // The command runs in the background of the root shell with a watcher beside it. When the stop file
-      // appears, the watcher asks the command to stop, then the programs it started, and gives them ten
-      // seconds to tidy up before ending them for good.
+      // appears, the watcher asks the command to stop, then every program it started (and those started by
+      // them), and gives them ten seconds to tidy up before ending them for good. The programs are found with
+      // pgrep, or from /proc where pgrep is not installed (minimal Linux systems without procps).
       const f = shq(stop);
-      const watcher = `( while kill -0 $__mk 2>/dev/null; do if [ -e ${f} ]; then c=$(pgrep -P $__mk 2>/dev/null); kill -TERM $__mk 2>/dev/null; sleep 1; [ -n "$c" ] && kill -TERM $c 2>/dev/null; n=0; while kill -0 $__mk 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; [ -n "$c" ] && kill -KILL $c 2>/dev/null; kill -KILL $__mk 2>/dev/null; break; fi; sleep 1; done ) </dev/null >/dev/null 2>&1 &`;
+      const watcher = `( ${CHILD_TREE_SH}; while kill -0 $__mk 2>/dev/null; do if [ -e ${f} ]; then c=$(__mk_tree $__mk); kill -TERM $__mk 2>/dev/null; sleep 1; [ -n "$c" ] && kill -TERM $c 2>/dev/null; n=0; while kill -0 $__mk 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; [ -n "$c" ] && kill -KILL $c 2>/dev/null; kill -KILL $__mk 2>/dev/null; break; fi; sleep 1; done ) </dev/null >/dev/null 2>&1 &`;
       this.child.stdin?.write(`${line} </dev/null 2>&1 &\n__mk=$!\n${watcher}\nwait $__mk; printf '\\n${this.marker} %d\\n' $?\n`);
     }
     const re = new RegExp(`\\n?${this.marker} (\\d+)\\n`);
