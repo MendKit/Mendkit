@@ -32,6 +32,8 @@ import { registerPhone } from './phone';
 import { registerHistory } from './history';
 import { registerCheckIn } from './checkin';
 import { registerFeatures2 } from './features2';
+import { registerJob } from './job';
+import { registerCopyCheck } from './copycheck';
 import { registerUpdater } from './updater';
 import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './offline';
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
@@ -412,6 +414,9 @@ function registerIpc(): void {
   registerOffline({ engine, catalog, getWin: () => win });
   registerBatch5({ engine, getWin: () => win, portable });
   registerFeatures2({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' });
+  // The job behind a check-in (snapshots, hand-back checks, job report), Before and after, and Check a copy.
+  registerJob({ catalog, logDir, tweakMgr, getWin: () => win, settings });
+  registerCopyCheck({ getWin: () => win });
   const receivedApps = (): AppList | null => {
     try {
       return normalizeAppList(JSON.parse(fs.readFileSync(appsFile, 'utf8')), appTable);

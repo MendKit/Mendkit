@@ -509,6 +509,24 @@
    "reason": "Hijacked settings: removes only a registry value the technician ticked (a redirect on a program, an added sign-in shell, a proxy configuration script), only after checking it is still what the scan saw, and records the old value so the Undo Center writes it back."
   },
   {
+   "file": "src/main/job.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Deletes only MendKit's own job files in its data folder (jobs/<check-in>.json and its two file lists): when the technician deletes a check-in or the owner deletes their snapshot, both after a question, and the old hand-back file list when a new check-in snapshot replaces the first one. Never a file of the customer's."
+  },
+  {
+   "file": "src/main/jobprobe.ts",
+   "kind": "uninstall",
+   "lines": 1,
+   "reason": "Not a command: the before-and-after snapshot reads the list of installed programs from the registry's Uninstall keys. Nothing is uninstalled."
+  },
+  {
+   "file": "src/main/jobprobe.ts",
+   "kind": "boot",
+   "lines": 1,
+   "reason": "Reads only: bcdedit /enum shows whether Windows is set to start in Safe Mode, for the hand-back checks. No boot setting is changed."
+  },
+  {
    "file": "src/engine/debloat.ts",
    "kind": "uninstall",
    "lines": 2,
@@ -557,6 +575,10 @@
     "encryption-resume",
     "encryption-add-key",
     "encryption-remove-added-key",
+    "checkin-delete",
+    "job-snapshot",
+    "snapshot-take",
+    "snapshot-forget",
     "debloat-remove",
     "toolbox-run"
    ]
@@ -628,7 +650,6 @@
     "schedule-set",
     "backup-plan-set",
     "checkin-save",
-    "checkin-delete",
     "checkin-print",
     "cache-remove",
     "perm-done",
@@ -637,7 +658,12 @@
     "help-set-contact",
     "settings-set-mode",
     "tweaks-export",
-    "self-update-install"
+    "self-update-install",
+    "job-handback",
+    "job-save",
+    "job-report",
+    "snapshot-compare",
+    "copy-check-csv"
    ]
   },
   "opens": {
@@ -685,6 +711,7 @@
     "self-update-download",
     "encryption-open",
     "build-open",
+    "copy-pick",
     "debloat-open-store"
    ]
   },
@@ -776,6 +803,11 @@
     "encryption-keys",
     "encryption-added-keys",
     "build-scan",
+    "job-get",
+    "job-cancel",
+    "snapshot-get",
+    "copy-check",
+    "copy-check-cancel",
     "debloat-scan",
     "debloat-removed",
     "sysinfo-activation",

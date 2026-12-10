@@ -1,0 +1,18 @@
+[
+  { "id": "accessories", "text": "Everything the customer left with it is ready to go back: {accessories}", "needsAccessories": true },
+  { "id": "files-ok", "text": "The customer's important files open: a few recent documents and photos, checked by opening them" },
+  { "id": "sign-in", "text": "The customer's own account signs in, and any account or password made for the repair is removed" },
+  { "id": "signed-out", "text": "Signed out of anything you signed in to for the repair (email, browser, Microsoft account, Apple Account)" },
+  { "id": "internet", "text": "Connects to the internet, and a web page opens" },
+  { "id": "hardware", "text": "Keyboard, touchpad or mouse, screen, sound and USB ports tested", "screen": "hardware" },
+  { "id": "printer", "text": "If the customer prints from it: the printer is still set up and a test page printed" },
+  { "id": "clock", "text": "Date, time and time zone are right" },
+  { "id": "bitlocker-key", "text": "The customer knows where the BitLocker recovery key is kept (their Microsoft account, a printout or a USB stick)", "platforms": ["win32"] },
+  { "id": "find-my", "text": "Find My is back on, if you turned it off for the repair", "platforms": ["darwin"] },
+  { "id": "filevault", "text": "The customer knows the password FileVault asks for at start-up", "platforms": ["darwin"] },
+  { "id": "luks", "text": "The customer knows the passphrase the drive asks for at start-up, if it is encrypted", "platforms": ["linux"] },
+  { "id": "firmware", "text": "Firmware (BIOS) settings and start-up order are back as they were, unless the repair needed them changed" },
+  { "id": "media", "text": "No USB stick, disc or memory card of yours is left in it" },
+  { "id": "case", "text": "Screws, covers and feet are back in place; the case, screen and keyboard are clean" },
+  { "id": "power", "text": "It starts and shuts down normally, and a laptop charges from its charger" }
+]

@@ -568,7 +568,7 @@ function renderRepair(view) {
 
 /** Check-in form, open check-ins, and the before/after speed score. */
 async function renderCheckIn(view) {
-  view.append(el('h1', { textContent: 'Check-in' }), el('p', { className: 'lead', textContent: 'Write down who left the computer and why, measure its speed now, and measure again when it is done. The printed sheet shows both scores.' }));
+  view.append(el('h1', { textContent: 'Check-in' }), el('p', { className: 'lead', textContent: 'Write down who left the computer and why, and measure its speed. Then open the job to take a snapshot of how it came in, run the hand-back checks when the work is done, and print the job report for the customer.' }));
   const input = (label, opts = {}) => {
     const i = opts.area ? el('textarea', { className: 'text', rows: 3 }) : el('input', { className: 'text', type: opts.type || 'text' });
     const row = el('label', { className: 'field' }, el('span', { textContent: label }), i);
@@ -602,14 +602,16 @@ async function renderCheckIn(view) {
         migSafeStatus('Measured.');
         show('checkin');
       });
+      const job = el('button', { textContent: 'Open job' });
+      job.onclick = () => showJob(c.id);
       const print = el('button', { className: 'ghost', textContent: 'Print' });
       print.onclick = () => api.checkinPrint(c.id).catch((e) => migSafeStatus(errText(e)));
-      const del = twoStep('Delete', 'Deletes this check-in from this computer.', async () => {
-        await api.checkinDelete(c.id);
+      const del = twoStep('Delete', 'Deletes this check-in, its job notes and its snapshots from this computer. The customer\'s files are not touched. It cannot be undone.', async () => {
+        await api.checkinDelete(c.id, true);
         draw();
       });
       const score = c.beforeScore ? `${c.beforeScore.score}${c.afterScore ? ` \u2192 ${c.afterScore.score}` : ''}` : 'not measured';
-      t.append(el('tr', {}, el('td', {}, el('strong', { textContent: c.customer.name }), el('br'), el('small', { textContent: `${new Date(c.created).toLocaleDateString()}: ${c.device}${c.problem ? `. ${c.problem.slice(0, 120)}` : ''}` })), el('td', { textContent: `Speed ${score}` }), el('td', { className: 'act' }, after, print, del)));
+      t.append(el('tr', {}, el('td', {}, el('strong', { textContent: c.customer.name }), el('br'), el('small', { textContent: `${new Date(c.created).toLocaleDateString()}: ${c.device}${c.problem ? `. ${c.problem.slice(0, 120)}` : ''}` })), el('td', { textContent: `Speed ${score}` }), el('td', { className: 'act' }, job, after, print, del)));
     }
     listBox.append(t);
   };
@@ -617,8 +619,8 @@ async function renderCheckIn(view) {
     const c = await api.checkinSave({ customer: { name: name.value, phone: phone.value, email: mail.value }, device: dev.value, problem: prob.value, accessories: acc.value, condition: cond.value, notes: note.value, backupOk: backup.checked });
     migSafeStatus('Saved. Measuring speed...');
     const m = await api.checkinMeasure(c.id, 'before');
-    migSafeStatus(`Checked in. Speed score ${m.beforeScore.score} out of 100.`);
-    show('checkin');
+    migSafeStatus(`Checked in. Speed score ${m.beforeScore.score} out of 100. Take the snapshot next, before you change anything.`);
+    showJob(c.id);
   });
   draw();
 }
@@ -3528,6 +3530,10 @@ function renderMigrate(view) {
       pick('restore', 'Restore from a drive', 'Copies a MendKit backup from a drive onto this computer. Nothing already here is overwritten.')));
     view.append(el('h2', { textContent: 'From a computer that will not start' }), el('div', { className: 'cards' },
       pick('olddrive', 'Copy from an old drive', 'Take the drive out of the old computer and connect it to this one (a USB adapter or dock works), or open a backup image of it. MendKit finds the people on it and copies their files and settings here.')));
+    const check = el('button', { className: 'big', textContent: 'Check a copy' });
+    check.onclick = () => showCopyCheck();
+    view.append(el('h2', { textContent: 'Make sure nothing was left behind' }), el('div', { className: 'cards' },
+      el('div', { className: 'card choice' }, el('p', { className: 'lead', textContent: 'Compare a folder with its copy: a backup, a migration, or files copied by hand. Lists every file that is missing or different. Only reads both folders.' }), check)));
     const planBox = el('div', { className: 'card up' });
     view.append(el('h2', { textContent: 'Keep a regular backup' }), planBox);
     paintBackupPlan(planBox);

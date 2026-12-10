@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { scriptsDir } from './paths';
 import { compareSpeed, SpeedMeasure, speedScore } from '../engine/speed';
+import { requireConfirmed } from '../engine/safety';
 
 /**
  * Check-in form and the before/after speed score. Check-ins are kept in the app's data folder on this
@@ -102,16 +103,22 @@ table{border-collapse:collapse;width:100%}th{text-align:left;width:30%;vertical-
 ${speed}<div class="sign"><div>Customer signature</div><div>Date</div></div></body></html>`;
 }
 
+/** Other features that keep their own files for a check-in (the job screen) are told when one is deleted. */
+export const checkinHooks = { deleted: [] as ((id: string) => void)[] };
+
+const checkinsFile = () => path.join(app.getPath('userData'), 'checkins.json');
+export function readCheckIns(): CheckIn[] {
+  try {
+    const j = JSON.parse(fs.readFileSync(checkinsFile(), 'utf8'));
+    return Array.isArray(j) ? j : [];
+  } catch {
+    return [];
+  }
+}
+
 export function registerCheckIn(): void {
-  const file = path.join(app.getPath('userData'), 'checkins.json');
-  const read = (): CheckIn[] => {
-    try {
-      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return Array.isArray(j) ? j : [];
-    } catch {
-      return [];
-    }
-  };
+  const file = checkinsFile();
+  const read = readCheckIns;
   const write = (list: CheckIn[]) => fs.writeFileSync(file, JSON.stringify(list, null, 1));
   const withScores = (list: CheckIn[]) => list.map((c) => ({ ...c, beforeScore: c.before ? speedScore(c.before) : null, afterScore: c.after ? speedScore(c.after) : null }));
 
@@ -139,7 +146,12 @@ export function registerCheckIn(): void {
     write(list);
     return withScores([c])[0];
   });
-  ipcMain.handle('checkin-delete', (_e, id: string) => write(read().filter((x) => x.id !== id)));
+  ipcMain.handle('checkin-delete', (_e, id: string, confirmed?: boolean) => {
+    // Deleting a check-in also deletes its job notes and snapshots: only after the screen's question.
+    requireConfirmed(confirmed, 'Deleting a check-in');
+    write(read().filter((x) => x.id !== id));
+    for (const f of checkinHooks.deleted) f(String(id));
+  });
   ipcMain.handle('checkin-print', async (_e, id: string) => {
     const c = read().find((x) => x.id === id);
     if (!c) throw new Error('That check-in was not found.');

@@ -1,0 +1,7 @@
+/* The job behind a check-in, Before and after, and Check a copy (renderer/job.js). */
+.ticklist { display: flex; flex-direction: column; gap: 2px; max-width: 900px; }
+.tickrow { display: flex; gap: 10px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 2px 0; }
+.tickrow label.check { flex: 1; }
+.tickrow input { width: 16px; height: 16px; accent-color: var(--teal); }
+.path { font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 12px; overflow-wrap: anywhere; }
+.result-head h2 { margin: 0; }
