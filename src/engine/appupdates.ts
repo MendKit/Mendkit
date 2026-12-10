@@ -18,6 +18,27 @@ export interface AppUpdate {
  * are found from where each title starts on the line above the row of dashes; the order is always
  * Name, Id, Version, Available, Source.
  */
+/**
+ * How many columns a character takes in a console: East Asian wide and full-width characters (Chinese, Japanese,
+ * Korean, full-width forms, most emoji) take two, as winget counts them when it lines up its tables.
+ */
+function cellWidth(ch: string): number {
+  const c = ch.codePointAt(0) ?? 0;
+  if (c < 0x1100) return 1;
+  return (c <= 0x115f) || (c >= 0x2e80 && c <= 0x303e) || (c >= 0x3041 && c <= 0x33ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xa000 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1f64f) || (c >= 0x1f900 && c <= 0x1f9ff) || (c >= 0x20000 && c <= 0x3fffd) ? 2 : 1;
+}
+
+/** A console line as characters with the column each one starts at, so columns line up as winget drew them. */
+function cells(line: string): { ch: string; col: number }[] {
+  const out: { ch: string; col: number }[] = [];
+  let col = 0;
+  for (const ch of line) {
+    out.push({ ch, col });
+    col += cellWidth(ch);
+  }
+  return out;
+}
+
 export function parseWingetUpgrade(out: string): AppUpdate[] {
   const lines = out.split(/\r?\n/).map((l) => l.split('\r').pop() ?? '');
   const list: AppUpdate[] = [];
@@ -25,13 +46,15 @@ export function parseWingetUpgrade(out: string): AppUpdate[] {
   for (let i = 1; i < lines.length; i++) {
     if (!/^-{10,}\s*$/.test(lines[i])) continue;
     const head = lines[i - 1].replace(/^[\s\-\\|/]*(?=\S)/, (m) => ' '.repeat(m.length));
-    const starts = [...head.matchAll(/\S+/g)].map((m) => m.index ?? 0);
+    // Where each title starts, in screen columns: a translated title can hold wide characters ("名称").
+    const starts = cells(head).filter((c, k, all) => /\S/.test(c.ch) && (k === 0 || /\s/.test(all[k - 1].ch))).map((c) => c.col);
     if (starts.length < 4) continue;
     tables++;
     for (let j = i + 1; j < lines.length; j++) {
       const row = lines[j];
       if (!row.trim() || /^-{10,}\s*$/.test(lines[j + 1] ?? '')) break;
-      const col = (k: number) => row.slice(starts[k], k + 1 < starts.length ? starts[k + 1] : undefined).trim();
+      const rc = cells(row);
+      const col = (k: number) => rc.filter((c) => c.col >= starts[k] && (k + 1 >= starts.length || c.col < starts[k + 1])).map((c) => c.ch).join('').trim();
       // A long name can push the line out of step: fall back to splitting on runs of spaces from the right.
       let name = col(0), id = col(1), current = col(2), available = col(3), source = col(4);
       // The line after the last app starts with a count ("3 upgrades available."). An app's name can start

@@ -22,6 +22,7 @@ import { loadCatalog, onPath } from '../engine/catalog';
 import { updateCategoriesFor, updateSteps } from '../engine/appupdates';
 import { CONTROL_PACKAGE, installPlan, loadApps, missingPackages, packageAvailableCommand } from '../engine/apps';
 import { parseOsRelease } from '../engine/eol';
+import { OLD_KERNELS_SCRIPT, parseKernelPlan } from '../engine/kernels';
 import { linuxDownloadCommand, offlineInstallCommand, offlineSupport } from '../engine/offline';
 import { Engine, installedListCommands, installedTools, toolCheckCommand, toolCommand } from '../engine/runner';
 import { CommandDef, PackageManager, ToolDef } from '../engine/types';
@@ -128,6 +129,19 @@ async function main() {
   const notHere = all.filter((c) => c.readOnly && !cat.commands.has(c.id)).map((c) => c.id);
   await runIds(eng, out, 'Read-only checks', ro, opts, allowed);
   console.log(`  ${ro.length} run; not on this system: ${notHere.join(', ') || 'none'}`);
+
+  // Old kernels (Free up space and dnf-old-kernels): the list with this system's own package tools. Nothing is removed.
+  section('Old kernels: what would be removed (listing only)');
+  {
+    const k = sh('sh', ['-c', OLD_KERNELS_SCRIPT, 'mendkit', '--list']);
+    const plan = parseKernelPlan(k.out);
+    console.log(`  running ${plan.running ?? '?'}, spare ${plan.spare ?? 'none'}, old: ${plan.old.join(' ') || 'none'}${plan.none ? ` (${plan.none})` : ''}`);
+    if (k.code !== 0 || !/KERNEL(S_UNSUPPORTED|S_RUNNING_UNLISTED|_RUNNING)/.test(k.out)) fail(`the old-kernel list did not run: ${k.out.slice(-400)}`);
+    const uname = sh('uname', ['-r']).out.trim();
+    const packaged = m === 'apt' ? sh('dpkg-query', ['-W', `linux-image-${uname}`]).code === 0 : m === 'dnf' ? sh('rpm', ['-q', `kernel-core-${uname.replace(/\+.*$/, '')}`]).code === 0 : false;
+    if (packaged && plan.running !== uname.replace(/\+.*$/, '')) fail(`the running kernel ${uname} is installed as a package but was not recognised: ${k.out.slice(-400)}`);
+    if (plan.old.includes(uname) || (plan.spare && plan.old.includes(plan.spare))) fail('the running kernel or the spare is listed for removal');
+  }
 
   // 2. The Updates screen: Check for each row this system has.
   section('Updates screen: Check');

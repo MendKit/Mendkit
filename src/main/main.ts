@@ -35,7 +35,7 @@ import { registerFeatures2 } from './features2';
 import { registerUpdater } from './updater';
 import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './offline';
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
-import { DestinationHandle, discover, ItemSpec, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, SourceHandle, startDestination } from '../engine/migrate';
+import { DestinationHandle, discover, failureAdvice, ItemSpec, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, SourceHandle, startDestination } from '../engine/migrate';
 import { getSpecs, getDrives, getSystemInfo, getTemps, isElevated } from './system';
 import { selfTempFolder } from '../engine/wintools';
 
@@ -465,13 +465,14 @@ function registerIpc(): void {
     const steps: StepResult[] = [step('copied', 'Files copied', 'good', `${m.copied.toLocaleString()} files (${size(m.copiedBytes)}) were copied and checked.`)];
     const where = m.role === 'backup' ? 'in the backup' : m.role === 'restore' ? 'on this computer' : 'on the new computer';
     if (m.skipped) steps.push(step('skipped', 'Already there', 'info', `${m.skipped.toLocaleString()} files were already ${where} and were left alone.`));
+    if (m.renamed?.length) {
+      // Names such as "Invoice 1:2.pdf" from a Mac: Windows (or a FAT, exFAT or NTFS drive) cannot hold them.
+      const show = m.renamed.slice(0, 5).map((r) => `"${path.posix.basename(r.file)}" as "${path.posix.basename(r.savedAs)}"`).join(', ');
+      steps.push(step('renamed', 'Saved under another name', 'info', `${m.renamed.length.toLocaleString()} ${m.renamed.length === 1 ? 'file has a name' : 'files have names'} this computer or drive cannot use, so ${m.renamed.length === 1 ? 'it was' : 'they were'} saved with a look-alike character instead: ${show}${m.renamed.length > 5 ? ', and more (the log lists them all)' : ''}. Nothing was replaced.`));
+      lines.push('', 'Saved under another name (the original name cannot be used here):', ...m.renamed.map((r) => `  ${r.file}  ->  ${r.savedAs}`));
+    }
     if (m.failed.length) {
-      const why = m.failed.some((f) => /damaged/.test(f.reason))
-        ? 'Some copies on the backup drive are damaged. The log lists them.'
-        : m.failed.some((f) => /full|too big/.test(f.reason))
-          ? 'The drive ran out of room or cannot hold very large files. The log lists what was missed.'
-          : 'This is usually because they were open in a program. Close your programs and run it again to pick them up.';
-      steps.push(step('failed', 'Not copied', 'attention', `${m.failed.length.toLocaleString()} files could not be copied. ${why}`));
+      steps.push(step('failed', 'Not copied', 'attention', `${m.failed.length.toLocaleString()} ${m.failed.length === 1 ? 'file' : 'files'} could not be copied. ${failureAdvice(m.failed)}`));
     }
     const arriving = m.role === 'destination' || m.role === 'restore';
     if (arriving) for (const [i, note] of finishArrival().entries()) steps.push(step(`note-${i}`, 'App settings', 'info', note));
