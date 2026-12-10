@@ -13,6 +13,22 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,300..900&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script>
+// Set before the page draws: "motion" turns on the moving scenes, "intro" shows the opening count once per visit.
+(function () {
+  var d = document.documentElement, rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  d.classList.add('js');
+  if (rm) return;
+  d.classList.add('motion');
+  try {
+    if (!sessionStorage.getItem('mk-intro')) {
+      sessionStorage.setItem('mk-intro', '1');
+      d.classList.add('intro');
+      setTimeout(function () { d.classList.remove('intro'); }, 4000); // never leave it up if the page script fails
+    }
+  } catch (e) {}
+})();
+</script>
 <style>
 /* MendKit website. A repair bench: anti-static mat teal, amber for faults, mint for fixed.
    Display type is Anybody (a variable-width face that stretches when you point at it). */
@@ -51,6 +67,18 @@ p { margin: 0; }
 section { position: relative; padding: clamp(88px, 13vw, 170px) 0; }
 .skip { position: absolute; left: -999px; top: 8px; background: var(--amber); color: #1c1300; padding: 10px 16px; border-radius: 8px; z-index: 100; font-weight: 700; }
 .skip:focus { left: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ---------- opening count: a quick check-up, then the page is revealed ---------- */
+.intro-screen { display: none; }
+.intro body { overflow: hidden; }
+.intro .intro-screen { position: fixed; inset: 0; z-index: 90; display: grid; place-content: center; justify-items: center; background: var(--mat); clip-path: inset(0 0 0 0); transition: clip-path 1s var(--ease); }
+.intro-screen.out { clip-path: inset(0 0 100% 0); }
+.intro-screen .count { font: 850 clamp(7rem, 26vw, 23rem)/.8 var(--display); font-stretch: 140%; letter-spacing: -0.055em; color: var(--text); font-variant-numeric: tabular-nums; transition: color .3s; }
+.intro-screen .count.done { color: var(--mint); }
+.intro-screen .meter { width: min(440px, 72vw); height: 2px; border-radius: 2px; background: var(--line); margin: clamp(22px, 3vw, 34px) 0 16px; overflow: hidden; }
+.intro-screen .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--amber), var(--mint)); }
+.intro-screen p { color: var(--soft); font-size: 1rem; min-height: 1.6em; }
 
 /* Grain over everything, so the flat colours read like a printed bench mat. */
 body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 60; opacity: .06; mix-blend-mode: overlay;
@@ -62,9 +90,22 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-in
 .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 74px; }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font: 800 1.3rem var(--display); font-stretch: 120%; letter-spacing: -0.01em; }
 .brand img { width: 34px; height: 34px; }
-.top nav { display: flex; align-items: center; gap: clamp(14px, 2.4vw, 30px); }
-.top nav a { color: var(--text); text-decoration: none; font-weight: 700; font-size: .98rem; }
-@media (max-width: 760px) { .top nav a:not(.pill) { display: none; } }
+.top .side { display: flex; align-items: center; gap: clamp(14px, 2.4vw, 26px); }
+.top .side > a:not(.pill) { color: var(--soft); text-decoration: none; font-weight: 700; font-size: .98rem; }
+.top .side > a:not(.pill):hover { color: var(--text); }
+@media (max-width: 560px) { .top .side > a:not(.pill) { display: none; } }
+
+/* ---------- the dock: section links that float at the bottom once the page scrolls ---------- */
+.dock { position: fixed; left: 50%; bottom: clamp(12px, 2.2vw, 22px); z-index: 55; display: flex; padding: 6px; border-radius: 999px; background: rgba(9, 29, 27, .74); backdrop-filter: blur(16px) saturate(1.3); -webkit-backdrop-filter: blur(16px) saturate(1.3); box-shadow: inset 0 0 0 1px var(--line-2), 0 24px 60px -24px rgba(0, 0, 0, .8); transform: translate(-50%, 170%); transition: transform .8s var(--ease); }
+.dock.show { transform: translate(-50%, 0); }
+:root:not(.js) .dock { transform: translate(-50%, 0); }
+.dock a { position: relative; z-index: 1; padding: 9px 17px; border-radius: 999px; color: var(--soft); text-decoration: none; font: 700 .95rem var(--body); white-space: nowrap; transition: color .3s; }
+.dock a:hover, .dock a[aria-current="true"] { color: var(--text); }
+.dock a:focus-visible { outline-offset: -3px; }
+.dock .knob { position: absolute; z-index: 0; top: 6px; bottom: 6px; left: 0; width: 0; border-radius: 999px; background: rgba(232, 242, 238, .13); opacity: 0; transition: left .55s var(--ease), width .55s var(--ease), opacity .3s; }
+.dock .knob.on { opacity: 1; }
+.dock .knob::after { content: ""; position: absolute; right: 8px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--mint); }
+@media (max-width: 600px) { .dock a { padding: 9px 11px; font-size: .9rem; } .dock .hide-s { display: none; } .dock .knob::after { display: none; } }
 
 /* Labels that roll to a second copy on hover (two stacked lines in a one-line window). */
 .roll { display: inline-grid; overflow: hidden; vertical-align: top; line-height: 1.25; }
@@ -156,7 +197,15 @@ a:hover .roll > span + span, button:hover .roll > span + span, a:focus-visible .
 /* ---------- feature index ---------- */
 .areas { border-top: 1px solid var(--line); }
 .area { border-bottom: 1px solid var(--line); }
-.area > button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 24px; align-items: center; padding: clamp(22px, 3vw, 34px) 0; cursor: pointer; }
+.area { isolation: isolate; }
+.area > button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 24px; align-items: center; padding: clamp(22px, 3vw, 34px) 0; cursor: pointer; position: relative; }
+/* Pointing at one area dims the rest and lays a band under it. */
+.area > button::before { content: ""; position: absolute; z-index: -1; inset: 6px clamp(-24px, -1.6vw, -12px); border-radius: 20px; background: rgba(232, 242, 238, .045); opacity: 0; transition: opacity .35s; }
+@media (hover: hover) {
+  .areas:hover .area:not(.open) .name { color: var(--dim); }
+  .areas .area > button:hover .name { color: var(--mint); }
+  .area > button:hover::before { opacity: 1; }
+}
 .area > button:focus-visible { outline: 3px solid var(--amber); outline-offset: 4px; }
 .area .name { font: 800 clamp(2rem, 5.4vw, 4.6rem) var(--display); font-stretch: 100%; text-transform: lowercase; letter-spacing: -0.035em; line-height: .95; transition: font-stretch .6s var(--ease), color .4s; }
 .area > button:hover .name, .area.open .name { font-stretch: 136%; color: var(--mint); }
@@ -180,17 +229,36 @@ a:hover .roll > span + span, button:hover .roll > span + span, a:focus-visible .
 .peek.show { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(-3deg); }
 .peek img { width: 100%; height: 100%; object-fit: cover; object-position: top left; }
 
-/* ---------- screens, side by side on a moving rail ---------- */
-.rail-wrap { position: relative; }
-.rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(18px, 2.4vw, 30px); }
-@media (max-width: 900px) { .rail { grid-template-columns: 1fr; } }
-.shot { perspective: 1200px; margin: 0; }
-.shot a { display: block; text-decoration: none; color: inherit; }
-.shot .frame { border-radius: 18px; overflow: hidden; background: var(--mat-3); box-shadow: 0 0 0 1px var(--line-2), 0 30px 70px -30px rgba(0, 0, 0, .7); transform-style: preserve-3d; transition: transform .5s var(--ease); will-change: transform; }
-.shot .bar { display: flex; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.shot .bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--line-2); }
-.shot figcaption { margin-top: 18px; color: var(--soft); }
-.shot figcaption strong { display: block; color: var(--text); font: 800 1.5rem var(--display); font-stretch: 115%; text-transform: lowercase; letter-spacing: -0.02em; margin-bottom: 4px; }
+/* ---------- screens: a cylinder of screenshots that turns as the page scrolls ----------
+   Without motion (or without script) the same figures sit in a plain grid. */
+.panels { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: clamp(18px, 2.4vw, 30px); }
+.panel { margin: 0; }
+.panel img { width: 100%; aspect-ratio: 1180 / 780; object-fit: cover; object-position: top left; border-radius: 16px; box-shadow: 0 0 0 1px var(--line-2), 0 30px 70px -30px rgba(0, 0, 0, .7); background: var(--mat-3); }
+.panel figcaption { margin-top: 16px; color: var(--soft); }
+.panel figcaption strong { display: block; color: var(--text); font: 800 1.5rem var(--display); font-stretch: 115%; text-transform: lowercase; letter-spacing: -0.02em; margin-bottom: 4px; }
+.cyl-cap { display: none; }
+
+.motion .cyl-sec { padding: 0; height: 310vh; }
+.motion .cyl-stage { position: sticky; top: 0; height: 100vh; height: 100svh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 96px 0 clamp(84px, 10vh, 110px); overflow: hidden; }
+.motion .cyl-stage .head { margin-bottom: 0; }
+.motion .cyl-view { position: relative; z-index: 1; perspective: 1500px; perspective-origin: 50% 40%; display: grid; place-items: center; }
+.motion .panels { --pw: clamp(200px, min(31vw, 46vh), 500px); display: block; width: var(--pw); aspect-ratio: 1180 / 780; position: relative; transform-style: preserve-3d; will-change: transform; }
+.motion .panel { position: absolute; inset: 0; transform-style: preserve-3d; }
+.motion .panel img, .motion .panel .back { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 14px; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.motion .panel .back { background: center / cover no-repeat; transform: rotateY(180deg); filter: brightness(.32) saturate(.6); box-shadow: 0 0 0 1px var(--line); }
+.motion .panel .shade { position: absolute; inset: 0; border-radius: 14px; background: var(--mat); opacity: 0; pointer-events: none; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.motion .panel img { box-shadow: 0 0 0 1px var(--line-2); transition: box-shadow .4s; }
+.motion .panel.front img { box-shadow: 0 0 0 2px var(--mint), 0 40px 90px -30px rgba(111, 227, 191, .35); }
+.motion .panel figcaption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: 0; }
+.motion .cyl-cap { position: relative; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: end; }
+.cyl-cap .txt { min-height: 4.4em; }
+.cyl-cap strong { display: block; font: 800 clamp(1.9rem, 3.4vw, 3rem)/1 var(--display); font-stretch: 120%; text-transform: lowercase; letter-spacing: -0.03em; color: var(--mint); margin-bottom: 8px; }
+.cyl-cap span { color: var(--soft); max-width: 34em; display: block; }
+.cyl-cap .txt > * { transition: opacity .35s var(--ease), transform .45s var(--ease); }
+.cyl-cap .txt.swap > * { opacity: 0; transform: translateY(10px); }
+.cyl-cap .bar { width: clamp(120px, 18vw, 240px); height: 2px; background: var(--line); border-radius: 2px; overflow: hidden; margin-bottom: .8em; }
+.cyl-cap .bar i { display: block; height: 100%; width: 100%; background: var(--mint); transform-origin: left; transform: scaleX(0); }
+@media (max-width: 700px) { .motion .cyl-stage .head .lead { display: none; } .motion .cyl-cap { grid-template-columns: 1fr; } .cyl-cap .bar { display: none; } }
 
 /* ---------- simple / technician switch ---------- */
 .modes { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
@@ -222,6 +290,21 @@ a:hover .roll > span + span, button:hover .roll > span + span, a:focus-visible .
 .guides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
 @media (max-width: 900px) { .guides { grid-template-columns: 1fr; } }
 .big-num { font: 850 clamp(6rem, 17vw, 15rem) var(--display); font-stretch: 140%; line-height: .8; letter-spacing: -0.05em; color: var(--mint); display: block; margin-bottom: 18px; }
+/* The guide count sits inside rings of text that orbit it, passing in front and behind. */
+.orbit { position: relative; width: min(580px, 100%); aspect-ratio: 1 / .74; perspective: 1100px; display: grid; place-items: center; margin: 0 0 18px; }
+.orbit .sys { position: absolute; inset: 0; transform-style: preserve-3d; display: grid; place-items: center; }
+.orbit svg { position: absolute; width: 100%; aspect-ratio: 1; overflow: visible; }
+.orbit text { font: 800 25px var(--display); font-stretch: 118%; text-transform: lowercase; }
+.orbit .o1 { transform: rotateX(68deg) rotateZ(0deg); fill: var(--text); }
+.orbit .o2 { width: 90%; transform: rotateY(-22deg) rotateX(64deg) rotateZ(40deg); fill: var(--amber); }
+.orbit .o3 { width: 80%; transform: rotateY(26deg) rotateX(-62deg) rotateZ(10deg); fill: var(--mint); opacity: .75; }
+.orbit .big-num { margin: 0; transform: translateZ(0); text-shadow: 0 10px 50px rgba(15, 42, 39, .9); font-size: clamp(4.2rem, 10vw, 8.6rem); }
+.motion .orbit .o1 { animation: o1 26s linear infinite; }
+.motion .orbit .o2 { animation: o2 19s linear infinite; }
+.motion .orbit .o3 { animation: o3 32s linear infinite; }
+@keyframes o1 { to { transform: rotateX(68deg) rotateZ(360deg); } }
+@keyframes o2 { to { transform: rotateY(-22deg) rotateX(64deg) rotateZ(-320deg); } }
+@keyframes o3 { to { transform: rotateY(26deg) rotateX(-62deg) rotateZ(370deg); } }
 .groups { list-style: none; padding: 0; margin: 30px 0 0; border-top: 1px solid var(--line); }
 .groups li { display: flex; justify-content: space-between; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--soft); }
 .groups li span { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -273,7 +356,7 @@ code { font-family: var(--mono); font-size: .85em; background: rgba(0, 0, 0, .25
 .version { color: var(--dim); margin-top: 26px; font-size: .95rem; }
 
 /* ---------- footer ---------- */
-footer { border-top: 1px solid var(--line); padding: 56px 0 40px; overflow: hidden; }
+footer { border-top: 1px solid var(--line); padding: 56px 0 110px; overflow: hidden; }
 .foot-word { font: 850 clamp(4.2rem, 16.5vw, 15.5rem) var(--display); font-stretch: 96%; letter-spacing: -0.06em; line-height: .78; color: var(--mat-3); text-transform: lowercase; user-select: none; display: flex; }
 .foot-word span { display: inline-block; transition: font-stretch .5s var(--ease), color .5s; }
 .foot-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; color: var(--dim); font-size: .95rem; margin-top: 28px; }
@@ -295,19 +378,30 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 40px; overflow: hidd
 </style>
 </head>
 <body>
+<div class="intro-screen" id="intro" aria-hidden="true">
+  <div class="count" id="introCount">000</div>
+  <div class="meter"><i id="introMeter"></i></div>
+  <p id="introLine">Checking the drive</p>
+</div>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="top" id="top">
   <div class="wrap">
     <a class="brand" href="#"><img src="img/icon.png" alt="">mendkit</a>
-    <nav aria-label="Sections">
-      <a href="#try"><span class="roll"><span>Try it</span><span aria-hidden="true">Try it</span></span></a>
-      <a href="#features"><span class="roll"><span>Features</span><span aria-hidden="true">Features</span></span></a>
-      <a href="#guides"><span class="roll"><span>Guides</span><span aria-hidden="true">Guides</span></span></a>
-      <a href="#safe"><span class="roll"><span>Safety</span><span aria-hidden="true">Safety</span></span></a>
+    <div class="side">
+      <a href="https://github.com/MendKit/Mendkit"><span class="roll"><span>Source code</span><span aria-hidden="true">Source code</span></span></a>
       <a class="pill magnetic" href="#download"><span class="roll"><span>Download</span><span aria-hidden="true">Download</span></span></a>
-    </nav>
+    </div>
   </div>
 </header>
+<nav class="dock" id="dock" aria-label="Sections">
+  <span class="knob" aria-hidden="true"></span>
+  <a href="#try">try it</a>
+  <a href="#features">features</a>
+  <a class="hide-s" href="#screens">screens</a>
+  <a href="#guides">guides</a>
+  <a class="hide-s" href="#safe">safety</a>
+  <a href="#download">download</a>
+</nav>
 
 <main id="main">
   <section class="hero" aria-labelledby="heroTitle">
@@ -432,25 +526,26 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 40px; overflow: hidd
     <div class="peek" id="peek" aria-hidden="true"><img alt="" src="img/results.png"></div>
   </section>
 
-  <section id="screens" aria-labelledby="screensTitle" style="padding-top: 0">
-    <div class="wrap">
-      <div class="head">
-        <h2 id="screensTitle" class="split">see it before it runs. read it after.</h2>
-        <p class="lead rise">Every job shows its steps first and ends with a result written for the person whose computer it is.</p>
+  <section id="screens" class="cyl-sec" aria-labelledby="screensTitle" style="padding-top: 0">
+    <div class="cyl-stage">
+      <div class="wrap">
+        <div class="head">
+          <h2 id="screensTitle" class="split">see it before it runs. read it after.</h2>
+          <p class="lead rise">Every job shows its steps first and ends with a result written for the person whose computer it is.</p>
+        </div>
       </div>
-      <div class="rail">
-        <figure class="shot rise">
-          <a href="img/preview.png" aria-label="Open the plan screenshot full size"><div class="frame"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/preview.png" width="2360" height="1560" loading="lazy" alt="A preview of the Health report: nine steps listed in order, each with what it does and how long it takes, and a Start button."></div></a>
-          <figcaption><strong>the plan</strong>Each step, what it does and how long it takes. Nothing has changed yet.</figcaption>
-        </figure>
-        <figure class="shot rise" style="--d: 100ms">
-          <a href="img/results.png" aria-label="Open the result screenshot full size"><div class="frame"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/results.png" width="2360" height="1560" loading="lazy" alt="Health report results: one problem in red, one thing to look at in amber, and seven checks passed in green, each explained in a sentence."></div></a>
-          <figcaption><strong>the result</strong>Green is fine, amber is worth a look, red needs fixing. Every line says why.</figcaption>
-        </figure>
-        <figure class="shot rise" style="--d: 200ms">
-          <a href="img/guide.png" aria-label="Open the guide screenshot full size"><div class="frame"><div class="bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="img/guide.png" width="2360" height="1560" loading="lazy" alt="A MendKit guide: numbered steps you can tick off, each with what you will see and a warning before the step that erases the USB stick."></div></a>
-          <figcaption><strong>the guide</strong>Step-by-step help for every job and every tool, inside the app.</figcaption>
-        </figure>
+      <div class="cyl-view wrap">
+        <div class="panels" id="panels">
+          <figure class="panel"><img src="img/ring-preview.webp" width="1180" height="780" loading="lazy" alt="A preview of the Health report: nine steps listed in order, each with what it does and how long it takes, and a Start button."><figcaption><strong>the plan</strong>Each step, what it does and how long it takes. Nothing has changed yet.</figcaption></figure>
+          <figure class="panel"><img src="img/ring-results.webp" width="1180" height="780" loading="lazy" alt="Health report results: one problem in red, one thing to look at in amber, and seven checks passed in green, each explained in a sentence."><figcaption><strong>the result</strong>Green is fine, amber is worth a look, red needs fixing. Every line says why.</figcaption></figure>
+          <figure class="panel"><img src="img/ring-guide.webp" width="1180" height="780" loading="lazy" alt="A MendKit guide: numbered steps you can tick off, each with what you will see and a warning before the step that erases the USB stick."><figcaption><strong>the guide</strong>Step-by-step help for every job and every tool, inside the app.</figcaption></figure>
+          <figure class="panel"><img src="img/ring-dashboard.webp" width="1180" height="780" loading="lazy" alt="The MendKit dashboard: the computer's name, system, processor, memory and free space, a Fix my computer button, and a grid of everyday problems to pick from."><figcaption><strong>the dashboard</strong>The computer at a glance, a one-click service, and the problem list.</figcaption></figure>
+          <figure class="panel"><img src="img/ring-hardware.webp" width="1180" height="780" loading="lazy" alt="The hardware tests: keyboard, screen, speakers, microphone, camera, USB ports and a processor stress test, with a keyboard where tested keys turn green."><figcaption><strong>the hardware tests</strong>Press every key, play each speaker, check each port. Tested keys turn green.</figcaption></figure>
+        </div>
+      </div>
+      <div class="wrap cyl-cap" aria-hidden="true">
+        <div class="txt" id="cylTxt"><strong id="cylName">the plan</strong><span id="cylText">Each step, what it does and how long it takes. Nothing has changed yet.</span></div>
+        <div class="bar"><i id="cylBar"></i></div>
       </div>
     </div>
   </section>
@@ -492,7 +587,14 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 40px; overflow: hidd
   <section id="guides" aria-labelledby="guidesTitle" style="padding-top: 0">
     <div class="wrap guides">
       <div>
-        <span class="big-num" data-countup><span data-count="guides">112</span></span>
+        <div class="orbit" id="orbit">
+          <div class="sys">
+            <svg class="o1" viewBox="0 0 400 400" aria-hidden="true"><path id="op1" d="M200,200 m-176,0 a176,176 0 1,1 352,0 a176,176 0 1,1 -352,0" fill="none"/><text textLength="1100" lengthAdjust="spacing"><textPath href="#op1">what to click ✦ what you will see ✦ where to be careful ✦ print it for the bench ✦</textPath></text></svg>
+            <svg class="o2" viewBox="0 0 400 400" aria-hidden="true"><path id="op2" d="M200,200 m-176,0 a176,176 0 1,1 352,0 a176,176 0 1,1 -352,0" fill="none"/><text textLength="1100" lengthAdjust="spacing"><textPath href="#op2">a copy button for anything to type ✦ worked examples ✦</textPath></text></svg>
+            <svg class="o3" viewBox="0 0 400 400" aria-hidden="true"><path id="op3" d="M200,200 m-176,0 a176,176 0 1,1 352,0 a176,176 0 1,1 -352,0" fill="none"/><text textLength="1100" lengthAdjust="spacing"><textPath href="#op3">opens the right screen ✦ plain language ✦ every tool ✦</textPath></text></svg>
+            <span class="big-num" data-countup><span data-count="guides">112</span></span>
+          </div>
+        </div>
         <h2 id="guidesTitle" class="split" style="font-size: clamp(2.1rem, 4.4vw, 3.6rem)">guides, written for people who do not fix computers.</h2>
         <p class="lead rise" style="margin-top: 18px">Every guide says what to click, what you will see next, and where to be careful, with worked examples and a Copy button for anything to type. They open inside MendKit, go straight to the right screen or tool, and print for the bench.</p>
         <ul class="groups rise" id="groups">
@@ -663,15 +765,87 @@ for (const h of document.querySelectorAll('.split')) {
   wrapWords(h);
   for (const w of h.querySelectorAll('.w')) w.setAttribute('aria-hidden', 'true');
 }
+// ---------- the opening count (first visit of a session): a quick check-up, then a wipe up to the page ----------
+const introOn = document.documentElement.classList.contains('intro');
+const afterIntro = (fn) => (introOn ? addEventListener('mk-intro-done', fn, { once: true }) : fn());
+if (introOn) {
+  const box = document.getElementById('intro'), num = document.getElementById('introCount');
+  const meter = document.getElementById('introMeter'), line = document.getElementById('introLine');
+  const says = [[0, 'Checking the drive'], [34, 'Repairing system files'], [68, 'Writing the report'], [100, 'All clear']];
+  const t0 = performance.now(), dur = 1250;
+  const go = (now) => {
+    const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    const n = Math.round(e * 100);
+    num.textContent = String(n).padStart(3, '0');
+    meter.style.width = n + '%';
+    for (const [at, s] of says) if (n >= at && line.textContent !== s) line.textContent = s;
+    if (k < 1) { requestAnimationFrame(go); return; }
+    num.classList.add('done');
+    setTimeout(() => {
+      box.classList.add('out');
+      dispatchEvent(new Event('mk-intro-done'));
+      setTimeout(() => document.documentElement.classList.remove('intro'), 1000);
+    }, 360);
+  };
+  requestAnimationFrame(go);
+}
+
 const seen = new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target); }
 }, { rootMargin: '0px 0px -8% 0px', threshold: 0.12 });
-for (const el of document.querySelectorAll('.split, .rise')) seen.observe(el);
+const heroBits = [...document.querySelectorAll('.hero .split, .hero .rise')];
+for (const el of document.querySelectorAll('.split, .rise')) if (!heroBits.includes(el)) seen.observe(el);
+// The headline rises as the opening count wipes away (or straight away on later visits).
+afterIntro(() => setTimeout(() => heroBits.forEach((el) => el.classList.add('in')), introOn ? 180 : 0));
 
 // ---------- the header turns solid once the page scrolls ----------
 const header = document.getElementById('top');
 const onScrollTop = () => header.classList.toggle('solid', window.scrollY > 40);
 addEventListener('scroll', onScrollTop, { passive: true }); onScrollTop();
+
+// ---------- the dock rises once the hero is passed; its marker slides to the section on screen ----------
+(() => {
+  const dock = document.getElementById('dock'), knob = dock.querySelector('.knob');
+  const links = [...dock.querySelectorAll('a')];
+  const hero = document.querySelector('.hero');
+  const onScroll = () => dock.classList.toggle('show', scrollY > hero.offsetHeight * 0.55);
+  addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  const place = () => {
+    const a = links.find((l) => l.getAttribute('aria-current') === 'true' && l.offsetParent);
+    if (!a) { knob.classList.remove('on'); return; }
+    knob.style.left = a.offsetLeft + 'px'; knob.style.width = a.offsetWidth + 'px'; knob.classList.add('on');
+  };
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      for (const l of links) {
+        if (l.getAttribute('href') === '#' + e.target.id) l.setAttribute('aria-current', 'true');
+        else l.removeAttribute('aria-current');
+      }
+      place();
+    }
+  }, { rootMargin: '-48% 0px -48% 0px' });
+  for (const l of links) { const s = document.querySelector(l.getAttribute('href')); if (s) io.observe(s); }
+  addEventListener('resize', place);
+  if (document.fonts) document.fonts.ready.then(place);
+})();
+
+// ---------- the hero parts as the page scrolls away ----------
+if (!reduce) {
+  const hero = document.querySelector('.hero'), l1 = hero.querySelector('.l1'), l2 = hero.querySelector('.l2');
+  const foot = hero.querySelector('.hero-foot'), field = document.getElementById('field');
+  let ticking = false;
+  const part = () => {
+    ticking = false;
+    const k = Math.min(1, Math.max(0, scrollY / hero.offsetHeight));
+    l1.style.transform = k ? `translateX(${(-k * 14).toFixed(2)}vw)` : '';
+    l2.style.transform = k ? `translateX(${(k * 10).toFixed(2)}vw)` : '';
+    foot.style.opacity = k ? String(Math.max(0, 1 - k * 1.7)) : '';
+    field.style.opacity = k ? String(1 - k * 0.75) : '';
+  };
+  addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(part); } }, { passive: true });
+  part();
+}
 
 // ---------- hero: a field of faults that mends where the pointer passes ----------
 (() => {
@@ -909,16 +1083,6 @@ if (finePointer && !reduce) {
     });
     m.addEventListener('pointerleave', () => { m.style.transition = 'transform .6s cubic-bezier(.2,.8,.2,1)'; m.style.transform = ''; setTimeout(() => (m.style.transition = ''), 600); });
   }
-  // Screenshots tilt with the pointer.
-  for (const s of document.querySelectorAll('.shot')) {
-    const f = s.querySelector('.frame');
-    s.addEventListener('pointermove', (e) => {
-      const r = f.getBoundingClientRect();
-      const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
-      f.style.transform = `rotateY(${x * 10}deg) rotateX(${-y * 8}deg) translateZ(0)`;
-    });
-    s.addEventListener('pointerleave', () => { f.style.transform = ''; });
-  }
   // Cards lit where the pointer is.
   for (const c of document.querySelectorAll('.lit')) {
     c.addEventListener('pointermove', (e) => {
@@ -955,6 +1119,91 @@ if (finePointer && !reduce) {
     mock.dataset.mode = on ? 'tech' : 'simple';
     text.innerHTML = copy[on ? 'tech' : 'simple'];
   });
+})();
+
+// ---------- screens: a cylinder of screenshots, turned by scrolling and tilted by the pointer ----------
+(() => {
+  if (!document.documentElement.classList.contains('motion')) return;
+  const sec = document.getElementById('screens'), wrap = document.getElementById('panels');
+  const stage = sec.querySelector('.cyl-stage');
+  const originals = [...wrap.children];
+  const caps = originals.map((f) => {
+    const fc = f.querySelector('figcaption'), s = fc.querySelector('strong').textContent;
+    return [s, fc.textContent.slice(s.length).trim()];
+  });
+  const N = 10, step = 360 / N;
+  for (let i = originals.length; i < N; i++) {
+    const c = originals[i % originals.length].cloneNode(true);
+    c.setAttribute('aria-hidden', 'true');
+    c.querySelector('img').alt = '';
+    c.querySelector('figcaption').remove();
+    wrap.append(c);
+  }
+  const panels = [...wrap.children];
+  panels.forEach((p, i) => {
+    const img = p.querySelector('img');
+    img.loading = 'eager'; // panels turned away from the viewer would otherwise never load
+    const back = document.createElement('span'); back.className = 'back'; back.style.backgroundImage = `url("${img.getAttribute('src')}")`;
+    const shade = document.createElement('i'); shade.className = 'shade';
+    p.append(back, shade);
+    p.dataset.k = i % originals.length;
+  });
+  let R = 0;
+  const layout = () => {
+    const w = wrap.offsetWidth;
+    R = Math.round((w / 2) / Math.tan(Math.PI / N) + w * 0.07);
+    panels.forEach((p, i) => { p.style.transform = `rotateY(${i * step}deg) translateZ(${R}px)`; });
+  };
+  layout(); addEventListener('resize', layout);
+
+  const name = document.getElementById('cylName'), text = document.getElementById('cylText');
+  const txt = document.getElementById('cylTxt'), bar = document.getElementById('cylBar');
+  let capTimer = 0;
+  const showCap = (k, now) => {
+    clearTimeout(capTimer);
+    const put = () => { name.textContent = caps[k][0]; text.textContent = caps[k][1]; txt.classList.remove('swap'); };
+    if (now) return put();
+    txt.classList.add('swap'); capTimer = setTimeout(put, 240);
+  };
+  let ang = 0, tilt = -7, tTilt = -7, side = 0, tSide = 0, drift = 0, front = -1, running = false, raf = 0, last = performance.now();
+  const progress = () => {
+    const span = sec.offsetHeight - innerHeight;
+    return span > 0 ? Math.min(1, Math.max(0, -sec.getBoundingClientRect().top / span)) : 0;
+  };
+  const frame = (now) => {
+    const dt = Math.min(64, now - last) / 1000; last = now;
+    drift += dt * 3.5; // a slow turn of its own, so it is never quite still
+    const p = progress();
+    ang += (-(p * step * originals.length) - drift - ang) * 0.085;
+    tilt += (tTilt - tilt) * 0.07; side += (tSide - side) * 0.07;
+    const a = ang + side;
+    wrap.style.transform = `translateZ(${-R}px) rotateX(${tilt.toFixed(2)}deg) rotateY(${a.toFixed(2)}deg)`;
+    let best = 0, bestCos = -2;
+    for (let i = 0; i < N; i++) {
+      const c = Math.cos(((i * step + a) * Math.PI) / 180);
+      panels[i].lastChild.style.opacity = ((1 - c) * 0.4).toFixed(3);
+      if (c > bestCos) { bestCos = c; best = i; }
+    }
+    if (best !== front) {
+      const k = +panels[best].dataset.k;
+      if (front < 0) showCap(k, true); else if (+panels[front].dataset.k !== k) showCap(k);
+      if (front >= 0) panels[front].classList.remove('front');
+      panels[best].classList.add('front');
+      front = best;
+    }
+    bar.style.transform = `scaleX(${p.toFixed(3)})`;
+    if (running) raf = requestAnimationFrame(frame);
+  };
+  if (finePointer) {
+    stage.addEventListener('pointermove', (e) => { tTilt = -7 + (e.clientY / innerHeight - 0.5) * 10; tSide = (e.clientX / innerWidth - 0.5) * 22; });
+    stage.addEventListener('pointerleave', () => { tTilt = -7; tSide = 0; });
+  }
+  new IntersectionObserver(([e]) => {
+    running = e.isIntersecting;
+    cancelAnimationFrame(raf);
+    if (running) { last = performance.now(); raf = requestAnimationFrame(frame); }
+  }, { rootMargin: '15% 0px' }).observe(sec);
+  frame(performance.now());
 })();
 
 // ---------- guide groups from the app's own guide list; numbers count up when seen ----------
