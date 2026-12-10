@@ -98,7 +98,7 @@ export function shownChecks(checks: EncCheck[], on = BITLOCKER_ACTIONS_ON): EncC
       ? `To add one, open Terminal as administrator and type: manage-bde -protectors -add ${c.mount ?? 'C:'} -RecoveryPassword. Then save it with Back up your recovery key in Windows' BitLocker settings.`
       : held.includes('resume')
         ? 'Resume it in Windows\' BitLocker settings (Resume protection), or restart once if it was paused for one restart.'
-        : `In Windows' BitLocker settings, Back up your recovery key saves or prints it${held.includes('suspend') ? ', and Suspend protection pauses it before a firmware update (it resumes after a restart)' : ''}.`;
+        : `In Windows' BitLocker settings, Back up your recovery key saves or prints it${held.includes('suspend') ? ', and Suspend protection pauses it before a firmware update. Check here afterwards that protection is back on' : ''}.`;
     return { ...c, message: `${message} ${how}`, actions: [...c.actions.filter((a) => !held.includes(a)), 'open-bitlocker'] };
   });
 }
