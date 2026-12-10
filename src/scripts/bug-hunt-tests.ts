@@ -107,15 +107,17 @@ async function testRootShellStops(tmp: string): Promise<void> {
     const r = await eng.runCommand('tree', { elevated: false });
     const started = fs.readFileSync(pids, 'utf8').split(/\s+/).filter(Boolean).map(Number);
     let alive: number[] = [];
+    // A stopped program whose parent has gone can stay a zombie for ever in a container whose first process does
+    // not collect them (GitHub's run "tail -f /dev/null"): it has ended, so it counts as stopped.
+    const running = (p: number) => {
+      try {
+        return !/^Z/.test(fs.readFileSync(`/proc/${p}/stat`, 'utf8').replace(/^.*\) /s, ''));
+      } catch {
+        return false;
+      }
+    };
     for (let i = 0; i < 15; i++) {
-      alive = started.filter((p) => {
-        try {
-          process.kill(p, 0);
-          return true;
-        } catch {
-          return false;
-        }
-      });
+      alive = started.filter(running);
       if (!alive.length) break;
       await sleep(1000);
     }
