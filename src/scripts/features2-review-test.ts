@@ -8,6 +8,9 @@ import * as path from 'path';
 import { Engine } from '../engine/runner';
 import { Catalog, CommandDef } from '../engine/types';
 import * as H from '../engine/hijack';
+import * as E from '../engine/encryption';
+import * as B from '../engine/newbuild';
+import { WIN_BUILD } from '../main/newbuildprobe';
 import { hostsFolderFact, macDhcp, nmDhcp, WIN_HIJACK } from '../main/hijackprobe';
 
 const must = (cond: unknown, msg: string) => {
@@ -201,6 +204,48 @@ function journal(lists: H.HijackLists, tmp: string): void {
   must(H.readUndoJournal(jf, ctx).length === 1 && !fs.existsSync(`${jf}.writing`), 'the journal kept a tampered record, or left its temporary file');
 }
 
+/** E1-E4: where the key may be saved, the added key's ID, removing it by ID, btrfs on LUKS. */
+function encryption(): void {
+  must(E.saveKeyRefusal('C:', 'C:\\', null) && E.saveKeyRefusal('c:', 'C:\\', null), 'the key could be saved on the drive it unlocks');
+  must(E.saveKeyRefusal('C:', 'D:\\', { encrypted: true, autoUnlock: true, system: false }), 'the key could be saved on a drive that only unlocks once C: is open');
+  must(E.saveKeyRefusal('D:', 'C:\\', { encrypted: true, autoUnlock: false, system: true }), 'a data drive key could be saved on the encrypted Windows drive');
+  must(!E.saveKeyRefusal('C:', 'E:\\', { encrypted: true, autoUnlock: false, system: false }) && !E.saveKeyRefusal('C:', 'E:\\', null) && !E.saveKeyRefusal('C:', '\\\\nas\\share\\', null), 'a USB stick or a network folder was refused');
+  const w = E.keyIdWatcher();
+  w.feed('...\r\nNEW_KEY_ID: {1234ABCD-00');
+  w.feed('00-0000-0000-000000000000}\r\n');
+  must(w.id() === '{1234ABCD-0000-0000-0000-000000000000}', 'the added key ID is lost when its line arrives in two pieces');
+  const rm = E.removeAddedKeyCommand('E:', '{12345678-1234-1234-1234-123456789ABC}').args.join(' ');
+  must(/Get-BitLockerVolume -ErrorAction Stop \| Where-Object/.test(rm) && /KEY_DRIVE_MISSING'; exit 3/.test(rm) && /-MountPoint \$v\.MountPoint/.test(rm) && /'RecoveryPassword'/.test(rm), 'removing the added key looks only at the drive letter it had, or could remove another kind of protector');
+  const ls = JSON.stringify({ blockdevices: [{ name: 'nvme0n1p3', path: '/dev/nvme0n1p3', type: 'part', fstype: 'crypto_LUKS', children: [{ name: 'luks-1', path: '/dev/mapper/luks-1', type: 'crypt', fstype: 'btrfs', mountpoints: ['/home', '/'] }] }] });
+  must(E.luksFromLsblk(ls)[0].mount === '/', 'a btrfs system drive on LUKS was not recognised');
+  const probe = fs.readFileSync(path.join(__dirname, '..', 'main', 'encryptionprobe.js'), 'utf8');
+  must(/MOUNTPOINTS/.test(probe), 'the probe asks lsblk for one mount point only');
+}
+
+/** N1-N6: Intel DDR5 channel names, wired links only, Linux driver wording, chassis over battery, built-in GPUs. */
+function newBuild(): void {
+  const stick = (slot: string, bank = 'BANK 0'): B.MemoryStick => ({ slot, bank, sizeGb: 16, speed: 4800, configured: 6000, part: 'CMK32GX5M2B6000C30', maker: 'Corsair' });
+  const facts = (memory: B.MemoryStick[], o: Partial<B.BuildFacts> = {}): B.BuildFacts => ({ platform: 'win32', laptop: false, memory, slots: 4, gpus: [], disks: [], devices: [], firmware: null, secureBoot: null, tpm: null, virtualization: null, activated: null, links: [], ...o });
+  const ch = (m: B.MemoryStick[]) => B.buildChecks(facts(m)).find((c) => c.id === 'memory-channels');
+  must(ch([stick('Controller0-ChannelA-DIMM1'), stick('Controller1-ChannelA-DIMM1')])?.level !== 'attention', 'two DDR5 sticks on an Intel board, correctly in A2 and B2, are called single channel');
+  must(ch([stick('Controller0-ChannelA-DIMM0'), stick('Controller0-ChannelA-DIMM1')])?.level === 'attention', 'two DDR5 sticks on one Intel memory controller are not flagged');
+  must(ch([stick('DIMM 1', 'P0 CHANNEL A'), stick('DIMM 1', 'P0 CHANNEL B')])?.level !== 'attention' && B.channelOf('DIMM_A2') === 'A', 'AMD and older channel names broke');
+  must(/NdisPhysicalMedium -eq 14/.test(WIN_BUILD) && !/NdisPhysicalMedium -ne 9/.test(WIN_BUILD), 'Bluetooth, mobile broadband or VPN adapters are judged as wired links');
+  const lin = B.buildChecks(facts([], { platform: 'linux', gpus: [{ name: 'NVIDIA GA104', driver: '', vendor: '', error: 0, active: null, basic: true }] })).find((c) => c.id === 'graphics-driver');
+  must(lin && !/Windows/.test(lin.message), 'the Linux graphics driver message talks about Windows');
+  must(!B.isPortable([3], true) && B.isPortable([10], false) && B.isPortable([], true) && !B.isPortable([], false), 'a desktop with a UPS is treated as a laptop');
+  must(B.GPU_VENDOR('Intel(R) Arc(TM) Graphics', 'Intel Corporation') === 'intel' && B.GPU_VENDOR('Intel(R) Arc(TM) A770 Graphics', 'Intel Corporation') === 'intel-arc' && B.GPU_VENDOR('AMD Radeon 780M Graphics', 'Advanced Micro Devices, Inc.') === 'amd-igpu' && B.GPU_VENDOR('AMD Radeon RX 7800 XT', 'Advanced Micro Devices, Inc.') === 'amd', 'built-in and separate graphics told apart wrongly');
+  must(/UEFISecureBootEnabled/.test(WIN_BUILD) && /PNPClass='SecurityDevices'/.test(WIN_BUILD), 'Secure Boot and the TPM are not read without administrator rights');
+}
+
+/** G1-G3: the phone guides warn before steps that delete for good, and give only Google's own way past FRP. */
+function guides(root: string): void {
+  const g = new Map<string, string>((JSON.parse(fs.readFileSync(path.join(root, 'definitions', 'guides.json'), 'utf8')) as { id: string }[]).map((x) => [x.id, JSON.stringify(x)]));
+  must(/Storage saver[^"]*deletes the originals/.test(g.get('phone-storage')!), 'Free up space in Google Photos has no warning about Storage saver backups');
+  must(/Keep Messages[^"]*deletes every older message/.test(g.get('phone-storage')!), 'Keep Messages is suggested without saying it deletes older messages');
+  must(!/24 hours|Your devices/.test(g.get('phone-reset')!), 'the reset guide gives a way past factory reset protection Google does not document');
+}
+
 export async function features2ReviewTests(root: string): Promise<void> {
   const lists = H.loadHijackLists(path.join(root, 'definitions'));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-f2r-'));
@@ -216,7 +261,10 @@ export async function features2ReviewTests(root: string): Promise<void> {
     await staleHosts(lists, tmp, runOne);
     await stillAsScanned(tmp, runOne);
     journal(lists, tmp);
-    console.log('features2 review: Userinit on any drive, registry types kept, all-or-nothing registry fixes, default ticks, static DNS left alone, stale scans refused, undo checks, journal validated OK');
+    encryption();
+    newBuild();
+    guides(root);
+    console.log('features2 review: Userinit on any drive, registry types kept, all-or-nothing registry fixes, default ticks, static DNS left alone, stale scans refused, undo checks, journal validated; recovery key saved only where it can be read, added key found by ID; DDR5 channels, wired links, built-in graphics and chassis judged; phone guides warn before deleting OK');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

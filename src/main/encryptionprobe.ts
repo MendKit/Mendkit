@@ -38,6 +38,14 @@ export async function windowsRecoveryKeys(mount: string): Promise<{ id: string; 
   return list(r).map((k: any) => ({ id: String(k.id), password: String(k.password) })).filter((k) => /^\d{6}(-\d{6}){7}$/.test(k.password));
 }
 
+/** Whether a drive is BitLocker-encrypted, unlocks by itself, or is the Windows drive (administrator only). */
+export async function windowsDriveEncryption(letter: string): Promise<{ encrypted: boolean; autoUnlock: boolean; system: boolean } | null> {
+  if (!isMount(letter)) return null;
+  const r = await powershellScript(`$v = Get-BitLockerVolume -MountPoint '${letter}' -ErrorAction Stop; @{ status = [string]$v.VolumeStatus; auto = [bool]$v.AutoUnlockEnabled; type = [string]$v.VolumeType } | ConvertTo-Json -Compress`, 60000);
+  if (!r) return null;
+  return { encrypted: !/FullyDecrypted/i.test(String(r.status ?? 'FullyDecrypted')), autoUnlock: !!r.auto, system: /OperatingSystem/i.test(String(r.type ?? '')) };
+}
+
 export async function readEncryptionFacts(opts: { elevated: boolean }): Promise<EncryptionFacts> {
   const platform = process.platform as EncryptionFacts['platform'];
   const f: EncryptionFacts = { platform, elevated: opts.elevated };
@@ -60,7 +68,10 @@ export async function readEncryptionFacts(opts: { elevated: boolean }): Promise<
     const bridge = (await run('/usr/sbin/system_profiler', ['SPiBridgeDataType'], 60000)).out;
     f.mac = { ...fv, recovery: users.code === 0 ? cryptoUserTypes(users.out) : null, activationLock: lock ? /enabled/i.test(lock[1]) : null, appleSilicon: process.arch === 'arm64' || /Apple M\d/.test(hw), t2: /T2/.test(bridge) };
   } else {
-    let ls = await run('lsblk', ['-J', '-o', 'NAME,PATH,TYPE,FSTYPE,MOUNTPOINT,SIZE']);
+    // MOUNTPOINTS lists every place a device is mounted (btrfs subvolumes: / and /home from one device);
+    // older lsblk only knows MOUNTPOINT.
+    let ls = await run('lsblk', ['-J', '-o', 'NAME,PATH,TYPE,FSTYPE,MOUNTPOINTS,SIZE']);
+    if (ls.code !== 0) ls = await run('lsblk', ['-J', '-o', 'NAME,PATH,TYPE,FSTYPE,MOUNTPOINT,SIZE']);
     if (ls.code !== 0) ls = await run('lsblk', ['-J', '-o', 'NAME,TYPE,FSTYPE,MOUNTPOINT,SIZE']);
     let crypttab = '';
     try {
