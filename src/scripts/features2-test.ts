@@ -14,7 +14,7 @@ import { dangerProblems, loadAllowlist } from '../engine/safety';
 import * as H from '../engine/hijack';
 import * as E from '../engine/encryption';
 import * as B from '../engine/newbuild';
-import { desktopLauncher, iniValue, nmFields, parseNetworksetup, trustSettingNames, winHttpFact, winProxyFact } from '../main/hijackprobe';
+import { desktopLauncher, iniValue, nmFields, parseNetworksetup, psList, trustSettingNames, winHttpFact, winProxyFact } from '../main/hijackprobe';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`features2: ${msg}`);
@@ -177,6 +177,8 @@ function hijackJudgements(lists: H.HijackLists): void {
   must(trustSettingNames('Number of trusted certs = 2\nCert 0: mitmproxy\n   Number of trust settings : 0\nCert 1: Home CA\n').join('|') === 'mitmproxy|Home CA', 'trust settings read wrong');
   must(iniValue('[Other]\nProxyType=9\n[Proxy Settings]\nProxyType=1\nhttpProxy=http://127.0.0.1 8080\n', 'Proxy Settings', 'ProxyType') === '1', 'kioslaverc read wrong');
   must(nmFields('Home\\:Wi-Fi:6f1c-uuid:802-11-wireless:wlp2s0').join('|') === 'Home:Wi-Fi|6f1c-uuid|802-11-wireless|wlp2s0', 'nmcli fields read wrong');
+  // Windows PowerShell 5.1 writes some arrays as {value, Count}, and one item without the array.
+  must(psList({ value: [{ hive: 'HKCU' }, { hive: 'HKLM' }], Count: 2 }).length === 2 && psList([1, 2]).length === 2 && psList({ a: 1 }).length === 1 && psList(null).length === 0 && psList({ value: 'x', Count: 1 }).length === 1, 'PowerShell lists not read');
 }
 
 async function hijackFixes(lists: H.HijackLists, tmp: string): Promise<void> {

@@ -68,7 +68,15 @@ $o.sshd = [string](Get-Service sshd -ErrorAction SilentlyContinue).Status
 $o | ConvertTo-Json -Depth 6 -Compress
 `;
 
-const list = (x: any): any[] => (Array.isArray(x) ? x : x === null || x === undefined ? [] : [x]);
+/**
+ * A list from PowerShell's JSON. Windows PowerShell 5.1 writes some arrays held in a hashtable as
+ * {"value": [...], "Count": n} instead of [...], and a single item as the item itself.
+ */
+export const psList = (x: any): any[] => (Array.isArray(x) ? x : x === null || x === undefined ? [] : typeof x === 'object' && Array.isArray(x.value) && 'Count' in x ? x.value : [x]);
+const list = psList;
+
+/** The raw answer of the Windows probe, for the real-machine checks to show when something is missed. */
+export const windowsHijackRaw = (): Promise<any> => powershellScript(WIN_HIJACK, 120000);
 const sshKeys = (text: string | null): string[] =>
   (text ?? '')
     .split(/\r?\n/)

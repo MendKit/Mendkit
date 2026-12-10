@@ -6,11 +6,12 @@ import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { BuildFacts, lspciDevices, memoryFromDmidecode, memoryFromUdev } from '../engine/newbuild';
+import { psList } from './hijackprobe';
 import { powershellScript } from './system';
 
 const run = (file: string, args: string[], timeout = 30000): Promise<{ code: number | null; out: string }> =>
   new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }, (e, out) => resolve({ code: e ? (typeof (e as any).code === 'number' ? (e as any).code : null) : 0, out: String(out ?? '') })));
-const list = (x: any): any[] => (Array.isArray(x) ? x : x === null || x === undefined ? [] : [x]);
+const list = psList;
 const read = (f: string): string | null => {
   try {
     return fs.readFileSync(f, 'utf8').trim();

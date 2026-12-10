@@ -18,7 +18,7 @@ import { Catalog, CommandDef } from '../engine/types';
 import * as H from '../engine/hijack';
 import { encryptionChecks } from '../engine/encryption';
 import { buildChecks } from '../engine/newbuild';
-import { readHijackFacts } from '../main/hijackprobe';
+import { readHijackFacts, windowsHijackRaw } from '../main/hijackprobe';
 import { readEncryptionFacts } from '../main/encryptionprobe';
 import { readBuildFacts } from '../main/newbuildprobe';
 
@@ -170,6 +170,8 @@ async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTr
       say(`planted: ${get(`$k = Get-Item -LiteralPath '${IS}'; $c = Get-Item -LiteralPath '${IS}\\Connections'; @{ e = $k.GetValue('ProxyEnable'); s = $k.GetValue('ProxyServer'); b = $(if ($c.GetValue('DefaultConnectionSettings')) { [Convert]::ToBase64String($c.GetValue('DefaultConnectionSettings')) } else { $null }) } | ConvertTo-Json -Compress`)}`);
       const facts = await readHijackFacts({ elevated: true, browsers: [] });
       say(`read: ${JSON.stringify(facts.proxies)}`);
+      const raw = await windowsHijackRaw();
+      say(`raw keys: ${Object.keys(raw ?? {}).join(', ')}; raw proxy: ${JSON.stringify(raw?.proxy).slice(0, 1500)}`);
       say(`proxy check: ${JSON.stringify(checks.find((c) => c.id === 'proxy'))}`);
     }
     await roundTrip('proxy for this account', f, () => now() === 0, () => now() === 1);
@@ -230,6 +232,10 @@ async function windowsRoundTrips(o: RealOptions, scan: Scan, find: Find, roundTr
     const r = ps(`Set-DnsClientServerAddress -InterfaceAlias '${alias}' -ServerAddresses @('1.1.1.1','8.8.8.8') -ErrorAction Stop`);
     if (r.status !== 0) throw new Error(`could not set DNS on ${alias}: ${r.stderr}`);
     const f = find(await scan(), (x) => x.id === `dns:${alias}`);
+    if (!f) {
+      const raw = await windowsHijackRaw();
+      say(`raw dns: ${JSON.stringify(raw?.dns).slice(0, 2000)}`);
+    }
     await roundTrip(`DNS on ${alias}`, f, () => staticDns() === '', () => /^1\.1\.1\.1[ ,]8\.8\.8\.8$/.test(staticDns()));
   } finally {
     ps(before4 ? `Set-DnsClientServerAddress -InterfaceAlias '${alias}' -ServerAddresses @(${before4.split(/[ ,]+/).map((x) => `'${x}'`).join(',')})` : `Set-DnsClientServerAddress -InterfaceAlias '${alias}' -ResetServerAddresses`);
