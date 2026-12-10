@@ -80,8 +80,8 @@ function paintToolbox(f, groups) {
     if (!risky.length) return start();
     confirmFirst(go, {
       title: `Run ${chosen.length} repair${chosen.length === 1 ? '' : 's'}? ${risky.length} of them change${risky.length === 1 ? 's' : ''} something`,
-      lines: [...risky.map((c) => `${c.name}: ${c.warn || 'changes settings on this computer.'}`), `MendKit saves a ${net} first. If it cannot be saved, nothing runs${override.checked ? ' (unless "Carry on" is ticked)' : ''}.`],
-      undo: `${risky.map((c) => c.undo).filter(Boolean).join(' ')} Or go back to the ${net} saved before the repairs.`,
+      lines: [...risky.map((c) => `${c.name}: ${c.warn || 'Changes settings on this computer.'}${c.undo ? (/^Cannot be undone/.test(c.undo) ? ` ${c.undo}` : ` To undo: ${c.undo}`) : ''}`), `MendKit saves a ${net} first. If it cannot be saved, nothing runs${override.checked ? ' (unless "Carry on" is ticked)' : ''}.`],
+      undo: `go back to the ${net} saved before the repairs, or use each repair's own undo above.`,
       yes: 'Yes, run them',
     }, start);
   };

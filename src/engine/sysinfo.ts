@@ -138,7 +138,8 @@ export function programsFromTabs(text: string, source: string): InstalledProgram
 export function programsFromMac(json: string): InstalledProgram[] {
   try {
     const list = JSON.parse(json).SPApplicationsDataType ?? [];
-    return list.map((a: any) => ({ name: String(a._name ?? ''), version: String(a.version ?? ''), publisher: String(a.obtained_from === 'apple' ? 'Apple' : a.signed_by?.[0] ?? ''), installed: String(a.lastModified ?? '').slice(0, 10), sizeMb: null, source: String(a.obtained_from ?? 'macOS') })).filter((p: InstalledProgram) => p.name);
+    const from: Record<string, string> = { apple: 'Apple', mac_app_store: 'Mac App Store', identified_developer: 'Identified developer', unknown: 'Unknown source' };
+    return list.map((a: any) => ({ name: String(a._name ?? ''), version: String(a.version ?? ''), publisher: String(a.obtained_from === 'apple' ? 'Apple' : a.signed_by?.[0] ?? '').replace(/^Developer ID Application: /, ''), installed: String(a.lastModified ?? '').slice(0, 10), sizeMb: null, source: from[a.obtained_from] ?? 'Other' })).filter((p: InstalledProgram) => p.name);
   } catch {
     return [];
   }

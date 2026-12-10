@@ -99,6 +99,7 @@ function debloat(defs: string): void {
     must(a.name && !/!/.test(a.name) && a.name.length < 60, `bloatware entry ${a.match} needs a plain name`);
     must(!lists.protected.some((p) => globMatch(p, a.match) || globMatch(a.match, p)), `bloatware entry ${a.match} overlaps a protected app`);
     must(!a.store || /^[0-9A-Z]{12}$/.test(a.store), `bloatware entry ${a.match} has a Store ID that is not 12 letters and digits: ${a.store}`);
+    must(!a.gone || (!a.store && /cannot be installed again/.test(a.note ?? '')), `bloatware entry ${a.match} is no longer offered by Microsoft, so it needs no Store ID and a note saying it cannot be installed again`);
     must(safeName(a.match.replace(/\*/g, 'x')), `bloatware entry ${a.match} has characters that cannot be used safely`);
     if (!a.match.includes('*')) {
       const cmd = removeCommand({ name: a.match, title: a.name }, lists, true);
@@ -108,6 +109,9 @@ function debloat(defs: string): void {
       must(!d.length, `${a.match}: ${d.join('; ')}`);
     }
   }
+  const paint3d = removeCommand({ name: 'Microsoft.MSPaint', title: 'Paint 3D' }, lists, false);
+  must(/^Cannot be undone/.test(paint3d.safety?.undo ?? ''), 'removing an app Microsoft no longer offers must say it cannot be undone');
+  must(/cannot be installed again: Microsoft no longer offers/.test(fs.readFileSync(path.join(defs, '..', 'renderer', 'debloat.js'), 'utf8')), 'the removal question must name apps that cannot be installed again');
   const ticked = lists.apps.filter((a) => a.junk).map((a) => a.match);
   for (const keep of ['Microsoft.WindowsCalculator', 'Microsoft.WindowsCamera', 'Microsoft.WindowsAlarms', 'Microsoft.MicrosoftOfficeHub', 'Microsoft.OutlookForWindows', 'Microsoft.YourPhone', 'MicrosoftCorporationII.QuickAssist', 'MSTeams', 'MicrosoftTeams', 'Facebook.Facebook', 'BytedanceU.TikTok', 'Disney.37853FC22B2CE', 'SpotifyAB.SpotifyMusic', '5319275A.WhatsAppDesktop'])
     must(!ticked.some((m) => globMatch(m, keep)), `${keep} is useful to many people (or installed on purpose) and must not be ticked by default`);
@@ -202,7 +206,7 @@ function sysinfo(): void {
   must(toCsv([['-1+2', '@x', 'plain']]).includes("'-1+2,'@x,plain"), 'cells that start like a formula must be made plain text');
   must(programsFromTabs('bash\t5.2\nzlib1g\t1.2\n\n', 'apt').length === 2, 'package lists must be read line by line');
   const mac = programsFromMac(JSON.stringify({ SPApplicationsDataType: [{ _name: 'Safari', version: '17.1', obtained_from: 'apple', lastModified: '2024-01-02T03:04:05Z' }, { _name: 'Zoom', version: '5', obtained_from: 'identified_developer', signed_by: ['Developer ID Application: Zoom'] }] }));
-  must(mac.length === 2 && mac[0].publisher === 'Apple' && mac[0].installed === '2024-01-02', `the Mac app list was read wrong: ${JSON.stringify(mac)}`);
+  must(mac.length === 2 && mac[0].publisher === 'Apple' && mac[0].installed === '2024-01-02' && mac[0].source === 'Apple' && mac[1].publisher === 'Zoom' && mac[1].source === 'Identified developer', `the Mac app list was read wrong: ${JSON.stringify(mac)}`);
   must(programsFromMac('not json').length === 0, 'a broken Mac app list must give an empty list');
   const txt = specsText('PC-1', [{ title: 'Processor', rows: [{ k: 'Model', v: 'Intel' }, { k: 'Cores', v: '4' }] }], new Date());
   must(txt.includes('Processor\r\n---------\r\nModel  Intel\r\nCores  4'), `the specs file is laid out wrong: ${txt}`);
@@ -258,7 +262,7 @@ export async function winsuiteTests(root: string): Promise<void> {
     await tweaks(defs, tmp);
     console.log('windows suite: every tweak on and off leaves the registry exactly as it was; no security or update service touched OK');
     debloat(defs);
-    console.log('windows suite: app removal never offers the Store, App Installer, Edge, security or system apps, and every removal can be undone OK');
+    console.log('windows suite: app removal never offers the Store, App Installer, Edge, security or system apps; removals can be undone, and apps Microsoft retired say they cannot OK');
     sysinfo();
     console.log('windows suite: product keys, activation, Wi-Fi profiles, installed software and specs files read and written correctly OK');
     toolbox(root, defs);

@@ -1,5 +1,5 @@
 {
- "note": "Preinstalled apps the Remove preinstalled apps screen offers (src/engine/debloat.ts). Only apps matched here are ever shown; anything matching protected is never shown or removed, nor is any app Windows marks as part of the system. match is the package name, with * for any text. junk apps are ticked for the technician. store is the Microsoft Store product ID used to reinstall the app.",
+ "note": "Preinstalled apps the Remove preinstalled apps screen offers (src/engine/debloat.ts). Only apps matched here are ever shown; anything matching protected is never shown or removed, nor is any app Windows marks as part of the system. match is the package name, with * for any text. junk apps are ticked for the technician. store is the Microsoft Store product ID used to reinstall the app. gone marks apps Microsoft no longer offers: the screen says they cannot be installed again. Every store ID is looked up in the Store by CI (winsuite-real).",
  "protected": [
   "Microsoft.WindowsStore",
   "Microsoft.StorePurchaseApp",
@@ -104,13 +104,15 @@
    "match": "Microsoft.Microsoft3DViewer",
    "name": "3D Viewer",
    "junk": true,
-   "store": "9NBLGGH42THS"
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
   },
   {
    "match": "Microsoft.MSPaint",
    "name": "Paint 3D",
    "junk": true,
-   "store": "9NBLGGH5FV99"
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
   },
   {
    "match": "Microsoft.Print3D",
@@ -141,7 +143,8 @@
    "match": "Microsoft.SkypeApp",
    "name": "Skype",
    "junk": true,
-   "store": "9WZDNCRFJ364"
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
   },
   {
    "match": "Microsoft.PowerAutomateDesktop",
@@ -153,7 +156,8 @@
    "match": "Microsoft.549981C3F5F10",
    "name": "Cortana",
    "junk": true,
-   "store": "9NFFX4SZZ23L"
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
   },
   {
    "match": "Microsoft.Windows.DevHome",
@@ -349,14 +353,14 @@
   {
    "match": "Microsoft.MicrosoftSolitaireCollection",
    "name": "Solitaire",
-   "junk": false,
-   "store": "9WZDNCRFHWD2"
+   "junk": false
   },
   {
    "match": "Microsoft.WindowsMaps",
    "name": "Maps",
    "junk": false,
-   "store": "9WZDNCRDTBVB"
+   "gone": true,
+   "note": "Microsoft no longer offers this app, so once removed it cannot be installed again."
   },
   {
    "match": "Microsoft.YourPhone",

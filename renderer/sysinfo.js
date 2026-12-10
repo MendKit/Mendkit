@@ -5,7 +5,7 @@
 // written to the bottom panel, the log or the job history.
 
 async function showSysinfo() {
-  const f = macFrame('System information', 'Everything to write down before a reinstall or for the job card: the hardware, the Windows licence, saved Wi-Fi networks and their passwords, and the installed software. Changes nothing.');
+  const f = macFrame('System information', `Everything to write down before a reinstall or for the job card: the hardware, ${state.info.platform === 'win32' ? 'the Windows licence, ' : ''}saved Wi-Fi networks and their passwords, and the installed software. Changes nothing.`);
   const saveSpecs = el('button', { className: 'ghost', textContent: 'Save as a text file' });
   saveSpecs.onclick = async () => {
     try {
@@ -76,8 +76,8 @@ const specTable = (rows) => {
 /** Paints the screen (split from the reads so it can be checked with sample data). */
 function paintSysinfo(f, d) {
   f.holder.replaceChildren();
-  f.status.textContent = 'Passwords and the product key appear only when you click Show, and are never saved in MendKit\'s logs.';
   const win = d.platform === 'win32';
+  f.status.textContent = `${win ? 'Passwords and the product key appear' : 'Passwords appear'} only when you click Show, and are never saved in MendKit's logs.`;
 
   if (win && d.activation) {
     const a = d.activation;
@@ -159,4 +159,4 @@ function paintPrograms(box, p) {
   box.append(el('p', { textContent: `${p.count} programs and packages${parts.length > 1 ? ` (${parts.join(', ')})` : ''}. The spreadsheet lists each one with its version, publisher and install date, to check against after a reinstall.` }), el('div', { className: 'toolbar' }, save));
 }
 
-ALL_TOOLS.push(['System information', 'The hardware, the Windows licence and product key, saved Wi-Fi networks and their passwords, and a list of all installed software, to save before a reinstall or for the job card.', () => showSysinfo(), 'product key licence license activation serial wifi password network key specs inventory installed programs list export csv drivers backup']);
+ALL_TOOLS.push(['System information', 'The hardware, saved Wi-Fi networks and their passwords, a list of all installed software and, on Windows, the licence and product key: everything to save before a reinstall or for the job card.', () => showSysinfo(), 'product key licence license activation serial wifi password network key specs inventory installed programs list export csv drivers backup']);

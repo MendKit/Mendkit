@@ -43,7 +43,7 @@ export function registerDebloat(ctx: { engine: Engine }): void {
     const steps = pick.map((o) => removeCommand(o, lists, !!alsoNewAccounts && isElevated()));
     const s = await engine.runSteps('debloat-remove', `Remove ${pick.length} preinstalled app${pick.length === 1 ? '' : 's'}`, 'command', steps, { elevated: isElevated() });
     const done = pick.filter((_o, i) => s.steps.find((st) => st.command === steps[i].id)?.status === 'ok');
-    if (done.length) write([...read().filter((r) => !done.some((d) => d.name === r.name)), ...done.map((d) => ({ name: d.name, title: d.title, store: d.store, when: new Date().toISOString(), newAccounts: !!alsoNewAccounts && isElevated() }))]);
+    if (done.length) write([...read().filter((r) => !done.some((d) => d.name === r.name)), ...done.map((d) => ({ name: d.name, title: d.title, store: d.store, gone: d.gone, when: new Date().toISOString(), newAccounts: !!alsoNewAccounts && isElevated() }))]);
     last = last.filter((o) => !done.includes(o));
     return s;
   });
@@ -54,6 +54,7 @@ export function registerDebloat(ctx: { engine: Engine }): void {
     winOnly();
     const rec = read().find((r) => r.name === String(name));
     if (!rec) throw new Error('MendKit has no record of removing that app.');
+    if (rec.gone) throw new Error(`Microsoft no longer offers ${rec.title}, so it cannot be installed again.`);
     if (!rec.store) throw new Error(`${rec.title} is not in MendKit's Store list. Open the Microsoft Store, search for ${rec.title} and click Get.`);
     const s = await engine.runSteps('debloat-reinstall', `Install ${rec.title} again`, 'tool', [reinstallCommand(rec.title, rec.store)], { elevated: isElevated() });
     if (s.steps[0]?.status === 'ok') write(read().filter((r) => r.name !== rec.name));

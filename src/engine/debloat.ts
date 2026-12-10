@@ -17,6 +17,8 @@ export interface BloatApp {
   junk: boolean;
   store?: string;
   note?: string;
+  /** Microsoft no longer offers it: once removed it cannot be installed again. */
+  gone?: boolean;
 }
 export interface BloatLists {
   protected: string[];
@@ -52,6 +54,7 @@ export interface Offer {
   junk: boolean;
   store?: string;
   note?: string;
+  gone?: boolean;
   user: boolean;
   provisioned: boolean;
 }
@@ -68,7 +71,7 @@ export function offers(installed: InstalledPackage[], lists: BloatLists): Offer[
     if (!safeName(p.name) || isProtected(p.name, lists) || p.system || p.nonRemovable) continue;
     const app = lists.apps.find((a) => globMatch(a.match, p.name));
     if (!app) continue;
-    const o = byName.get(p.name) ?? { name: p.name, title: app.name, junk: app.junk, store: app.store, note: app.note, user: false, provisioned: false };
+    const o = byName.get(p.name) ?? { name: p.name, title: app.name, junk: app.junk, store: app.store, note: app.note, gone: app.gone, user: false, provisioned: false };
     o.user ||= p.user;
     o.provisioned ||= p.provisioned;
     byName.set(p.name, o);
@@ -84,6 +87,7 @@ const ps = (script: string): Pick<CommandDef, 'exec' | 'args'> => ({ exec: 'powe
  */
 export function removeCommand(o: Pick<Offer, 'name' | 'title'>, lists: BloatLists, alsoNewAccounts: boolean): CommandDef {
   if (!safeName(o.name) || isProtected(o.name, lists) || !lists.apps.some((a) => globMatch(a.match, o.name))) throw new Error(`"${o.title}" cannot be removed by MendKit`);
+  const gone = lists.apps.find((a) => globMatch(a.match, o.name))?.gone;
   const user = `$p = @(Get-AppxPackage -Name '${o.name}'); foreach ($x in $p) { Remove-AppxPackage -Package $x.PackageFullName -ErrorAction Stop }; "REMOVED_FOR_THIS_ACCOUNT: $($p.Count)"`;
   const all = `$q = @(Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq '${o.name}' }); foreach ($x in $q) { Remove-AppxProvisionedPackage -Online -PackageName $x.PackageName -ErrorAction Stop | Out-Null }; "REMOVED_FOR_NEW_ACCOUNTS: $($q.Count)"`;
   return {
@@ -92,7 +96,7 @@ export function removeCommand(o: Pick<Offer, 'name' | 'title'>, lists: BloatList
     description: `Removes ${o.title}.`,
     ...ps(alsoNewAccounts ? `${user}; ${all}` : user),
     admin: alsoNewAccounts,
-    safety: { level: 'remove', warn: `Removes ${o.title}${alsoNewAccounts ? ' for this account and for accounts made from now on' : ' for this account'}.`, undo: 'Undo Center, Apps MendKit removed, Install again (from the Microsoft Store).' },
+    safety: { level: 'remove', warn: `Removes ${o.title}${alsoNewAccounts ? ' for this account and for accounts made from now on' : ' for this account'}.`, undo: gone ? 'Cannot be undone: Microsoft no longer offers this app.' : 'Undo Center, Apps MendKit removed, Install again (from the Microsoft Store).' },
     typicalMinutes: 1,
     friendly: { title: `Remove ${o.title}`, ok: `${o.title} was removed. The Undo Center can install it again from the Microsoft Store.`, problem: `${o.title} could not be removed. Close it if it is open, then try again.`, notes: [{ pattern: 'REMOVED_FOR_THIS_ACCOUNT: 0\\b', level: 'info', message: `${o.title} was not installed for this account, so there was nothing to remove here.` }] },
   };
@@ -119,6 +123,7 @@ export interface RemovedApp {
   name: string;
   title: string;
   store?: string;
+  gone?: boolean;
   when: string;
   newAccounts: boolean;
 }

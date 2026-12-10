@@ -8,13 +8,13 @@ import sys
 
 here = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
-import basics, mendkit, mac, linux, windows, tools1, tools2, tools3, features2  # noqa: E402
+import basics, mendkit, mac, linux, windows, tools1, tools2, tools3, features2, winsuite  # noqa: E402
 from toollib import TOOLS  # noqa: E402
 
 using = lambda m: [g for g in m.GUIDES if g['group'] == 'Using MendKit']
 group = lambda m, g: [x for x in m.GUIDES if x['group'] == g]
-out = basics.GUIDES + group(features2, 'Start here') + mendkit.GUIDES + using(windows) + using(mac) + using(linux) + using(features2)
-out += [g for g in windows.GUIDES if g['group'] == 'Windows']
+out = basics.GUIDES + group(features2, 'Start here') + mendkit.GUIDES + using(windows) + using(mac) + using(linux) + using(features2) + using(winsuite)
+out += [g for g in windows.GUIDES if g['group'] == 'Windows'] + group(winsuite, 'Windows')
 out += [g for g in mac.GUIDES if g['group'] == 'Mac'] + [g for g in linux.GUIDES if g['group'] == 'Linux']
 out += group(features2, 'Chromebooks and phones')
 out += sorted(tools1.GUIDES + tools2.GUIDES + tools3.GUIDES, key=lambda g: g['title'].lower())

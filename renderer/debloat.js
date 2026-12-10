@@ -2,7 +2,7 @@
 // Remove preinstalled apps (Windows). Loaded after app.js and uses its helpers.
 
 async function showDebloat() {
-  const f = macFrame('Remove preinstalled apps', 'Apps that came with Windows or the computer maker and are rarely wanted: games, news, adverts for other services. Apps that are usually not wanted are ticked; look at the rest. Windows itself, the Store, Edge, security and anything Windows needs are never listed. Every removed app can be installed again from the Undo Center.');
+  const f = macFrame('Remove preinstalled apps', 'Apps that came with Windows or the computer maker and are rarely wanted: games, news, adverts for other services. Apps that are usually not wanted are ticked; look at the rest. Windows itself, the Store, Edge, security and anything Windows needs are never listed. Removed apps can be installed again from the Undo Center, except the few Microsoft no longer offers, which say so.');
   const scan = el('button', { className: 'big', textContent: 'Find apps' });
   f.bar.append(scan, f.back);
   scan.onclick = async () => {
@@ -40,7 +40,7 @@ function paintDebloat(f, r) {
       const box = el('input', { type: 'checkbox', checked: o.junk });
       picks.push({ o, box });
       const where = [o.user ? 'installed for this account' : '', o.provisioned ? 'installs for new accounts' : ''].filter(Boolean).join(', ');
-      const name = el('td', {}, el('strong', { textContent: o.title }), ...(o.store ? [] : [el('span', { className: 'tag', textContent: 'reinstall by Store search' })]), el('br'), el('small', { textContent: `${o.name}${where ? `, ${where}` : ''}` }));
+      const name = el('td', {}, el('strong', { textContent: o.title }), ...(o.gone ? [el('span', { className: 'tag', textContent: 'cannot be installed again' })] : o.store ? [] : [el('span', { className: 'tag', textContent: 'reinstall by Store search' })]), el('br'), el('small', { textContent: `${o.name}${where ? `, ${where}` : ''}` }));
       if (o.note) name.append(el('br'), el('small', { className: 'dim', textContent: o.note }));
       t.append(el('tr', {}, el('td', { className: 'chk' }, box), name));
     }
@@ -54,10 +54,11 @@ function paintDebloat(f, r) {
   go.onclick = () => {
     const chosen = picks.filter((p) => p.box.checked).map((p) => p.o);
     if (!chosen.length) return migSafeStatus('Tick at least one app to remove.');
+    const gone = chosen.filter((o) => o.gone);
     confirmFirst(go, {
       title: `Remove ${chosen.length} app${chosen.length === 1 ? '' : 's'}?`,
-      lines: [chosen.slice(0, 12).map((o) => o.title).join(', ') + (chosen.length > 12 ? `, and ${chosen.length - 12} more` : '') + '.', all.checked ? 'They are removed for this account and will not install for accounts made from now on.' : 'They are removed for this account only.', 'Their own data (such as game progress) goes with them.'],
-      undo: 'Undo Center, "Apps MendKit removed": Install again, from the Microsoft Store.',
+      lines: [chosen.slice(0, 12).map((o) => o.title).join(', ') + (chosen.length > 12 ? `, and ${chosen.length - 12} more` : '') + '.', all.checked ? 'They are removed for this account and will not install for accounts made from now on.' : 'They are removed for this account only.', 'Their own data (such as game progress) goes with them.', gone.length ? `${gone.map((o) => o.title).join(', ')} cannot be installed again: Microsoft no longer offers ${gone.length === 1 ? 'it' : 'them'}.` : ''],
+      undo: 'Undo Center, "Apps MendKit removed": Install again, or Open in the Store.',
       yes: 'Yes, remove them',
     }, () => run(async () => showResults(await api.debloatRemove(chosen.map((o) => o.name), all.checked, true))));
   };
@@ -79,6 +80,11 @@ async function debloatUndoSection(view) {
   const t = el('table');
   for (const a of list) {
     const acts = el('td', { className: 'act' });
+    if (a.gone) {
+      acts.append(el('small', { className: 'dim', textContent: 'Microsoft no longer offers this app' }));
+      t.append(el('tr', {}, el('td', {}, el('strong', { textContent: a.title }), el('br'), el('small', { textContent: `Removed ${new Date(a.when).toLocaleString()}` })), acts));
+      continue;
+    }
     if (a.store) {
       const b = el('button', { className: 'ghost run', textContent: 'Install again' });
       b.onclick = () => run(async () => showResults(await api.debloatReinstall(a.name)));
@@ -93,5 +99,5 @@ async function debloatUndoSection(view) {
   syncButtons();
 }
 
-WIN_TOOLS.push(['Remove preinstalled apps', 'Removes the games, news, trial and advertising apps that came with Windows or the computer maker. Windows, the Store, Edge and security are never listed, and every removed app can be installed again.', () => showDebloat(), 'bloatware debloat junk crapware uninstall candy crush xbox news solitaire clipchamp']);
+WIN_TOOLS.push(['Remove preinstalled apps', 'Removes the games, news, trial and advertising apps that came with Windows or the computer maker. Windows, the Store, Edge and security are never listed, and removed apps can be installed again from the Undo Center.', () => showDebloat(), 'bloatware debloat junk crapware uninstall candy crush xbox news solitaire clipchamp']);
 UNDO_EXTRAS.push(debloatUndoSection);
