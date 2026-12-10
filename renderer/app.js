@@ -84,6 +84,8 @@ function show(id) {
   const s = SCREENS.find((x) => x.id === id);
   state.screen = !s || (state.mode === 'simple' && !s.simple) ? 'dashboard' : id;
   renderNav();
+  // Counts screen draws, so a screen still reading data can tell it has been replaced and add nothing.
+  state.shown = (state.shown || 0) + 1;
   const view = $('#view');
   view.replaceChildren();
   view.scrollTop = 0;
@@ -2456,8 +2458,10 @@ async function renderReinstall(view) {
 const UNDO_EXTRAS = [];
 async function renderUndo(view) {
   view.append(el('h1', { textContent: 'Undo Center' }), el('p', { className: 'lead', textContent: 'Everything MendKit has changed on this computer, with a way to put each thing back.' }));
+  const drawn = state.shown;
+  const here = () => state.screen === 'undo' && state.shown === drawn;
   const c = await api.changes();
-  if (state.screen !== 'undo') return;
+  if (!here()) return;
   const again = () => state.screen === 'undo' && show('undo');
   view.append(el('h2', { textContent: 'Settings MendKit changed' }));
   if (!c.tweaks.length) view.append(el('p', { className: 'lead', textContent: 'No settings are currently changed by MendKit.' }));
@@ -2474,6 +2478,7 @@ async function renderUndo(view) {
     view.append(t);
   }
   const grants = await api.accessGrants();
+  if (!here()) return;
   if (grants.length) {
     view.append(el('h2', { textContent: 'Permissions MendKit gave' }), el('p', { className: 'dim', textContent: 'Given so this account could read a user folder on an old drive. Connect the drive before taking one back.' }));
     const t = el('table');
@@ -2502,6 +2507,7 @@ async function renderUndo(view) {
     view.append(t);
   }
   const q = await api.quarantineList();
+  if (!here()) return;
   if (q.length) {
     view.append(el('h2', { textContent: 'Files set aside by MendKit' }));
     const t = el('table');
@@ -2520,7 +2526,7 @@ async function renderUndo(view) {
     view.append(t);
   }
   for (const extra of UNDO_EXTRAS) await extra(view, again);
-  if (state.screen !== 'undo') return;
+  if (!here()) return;
   view.append(el('h2', { textContent: 'Repairs and cleanups' }));
   if (c.systemRestore) {
     const sr = el('button', { textContent: 'Open System Restore' });
@@ -2894,11 +2900,15 @@ function renderHardware(view) {
   const grid = el('div', { className: 'symptoms' });
   for (const [name, text, fn] of tests) {
     const b = el('button', { className: 'ghost symptom' }, el('strong', { textContent: name }), el('small', { textContent: text }));
+    b.setAttribute('aria-pressed', 'false');
     b.onclick = () => {
       if (hwStop) hwStop();
       hwStop = null;
+      // The chosen test is marked, and its panel (under the list) is brought into view so the click visibly does something.
+      grid.querySelectorAll('.symptom').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       area.replaceChildren(el('h2', { textContent: name }));
       fn(area);
+      scrollToEl(area);
     };
     grid.append(b);
   }
@@ -2921,12 +2931,32 @@ function hwKeyboard(area) {
     }
     board.append(line);
   }
-  const info = el('p', { className: 'lead', textContent: 'Press each key once. Tested keys turn green. Keys not on this layout show in the list underneath.' });
+  const howToStop = 'To stop, click Stop the test or press Esc twice quickly.';
+  const info = el('p', { className: 'lead', textContent: `Press each key once. Tested keys turn green. Keys not on this layout show in the list underneath. ${howToStop}` });
   const extra = el('p', { className: 'lead' });
   const others = new Set();
-  const count = () => (info.textContent = `${[...keys.values()].filter((k) => k.classList.contains('hit')).length} of ${keys.size} keys tested. Tested keys turn green.`);
+  const count = () => (info.textContent = `${[...keys.values()].filter((k) => k.classList.contains('hit')).length} of ${keys.size} keys tested. Tested keys turn green. ${howToStop}`);
+  // The test takes every key, Tab included, so it also needs a way out that works from the keyboard.
+  let lastEsc = 0;
+  const stop = el('button', { className: 'ghost', textContent: 'Stop the test' });
+  const end = () => {
+    window.removeEventListener('keydown', down, true);
+    if (hwStop === end) hwStop = null;
+    info.textContent = 'Keyboard test stopped. Keys work normally again.';
+    stop.textContent = 'Test again';
+    stop.onclick = () => {
+      area.replaceChildren(area.firstChild);
+      hwKeyboard(area);
+    };
+    stop.focus();
+  };
+  stop.onclick = end;
   const down = (e) => {
     e.preventDefault();
+    if (e.code === 'Escape') {
+      if (e.timeStamp - lastEsc < 600) return end();
+      lastEsc = e.timeStamp;
+    }
     const k = keys.get(e.code);
     if (k) k.classList.add('hit');
     else {
@@ -2936,7 +2966,7 @@ function hwKeyboard(area) {
     count();
   };
   window.addEventListener('keydown', down, true);
-  hwStop = () => window.removeEventListener('keydown', down, true);
+  hwStop = end;
   const reset = el('button', { className: 'ghost', textContent: 'Start again' });
   reset.onclick = () => {
     keys.forEach((k) => k.classList.remove('hit'));
@@ -2944,7 +2974,7 @@ function hwKeyboard(area) {
     extra.textContent = '';
     count();
   };
-  area.append(info, board, extra, el('div', { className: 'toolbar' }, reset));
+  area.append(info, board, extra, el('div', { className: 'toolbar' }, reset, stop));
 }
 
 function hwScreen(area) {

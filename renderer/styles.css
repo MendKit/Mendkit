@@ -385,3 +385,6 @@ body.running #runStatus { color: var(--text); }
 .dash-fixes > .hero:first-child, .dash-fixes > .notice:first-child { margin-top: 4px; }
 .dash-fixes:empty, .dash-later:empty { display: none; }
 body.simple .dash-facts > h2:first-child { margin-top: 32px; }
+/* The hardware test that is open. */
+button.symptom[aria-pressed="true"] { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 10%, var(--panel)); box-shadow: inset 3px 0 0 var(--teal); }
+.hw-area:not(:empty) { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); scroll-margin-top: 8px; }
