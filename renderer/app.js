@@ -3,6 +3,14 @@ const api = window.mendkit;
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, props = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
+  // A box with only a placeholder still gets a name that screen readers say.
+  if (props.placeholder && !props.ariaLabel && !props.title) n.setAttribute('aria-label', props.placeholder);
+  // Links that act like buttons can be reached with Tab and opened with Enter.
+  if (tag === 'a' && !props.href) {
+    n.tabIndex = 0;
+    n.setAttribute('role', 'link');
+    n.addEventListener('keydown', (e) => e.key === 'Enter' && n.click());
+  }
   for (const k of kids) n.append(k);
   return n;
 };
@@ -31,14 +39,32 @@ const SCREENS = [
 
 const state = { mode: 'simple', screen: 'dashboard', info: null, catalog: null, running: false, toolStatus: null, symptoms: [], guide: null };
 
+// The menu in sections, so a technician finds a screen by the job in hand. Technician mode names the
+// sections; Simple mode only leaves a small gap between them. A screen not listed here goes under "More".
+const NAV_GROUPS = [
+  ['', ['dashboard']],
+  ['Fix', ['repair', 'tools', 'tweaks', 'updates']],
+  ['Test', ['hardware', 'crash']],
+  ['Files and backups', ['migrate', 'drive', 'undo']],
+  ['Shop', ['checkin', 'reports', 'setup', 'isos']],
+  ['Help', ['guides', 'permissions']],
+];
+
 function renderNav() {
   const nav = $('#nav');
   nav.replaceChildren();
-  for (const s of SCREENS) {
-    if ((state.mode === 'simple' && !s.simple) || s.hidden) continue;
-    const a = el('a', { textContent: s.name, className: (s.id === state.screen ? 'active ' : '') + (s.soon ? 'soon' : '') });
-    a.onclick = () => show(s.id);
-    nav.append(a);
+  const visible = SCREENS.filter((s) => !s.hidden && !(state.mode === 'simple' && !s.simple));
+  const listed = new Set(NAV_GROUPS.flatMap(([, ids]) => ids));
+  for (const [title, ids] of [...NAV_GROUPS, ['More', visible.filter((s) => !listed.has(s.id)).map((s) => s.id)]]) {
+    const items = ids.map((id) => visible.find((s) => s.id === id)).filter(Boolean);
+    if (!items.length) continue;
+    if (nav.childNodes.length) nav.append(state.mode === 'technician' && title ? el('div', { className: 'nav-group', textContent: title }) : el('div', { className: 'nav-group gap', ariaHidden: 'true' }));
+    for (const s of items) {
+      const a = el('button', { type: 'button', textContent: s.name, className: 'nav-item' + (s.id === state.screen ? ' active' : '') + (s.soon ? ' soon' : '') });
+      if (s.id === state.screen) a.setAttribute('aria-current', 'page');
+      a.onclick = () => show(s.id);
+      nav.append(a);
+    }
   }
   $('#techToggle').checked = state.mode === 'technician';
   document.body.classList.toggle('simple', state.mode === 'simple');
@@ -58,8 +84,11 @@ function show(id) {
   const s = SCREENS.find((x) => x.id === id);
   state.screen = !s || (state.mode === 'simple' && !s.simple) ? 'dashboard' : id;
   renderNav();
+  // Counts screen draws, so a screen still reading data can tell it has been replaced and add nothing.
+  state.shown = (state.shown || 0) + 1;
   const view = $('#view');
   view.replaceChildren();
+  view.scrollTop = 0;
   const cur = SCREENS.find((x) => x.id === state.screen);
   if (cur.soon) {
     view.append(el('h1', { textContent: cur.name }), el('div', { className: 'placeholder', textContent: cur.soon }));
@@ -278,7 +307,7 @@ async function renderSearch(view) {
 
 function renderDashboard(view) {
   const i = state.info;
-  view.append(el('h1', { textContent: 'Dashboard' }), el('p', { className: 'lead', textContent: 'A quick look at this computer.' }));
+  view.append(el('h1', { textContent: 'Dashboard' }), el('p', { className: 'lead', textContent: state.mode === 'simple' ? 'Choose what is wrong, or let MendKit check and clean up the whole computer.' : 'A quick look at this computer.' }));
   if (i.platform === 'win32') {
     const slot = el('div');
     view.append(slot);
@@ -347,7 +376,14 @@ function renderDashboard(view) {
     c.classList.add('last');
     cards.append(c);
   });
-  view.append(cards);
+  // Simple mode puts the fixes first and this computer's details after them; Technician mode the other way round.
+  const simple = state.mode === 'simple';
+  const facts = el('div', { className: 'dash-facts' });
+  const fixes = el('div', { className: 'dash-fixes' });
+  const later = el('div', { className: 'dash-later' });
+  view.append(...(simple ? [fixes, facts, later] : [facts, fixes, later]));
+  if (simple) facts.append(el('h2', { textContent: 'This computer' }));
+  facts.append(cards);
   const specsBtn = el('button', { className: 'ghost', textContent: 'View all specs and temperatures' });
   const specsBox = el('div', { id: 'specs', hidden: true });
   specsBtn.onclick = () => {
@@ -357,10 +393,10 @@ function renderDashboard(view) {
   };
   const helpBtn = el('button', { className: 'ghost', textContent: 'Get help' });
   helpBtn.onclick = () => showHelp();
-  view.append(el('div', { className: 'specs-bar toolbar' }, specsBtn, helpBtn), specsBox);
-  if (i.platform === 'win32' && !i.elevated) view.append(adminNotice());
+  facts.append(el('div', { className: 'specs-bar toolbar' }, specsBtn, helpBtn), specsBox);
+  if (i.platform === 'win32' && !i.elevated) (simple ? fixes : facts).append(adminNotice());
   const healthSlot = el('div');
-  view.append(healthSlot);
+  facts.append(healthSlot);
   api.healthHistory().then((h) => {
     if (healthSlot.isConnected) renderHealthHistory(healthSlot, h);
   }).catch(() => {});
@@ -369,7 +405,7 @@ function renderDashboard(view) {
   if (std) {
     const btn = el('button', { className: 'big run', textContent: 'Fix my computer' });
     btn.onclick = () => showPreview(std.id);
-    view.append(
+    fixes.append(
       el('div', { className: 'hero' },
         el('div', {}, el('strong', { textContent: std.name }), el('p', { textContent: `${std.description} About ${std.typicalMinutes} minutes. You can keep using the computer while it runs.` })),
         btn),
@@ -383,14 +419,14 @@ function renderDashboard(view) {
       b.onclick = () => showPreview(s.recipe, s.label);
       grid.append(b);
     }
-    view.append(el('h2', { textContent: 'What is the problem?' }), grid);
+    fixes.append(el('h2', { textContent: 'What is the problem?' }), grid);
   }
   const adv = el('button', { className: 'ghost run', textContent: 'Check this computer' });
   adv.onclick = () => run(async () => showResults(await api.advisor()));
-  view.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Is this computer worth fixing?' }), el('p', { textContent: 'Looks at memory, drive type, age, battery and Windows 11 readiness, and gives a keep, upgrade or replace verdict. Changes nothing.' })), adv));
+  later.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Is this computer worth fixing?' }), el('p', { textContent: 'Looks at memory, drive type, age, battery and Windows 11 readiness, and gives a keep, upgrade or replace verdict. Changes nothing.' })), adv));
   const audit = el('button', { className: 'ghost', textContent: 'Check for remote access' });
   audit.onclick = () => showRemoteAudit();
-  view.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Did someone connect to this computer?' }), el('p', { textContent: 'Scans for remote-control programs, which phone and pop-up scammers ask people to install. Shows what it finds first; nothing is removed unless you choose it.' })), audit));
+  later.append(el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: 'Did someone connect to this computer?' }), el('p', { textContent: 'Scans for remote-control programs, which phone and pop-up scammers ask people to install. Shows what it finds first; nothing is removed unless you choose it.' })), audit));
   const viaSymptom = new Set(state.symptoms.map((s) => s.recipe));
   const quick = el('div', { className: 'cards' });
   for (const r of state.catalog.recipes.filter((x) => x.id !== 'standard-service' && x.simpleMode && !viaSymptom.has(x.id))) {
@@ -398,7 +434,7 @@ function renderDashboard(view) {
     b.onclick = () => showPreview(r.id);
     quick.append(el('div', { className: 'card' }, el('div', { className: 'v', textContent: r.name }), el('p', { className: 'lead', textContent: r.description }), b));
   }
-  view.append(el('h2', { textContent: 'Other fixes' }), quick);
+  later.append(el('h2', { textContent: 'Other fixes' }), quick);
   syncButtons();
 }
 
@@ -441,62 +477,69 @@ function renderRepair(view) {
   view.append(el('h1', { textContent: 'Repair' }), el('p', { className: 'lead', textContent: 'Recipes run their steps in order. Single commands run on their own.' }));
   if (state.info.platform === 'win32' && !state.info.elevated) view.append(adminNotice());
   const override = el('input', { type: 'checkbox', id: 'override' });
-  view.append(el('div', { className: 'toolbar' }, searchBar(view, 'Search recipes and commands')), noMatch());
-  const auditBtn = el('button', { className: 'ghost', textContent: 'Remote access audit' });
+  // The search and the jump links stay at the top while the long lists scroll.
+  const jump = (label, id) => {
+    const b = el('button', { className: 'chip', textContent: label });
+    b.onclick = () => scrollToEl(view.querySelector(`#${id}`));
+    return b;
+  };
+  view.append(el('div', { className: 'toolbar' }, searchBar(view, 'Search tools, recipes and commands'), el('span', { className: 'jump' }, jump('Tools', 'rp-tools'), jump('Recipes', 'rp-recipes'), jump('Single commands', 'rp-commands'))), noMatch());
+  const feature = (title, text, btn) => el('div', { className: 'hero slim' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: text })), btn);
+  const auditBtn = el('button', { className: 'ghost', textContent: 'Open' });
   auditBtn.onclick = () => showRemoteAudit();
-  view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Remote access audit: scans installed programs, running programs, services, Program Files and every user\'s AppData, Downloads, Desktop and Documents for remote-control tools, then lets you choose which to remove.' }), auditBtn));
-  const reBtn = el('button', { className: 'ghost', textContent: 'Reinstall assistant' });
+  view.append(feature('Remote access audit', 'Scans installed programs, running programs, services, Program Files and every user\'s AppData, Downloads, Desktop and Documents for remote-control tools, then lets you choose which to remove.', auditBtn));
+  const reBtn = el('button', { className: 'ghost', textContent: 'Open' });
   reBtn.onclick = () => show('reinstall');
-  view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Reinstall assistant: when repairs do not hold, reinstall the system over itself and keep files, apps and settings. MendKit checks the computer is ready and walks you through it.' }), reBtn));
+  view.append(feature('Reinstall assistant', 'When repairs do not hold, reinstall the system over itself and keep files, apps and settings. MendKit checks the computer is ready and walks you through it.', reBtn));
   if (state.info.platform === 'win32') {
-    const swBtn = el('button', { className: 'ghost', textContent: 'Switch to Linux' });
+    const swBtn = el('button', { className: 'ghost', textContent: 'Open' });
     swBtn.onclick = () => show('switch');
-    view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Switch to Linux: for computers that cannot run Windows 11. Checks the hardware, lists what replaces each app, and walks through backing up and installing Linux Mint.' }), swBtn));
+    view.append(feature('Switch to Linux', 'For computers that cannot run Windows 11. Checks the hardware, lists what replaces each app, and walks through backing up and installing Linux Mint.', swBtn));
   }
-  view.append(el('h2', { textContent: 'Cleanup and recovery' }));
-  const at = el('table');
+  view.append(el('h2', { id: 'rp-tools', textContent: 'Cleanup and recovery' }));
+  const at = el('table', { className: 'searchable' });
   at.id = 'allTools';
   for (const [name, desc, fn] of ALL_TOOLS) {
     const b = el('button', { className: 'ghost', textContent: 'Open' });
     b.onclick = () => fn();
-    at.append(el('tr', {}, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
+    at.append(el('tr', { className: 'searchable' }, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
   }
   view.append(at);
   if (state.info.platform === 'darwin') {
     view.append(el('h2', { textContent: 'Mac tools' }));
-    const mt = el('table');
+    const mt = el('table', { className: 'searchable' });
     for (const [name, desc, fn] of MAC_TOOLS) {
       const b = el('button', { className: 'ghost', textContent: 'Open' });
       b.onclick = () => fn();
-      mt.append(el('tr', {}, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
+      mt.append(el('tr', { className: 'searchable' }, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
     }
     view.append(mt);
   }
   if (state.info.platform === 'win32') {
     view.append(el('h2', { textContent: 'Windows tools' }));
-    const wt = el('table');
+    const wt = el('table', { className: 'searchable' });
     wt.id = 'winTools';
     for (const [name, desc, fn] of WIN_TOOLS) {
       const b = el('button', { className: 'ghost', textContent: 'Open' });
       b.onclick = () => fn();
-      wt.append(el('tr', {}, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
+      wt.append(el('tr', { className: 'searchable' }, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
     }
     view.append(wt);
   }
   if (state.info.platform === 'linux') {
     view.append(el('h2', { textContent: 'Linux tools' }));
-    const lt = el('table');
+    const lt = el('table', { className: 'searchable' });
     for (const [name, desc, fn] of LINUX_TOOLS) {
       const b = el('button', { className: 'ghost', textContent: 'Open' });
       b.onclick = () => fn();
-      lt.append(el('tr', {}, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
+      lt.append(el('tr', { className: 'searchable' }, el('td', {}, el('strong', { textContent: name }), el('br'), el('small', { textContent: desc })), el('td', { className: 'act' }, b)));
     }
     view.append(lt);
   }
-  view.append(el('h2', { textContent: 'Recipes' }));
+  view.append(el('h2', { id: 'rp-recipes', textContent: 'Recipes' }));
   const rt = el('table', { className: 'searchable' });
   for (const r of state.catalog.recipes) {
-    const b = el('button', { className: 'run', textContent: 'Run' });
+    const b = el('button', { className: 'ghost run', textContent: 'Run' });
     b.onclick = () => showPreview(r.id, null, override.checked);
     rt.append(el('tr', { className: 'searchable' },
       el('td', {}, el('strong', { textContent: r.name }), el('br'), el('small', { textContent: `${r.description} ${r.steps.length} steps, about ${r.typicalMinutes} min.` })),
@@ -504,7 +547,7 @@ function renderRepair(view) {
   }
   view.append(rt, el('label', { className: 'switch' }, override, 'Continue even if a restore point cannot be created'));
 
-  view.append(el('h2', { textContent: 'Single commands' }));
+  view.append(el('h2', { id: 'rp-commands', textContent: 'Single commands' }));
   const ct = el('table', { className: 'searchable' });
   ct.append(el('tr', {}, el('th', { textContent: 'Command' }), el('th', { textContent: 'Time' }), el('th')));
   for (const c of state.catalog.commands) {
@@ -517,7 +560,7 @@ function renderRepair(view) {
     if (c.admin) name.append(el('span', { className: 'tag', textContent: 'admin' }));
     if (c.needsRestart) name.append(el('span', { className: 'tag', textContent: 'restart' }));
     name.append(el('br'), el('small', { textContent: c.description }));
-    ct.append(el('tr', { className: 'searchable' }, name, el('td', { textContent: `~${c.typicalMinutes} min` }), el('td', { className: 'act' }, b)));
+    ct.append(el('tr', { className: 'searchable' }, name, el('td', { className: 'nowrap dim', textContent: `~${c.typicalMinutes} min` }), el('td', { className: 'act' }, b)));
   }
   view.append(ct);
   syncButtons();
@@ -549,7 +592,7 @@ async function renderCheckIn(view) {
   const draw = async () => {
     const list = await api.checkinList();
     listBox.replaceChildren();
-    if (!list.length) return listBox.append(el('p', { className: 'dim', textContent: 'None yet.' }));
+    if (!list.length) return listBox.append(el('div', { className: 'placeholder', textContent: 'No check-ins yet. When a customer leaves a computer, fill in the form above.' }));
     const t = el('table');
     for (const c of list) {
       const after = el('button', { className: 'ghost run', textContent: c.after ? 'Measure again' : 'Measure after' });
@@ -591,9 +634,11 @@ async function renderReports(view) {
     const f = await api.historyExport();
     if (f) migSafeStatus(`Job history saved to ${f}`);
   };
+  if (state.screen !== 'reports') return;
   view.append(el('h1', { textContent: 'Reports' }), el('p', { className: 'lead', textContent: `Every run on this computer is saved with its full output.${who || m.serial ? ` This computer: ${who || 'unknown model'}${m.serial ? `, serial ${m.serial}` : ''}.` : ''}` }), el('div', { className: 'toolbar' }, open, exp));
   const list = await api.reports();
-  if (!list.length) return view.append(el('div', { className: 'placeholder', textContent: 'Nothing has been run yet.' }));
+  if (state.screen !== 'reports' || !view.isConnected) return;
+  if (!list.length) return view.append(el('div', { className: 'placeholder', textContent: 'Nothing has been run yet. Every repair, check and install you run is listed here with its results.' }));
   const t = el('table');
   t.append(el('tr', {}, el('th', { textContent: 'When' }), el('th', { textContent: 'Job' }), el('th', { textContent: 'Result' }), el('th')));
   for (const r of list) {
@@ -609,7 +654,7 @@ async function renderReports(view) {
     }
     const res = state.mode === 'simple' ? HEADLINES[r.overall || 'attention'] : `${r.outcome}, ${ok} of ${r.steps.length} steps OK${r.needsRestart ? ', restart needed' : ''}`;
     t.append(el('tr', {},
-      el('td', { textContent: new Date(r.startedAt).toLocaleString() }),
+      el('td', { className: 'nowrap dim', textContent: new Date(r.startedAt).toLocaleString() }),
       el('td', { textContent: r.title }),
       el('td', { textContent: res, className: (r.overall ? r.overall === 'good' : r.outcome === 'completed' && ok === r.steps.length) ? 'good' : 'warn' }),
       acts));
@@ -637,7 +682,7 @@ function showPreview(recipeId, label, overrideGates) {
     if (isRisky(d)) li.append(el('span', { className: 'tag hot', textContent: d.safety.level === 'remove' ? 'deletes' : 'changes settings' }));
     li.append(el('br'), el('span', { className: 'dim', textContent: d.description }));
     // Steps that change settings or delete something say so here, before anything runs, with the way back.
-    if (isRisky(d)) li.append(el('br'), el('span', { textContent: d.safety.warn }), el('br'), el('span', { className: 'dim', textContent: `To undo: ${d.safety.undo}` }));
+    if (isRisky(d)) li.append(el('span', { className: 'step-risk' }, d.safety.warn || '', el('span', { className: 'dim', textContent: `To undo: ${d.safety.undo}` })));
     list.append(li);
   }
   const after = el('select', { className: 'text' }, el('option', { value: '', textContent: 'When it finishes: do nothing' }), el('option', { value: 'restart', textContent: 'When it finishes: restart the computer' }), el('option', { value: 'shutdown', textContent: 'When it finishes: shut down' }));
@@ -721,6 +766,11 @@ async function showHelp(logFile) {
   syncButtons();
 }
 
+/** Scrolls a part of the screen into view, without the glide when the system asks for less motion. */
+function scrollToEl(node) {
+  if (node) node.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+
 /** A search box that hides the rows (and empty groups) of the screen's tables that do not match. */
 function searchBar(view, placeholder) {
   const input = el('input', { type: 'search', className: 'text search', placeholder });
@@ -745,6 +795,7 @@ const ICONS = { good: '\u2713', info: 'i', attention: '!', problem: '\u2715', sk
 const ORDER = ['problem', 'attention', 'skipped', 'info', 'good'];
 
 async function showLog(r) {
+  setOutputHidden(false);
   $('#stepList').replaceChildren();
   $('#output').textContent = await api.reportLog(r.logFile);
   outChars = $('#output').textContent.length;
@@ -755,6 +806,7 @@ async function showLog(r) {
 function showResults(r) {
   const view = $('#view');
   view.replaceChildren();
+  view.scrollTop = 0;
   const overall = r.overall || 'attention';
   const steps = r.steps.map((s) => ({ ...s, friendly: s.friendly || { level: s.status === 'ok' ? 'good' : 'problem', title: s.name, message: s.note || s.status } }));
   const count = (lvl) => steps.filter((s) => s.friendly.level === lvl).length;
@@ -763,10 +815,13 @@ function showResults(r) {
   if (count('attention')) parts.push(`${count('attention')} to look at`);
   if (count('problem')) parts.push(`${count('problem')} with a problem`);
   if (count('skipped')) parts.push(`${count('skipped')} skipped`);
+  // A good verdict can still list something to look at (the advisor's "keep" with little free space); say both.
+  const toLook = count('attention') + count('problem');
+  const headline = overall === 'good' && toLook ? `Good overall: ${toLook} thing${toLook === 1 ? '' : 's'} to look at` : HEADLINES[overall];
   view.append(
     el('div', { className: 'result-head ' + overall },
       el('div', { className: 'icon big ' + overall, textContent: ICONS[overall] }),
-      el('div', {}, el('h1', { textContent: HEADLINES[overall] }), el('p', { className: 'lead', textContent: `${r.title}, ${new Date(r.startedAt).toLocaleString()}. ${steps.length} check${steps.length === 1 ? '' : 's'}: ${parts.join(', ')}.` }))),
+      el('div', {}, el('h1', { textContent: headline }), el('p', { className: 'lead', textContent: `${r.title}${/[.?!]$/.test(r.title) ? '' : '.'} ${new Date(r.startedAt).toLocaleString()}. ${steps.length} check${steps.length === 1 ? '' : 's'}: ${parts.join(', ')}.` }))),
   );
   if (r.outcome === 'stopped') view.append(el('div', { className: 'notice' }, el('span', { textContent: 'MendKit stopped early to stay safe. Nothing after the failed step was run.' })));
   if (r.outcome === 'cancelled') view.append(el('div', { className: 'notice' }, el('span', { textContent: 'This run was cancelled before it finished.' })));
@@ -777,7 +832,7 @@ function showResults(r) {
     bc.onclick = () => showBrowserClean();
     const hj = el('button', { className: 'ghost', textContent: 'Hijacked settings' });
     hj.onclick = () => showHijack();
-    view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Pop-ups usually come from the browser: a website allowed to show notifications, or an unwanted extension. Browser cleanup lists and removes both. If they keep coming back, Hijacked settings checks the hosts file, proxy, DNS and shortcuts adware changes.' }), bc, hj));
+    view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'Pop-ups usually come from the browser: a website allowed to show notifications, or an unwanted extension. Browser cleanup lists and removes both. If they keep coming back, Hijacked settings checks the hosts file, proxy, DNS and shortcuts adware changes.' }), bc, hj));
   }
 
   const list = el('div', { className: 'results' });
@@ -931,7 +986,7 @@ function renderGuide(view, g, all) {
     const toc = el('div', { className: 'guide-toc no-print' });
     g.sections.forEach((sec, i) => {
       const a = el('button', { className: 'chip', textContent: `${i + 1}. ${sec.heading}` });
-      a.onclick = () => view.querySelector(`#gs-${i}`).scrollIntoView({ behavior: 'smooth' });
+      a.onclick = () => scrollToEl(view.querySelector(`#gs-${i}`));
       toc.append(a);
     });
     view.append(el('div', { className: 'guide-jump no-print' }, el('strong', { textContent: 'Jump to' }), toc));
@@ -1002,7 +1057,7 @@ async function renderGuides(view) {
       if (GROUP_LEAD[group]) holder.append(el('p', { className: 'dim', textContent: GROUP_LEAD[group] }));
       const cards = el('div', { className: 'cards' });
       for (const g of hits) {
-        const c = el('div', { className: `card guide-card ${GROUP_CLASS[g.group] || ''}`, tabIndex: 0 }, el('strong', { textContent: g.title }), el('p', { className: 'lead', textContent: g.summary }), el('small', { className: 'dim', textContent: [g.systems, g.time, g.level].filter(Boolean).join(', ') }));
+        const c = el('div', { className: `card guide-card ${GROUP_CLASS[g.group] || ''}`, tabIndex: 0, role: 'link' }, el('strong', { textContent: g.title }), el('p', { className: 'lead', textContent: g.summary }), el('small', { className: 'dim', textContent: [g.systems, g.time, g.level].filter(Boolean).join(', ') }));
         c.onkeydown = (e) => e.key === 'Enter' && c.onclick();
         c.onclick = () => {
           state.guide = g.id;
@@ -1027,7 +1082,7 @@ async function showRemoteAudit() {
   const back = el('button', { className: 'ghost', textContent: 'Back' });
   back.onclick = () => show(state.screen);
   view.append(el('h1', { textContent: 'Remote access audit' }), el('p', { className: 'lead', textContent: 'Looks for programs that let someone else see or control this computer. Scammers ask people to install these; technicians and IT departments also use them legitimately. The scan only looks. You decide what to remove.' }));
-  const status = el('p', { className: 'lead mig-status' });
+  const status = el('p', { className: 'lead mig-status', role: 'status' });
   const holder = el('div');
   const scan = el('button', { className: 'big', textContent: 'Scan this computer' });
   view.append(el('div', { className: 'toolbar' }, scan, back), status, holder);
@@ -1241,7 +1296,7 @@ async function showRecover() {
       await api.toolsInstallMany(['testdisk']);
       showRecover();
     });
-    f.holder.append(el('div', { className: 'notice' }, el('span', { textContent: 'PhotoRec is free and open source (part of TestDisk). It is not installed yet. Install it on this computer, not on the drive you are recovering from.' }), inst));
+    f.holder.append(el('div', { className: 'notice info' }, el('span', { textContent: 'PhotoRec is free and open source (part of TestDisk). It is not installed yet. Install it on this computer, not on the drive you are recovering from.' }), inst));
     return syncButtons();
   }
   if (!r.volumes.length) {
@@ -1293,7 +1348,7 @@ async function showRecover() {
       showResults(res.summary);
       const open = el('button', { textContent: 'Open the recovered files' });
       open.onclick = () => api.recoverOpenPlace('folder');
-      $('#view').append(el('div', { className: 'notice' }, el('span', { textContent: `${res.found} file${res.found === 1 ? '' : 's'} saved in ${res.folder}. Many may be old or partly overwritten; open each folder and copy out the ones you want.` }), open));
+      $('#view').append(el('div', { className: 'notice good' }, el('span', { textContent: `${res.found} file${res.found === 1 ? '' : 's'} saved in ${res.folder}. Many may be old or partly overwritten; open each folder and copy out the ones you want.` }), open));
     });
   };
   f.holder.append(el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: `A search takes from a few minutes for a memory card to several hours for a large drive. The panel at the bottom shows how many files have been found so far, and Cancel stops it; files found up to then are kept. ${r.platform === 'win32' ? (r.elevated ? '' : 'Restart MendKit as administrator first: Windows only lets administrators read a drive directly.') : 'MendKit asks for your password, because reading a drive directly needs administrator rights.'}` }));
@@ -1304,7 +1359,7 @@ async function showPhone() {
   const f = macFrame('Phone photos and backups', 'Copy photos and videos off a phone plugged in with its USB cable, and check the iPhone and iPad backups kept on this computer.');
   const scan = el('button', { className: 'big', textContent: 'Look for phones' });
   f.bar.append(scan, f.back);
-  const prep = el('div', { className: 'notice' }, el('span', { textContent: 'Before you look: plug the phone in and unlock it. iPhone: tap Trust and enter the passcode. Android: pull down from the top, tap the USB notification, and choose File transfer (or Transfer photos). The phone must stay unlocked while copying.' }));
+  const prep = el('div', { className: 'notice info' }, el('span', { textContent: 'Before you look: plug the phone in and unlock it. iPhone: tap Trust and enter the passcode. Android: pull down from the top, tap the USB notification, and choose File transfer (or Transfer photos). The phone must stay unlocked while copying.' }));
   f.holder.append(prep);
   scan.onclick = async () => {
     scan.disabled = true;
@@ -1325,7 +1380,7 @@ async function showPhone() {
     if (r.platform === 'darwin') {
       const ic = el('button', { className: 'ghost', textContent: 'Open Image Capture' });
       ic.onclick = () => api.phoneOpen('imagecapture');
-      f.holder.append(el('div', { className: 'notice' }, el('span', { textContent: 'On a Mac, Image Capture copies from an iPhone, and from an Android phone set to Transfer photos (PTP). Choose the phone on the left, pick a folder in "Import To", and click Download All. Turn on "Keep originals" in the iPhone\'s Settings, Photos, Transfer to Mac or PC, to get the original photos.' }), ic));
+      f.holder.append(el('div', { className: 'notice info' }, el('span', { textContent: 'On a Mac, Image Capture copies from an iPhone, and from an Android phone set to Transfer photos (PTP). Choose the phone on the left, pick a folder in "Import To", and click Download All. Turn on "Keep originals" in the iPhone\'s Settings, Photos, Transfer to Mac or PC, to get the original photos.' }), ic));
     } else if (!r.devices.length) {
       f.holder.append(el('p', { className: 'lead', textContent: r.platform === 'linux' ? 'No phone found. Unlock it, choose File transfer on it, and open it once in the file manager so the desktop connects to it, then look again.' : 'No phone found. Unlock it, tap Trust (iPhone) or choose File transfer (Android), and look again. An iPhone may need Apple\'s Devices app installed once for Windows to see it.' }));
       if (r.platform === 'win32') {
@@ -1359,7 +1414,7 @@ async function showPhone() {
           showResults(res.summary);
           const open = el('button', { textContent: 'Open the folder' });
           open.onclick = () => api.phoneOpen('folder');
-          $('#view').append(el('div', { className: 'notice' }, el('span', { textContent: `Saved in ${res.folder}. Nothing on the phone was changed or deleted. Check the photos open before deleting anything from the phone.` }), open));
+          $('#view').append(el('div', { className: 'notice good' }, el('span', { textContent: `Saved in ${res.folder}. Nothing on the phone was changed or deleted. Check the photos open before deleting anything from the phone.` }), open));
         });
       };
       f.holder.append(t, el('div', { className: 'toolbar' }, pick), where, el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: 'Copies only: nothing is deleted from the phone. Photos already copied (same name and size) are skipped, so it is safe to run again. Messages, WhatsApp and app data are not included; those move with the phone\'s own transfer or backup.' }));
@@ -1508,7 +1563,11 @@ function confirmFirst(anchor, opts, action) {
   const row = anchor.closest('tr');
   const holder = row ? el('tr', { className: 'confirm-row' }, el('td', { colSpan: 12 }, box)) : box;
   const close = () => holder.remove();
-  no.onclick = close;
+  no.onclick = () => {
+    close();
+    anchor.focus();
+  };
+  box.onkeydown = (e) => e.key === 'Escape' && no.onclick();
   yes.onclick = () => {
     close();
     action();
@@ -2036,7 +2095,7 @@ async function showLinuxUpgrade() {
     showResults(res);
     const reboot = el('button', { className: 'big run', textContent: 'Restart and upgrade' });
     reboot.onclick = () => confirmFirst(reboot, { title: 'Restart and upgrade now?', lines: ['The computer restarts straight away and installs the new Fedora release. That takes up to an hour, and it cannot be used or switched off until it finishes. Save and close everything first.'], undo: 'An upgrade cannot be undone by MendKit. Restore a Timeshift snapshot or your backup to go back.', yes: 'Yes, restart and upgrade' }, () => run(async () => showResults(await api.linuxUpgradeReboot(true))));
-    $('#view').append(el('div', { className: 'notice' }, el('span', { textContent: 'When the download has finished without errors, save your work and click Restart and upgrade. The computer restarts, upgrades (30 to 60 minutes) and restarts again.' }), reboot));
+    $('#view').append(el('div', { className: 'notice info' }, el('span', { textContent: 'When the download has finished without errors, save your work and click Restart and upgrade. The computer restarts, upgrades (30 to 60 minutes) and restarts again.' }), reboot));
   });
   f.holder.append(el('div', { className: 'result-foot' }, go), el('p', { className: 'lead note', textContent: blocked ? 'Fix the items marked in red first.' : r.method === 'fedora' ? 'MendKit downloads the new release, then you restart to install it.' : 'The distribution\'s own upgrade tool opens and guides you through it.' }));
   syncButtons();
@@ -2048,9 +2107,11 @@ async function showLinuxUpgrade() {
 function macFrame(title, lead) {
   const view = $('#view');
   view.replaceChildren();
+  view.scrollTop = 0;
+  // Back returns to the screen the tool was opened from (Repair, the Dashboard or the search results).
   const back = el('button', { className: 'ghost', textContent: 'Back' });
-  back.onclick = () => show('repair');
-  const status = el('p', { className: 'lead mig-status' });
+  back.onclick = () => show(state.screen);
+  const status = el('p', { className: 'lead mig-status', role: 'status' });
   const holder = el('div');
   const bar = el('div', { className: 'toolbar' });
   view.append(el('h1', { textContent: title }), el('p', { className: 'lead', textContent: lead }), bar, status, holder);
@@ -2291,7 +2352,7 @@ async function renderIsos(view) {
     state.guide = 'ventoy';
     show('guides');
   };
-  view.append(el('div', { className: 'notice' }, el('span', { textContent: 'To use these, install Ventoy on a USB stick once, then copy the ISO files onto it. The stick then offers a menu of them at startup.' }), guide));
+  view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'To use these, install Ventoy on a USB stick once, then copy the ISO files onto it. The stick then offers a menu of them at startup.' }), guide));
 }
 
 async function usbCard(view) {
@@ -2398,8 +2459,10 @@ async function renderReinstall(view) {
 const UNDO_EXTRAS = [];
 async function renderUndo(view) {
   view.append(el('h1', { textContent: 'Undo Center' }), el('p', { className: 'lead', textContent: 'Everything MendKit has changed on this computer, with a way to put each thing back.' }));
+  const drawn = state.shown;
+  const here = () => state.screen === 'undo' && state.shown === drawn;
   const c = await api.changes();
-  if (state.screen !== 'undo') return;
+  if (!here()) return;
   const again = () => state.screen === 'undo' && show('undo');
   view.append(el('h2', { textContent: 'Settings MendKit changed' }));
   if (!c.tweaks.length) view.append(el('p', { className: 'lead', textContent: 'No settings are currently changed by MendKit.' }));
@@ -2416,6 +2479,7 @@ async function renderUndo(view) {
     view.append(t);
   }
   const grants = await api.accessGrants();
+  if (!here()) return;
   if (grants.length) {
     view.append(el('h2', { textContent: 'Permissions MendKit gave' }), el('p', { className: 'dim', textContent: 'Given so this account could read a user folder on an old drive. Connect the drive before taking one back.' }));
     const t = el('table');
@@ -2444,6 +2508,7 @@ async function renderUndo(view) {
     view.append(t);
   }
   const q = await api.quarantineList();
+  if (!here()) return;
   if (q.length) {
     view.append(el('h2', { textContent: 'Files set aside by MendKit' }));
     const t = el('table');
@@ -2462,12 +2527,12 @@ async function renderUndo(view) {
     view.append(t);
   }
   for (const extra of UNDO_EXTRAS) await extra(view, again);
-  if (state.screen !== 'undo') return;
+  if (!here()) return;
   view.append(el('h2', { textContent: 'Repairs and cleanups' }));
   if (c.systemRestore) {
     const sr = el('button', { textContent: 'Open System Restore' });
     sr.onclick = () => api.openSystemRestore();
-    view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Repairs cannot be reversed one by one. MendKit saves a restore point named "MendKit before repair" first; System Restore takes Windows back to it. Your personal files are not affected. Deleted temporary files cannot be brought back.' }), sr));
+    view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'Repairs cannot be reversed one by one. MendKit saves a restore point named "MendKit before repair" first; System Restore takes Windows back to it. Your personal files are not affected. Deleted temporary files cannot be brought back.' }), sr));
   } else view.append(el('p', { className: 'lead', textContent: 'Repairs cannot be reversed one by one. Where a snapshot was taken first (Time Machine or Timeshift), restore from that snapshot.' }));
   if (c.jobs.length) {
     const t = el('table');
@@ -2810,7 +2875,8 @@ async function renderSetup(view, editing) {
       });
       bar.append(del);
     }
-    view.append(el('div', { className: 'card up' }, el('strong', { textContent: p.name }), ...(p.builtin ? [el('span', { className: 'tag', textContent: 'built in' })] : []), el('p', { className: 'lead', textContent: [p.description, ...parts].filter(Boolean).join(' ') }), bar));
+    // Name and tag on one line, then what it is for, then what it installs and changes, one line each.
+    view.append(el('div', { className: 'card up' }, el('div', { className: 'card-title' }, el('strong', { textContent: p.name }), ...(p.builtin ? [el('span', { className: 'tag', textContent: 'built in' })] : [])), ...(p.description ? [el('p', { className: 'lead', textContent: p.description })] : []), ...(parts.length ? [el('ul', { className: 'card-facts' }, ...parts.map((t) => el('li', { textContent: t })))] : []), bar));
   }
   syncButtons();
 }
@@ -2835,11 +2901,15 @@ function renderHardware(view) {
   const grid = el('div', { className: 'symptoms' });
   for (const [name, text, fn] of tests) {
     const b = el('button', { className: 'ghost symptom' }, el('strong', { textContent: name }), el('small', { textContent: text }));
+    b.setAttribute('aria-pressed', 'false');
     b.onclick = () => {
       if (hwStop) hwStop();
       hwStop = null;
+      // The chosen test is marked, and its panel (under the list) is brought into view so the click visibly does something.
+      grid.querySelectorAll('.symptom').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       area.replaceChildren(el('h2', { textContent: name }));
       fn(area);
+      scrollToEl(area);
     };
     grid.append(b);
   }
@@ -2862,12 +2932,32 @@ function hwKeyboard(area) {
     }
     board.append(line);
   }
-  const info = el('p', { className: 'lead', textContent: 'Press each key once. Tested keys turn green. Keys not on this layout show in the list underneath.' });
+  const howToStop = 'To stop, click Stop the test or press Esc twice quickly.';
+  const info = el('p', { className: 'lead', textContent: `Press each key once. Tested keys turn green. Keys not on this layout show in the list underneath. ${howToStop}` });
   const extra = el('p', { className: 'lead' });
   const others = new Set();
-  const count = () => (info.textContent = `${[...keys.values()].filter((k) => k.classList.contains('hit')).length} of ${keys.size} keys tested. Tested keys turn green.`);
+  const count = () => (info.textContent = `${[...keys.values()].filter((k) => k.classList.contains('hit')).length} of ${keys.size} keys tested. Tested keys turn green. ${howToStop}`);
+  // The test takes every key, Tab included, so it also needs a way out that works from the keyboard.
+  let lastEsc = 0;
+  const stop = el('button', { className: 'ghost', textContent: 'Stop the test' });
+  const end = () => {
+    window.removeEventListener('keydown', down, true);
+    if (hwStop === end) hwStop = null;
+    info.textContent = 'Keyboard test stopped. Keys work normally again.';
+    stop.textContent = 'Test again';
+    stop.onclick = () => {
+      area.replaceChildren(area.firstChild);
+      hwKeyboard(area);
+    };
+    stop.focus();
+  };
+  stop.onclick = end;
   const down = (e) => {
     e.preventDefault();
+    if (e.code === 'Escape') {
+      if (e.timeStamp - lastEsc < 600) return end();
+      lastEsc = e.timeStamp;
+    }
     const k = keys.get(e.code);
     if (k) k.classList.add('hit');
     else {
@@ -2877,7 +2967,7 @@ function hwKeyboard(area) {
     count();
   };
   window.addEventListener('keydown', down, true);
-  hwStop = () => window.removeEventListener('keydown', down, true);
+  hwStop = end;
   const reset = el('button', { className: 'ghost', textContent: 'Start again' });
   reset.onclick = () => {
     keys.forEach((k) => k.classList.remove('hit'));
@@ -2885,7 +2975,7 @@ function hwKeyboard(area) {
     extra.textContent = '';
     count();
   };
-  area.append(info, board, extra, el('div', { className: 'toolbar' }, reset));
+  area.append(info, board, extra, el('div', { className: 'toolbar' }, reset, stop));
 }
 
 function hwScreen(area) {
@@ -3021,7 +3111,7 @@ function hwStress(area) {
   const mins = el('select', { className: 'text' }, ...[2, 5, 10, 20, 30].map((m) => el('option', { value: m, textContent: `${m} minutes`, selected: m === 5 })));
   const go = el('button', { className: 'run', textContent: 'Start' });
   const stop = el('button', { className: 'ghost', textContent: 'Stop', hidden: true });
-  const msg = el('p', { className: 'lead mig-status' });
+  const msg = el('p', { className: 'lead mig-status', role: 'status' });
   stop.onclick = () => api.stressStop();
   go.onclick = () => {
     stop.hidden = false;
@@ -3062,7 +3152,7 @@ async function renderTools(view) {
   const ticked = () => [...rows.values()].filter((r) => r.box.checked).map((r) => r.tool.id);
   const picked = () => [...rows.values()].filter((r) => r.box.checked && !(state.toolStatus || []).includes(r.tool.id)).map((r) => r.tool.id);
 
-  const save = el('button', { className: 'run', textContent: 'Save selected for offline use' });
+  const save = el('button', { className: 'ghost run', textContent: 'Save selected for offline use' });
   const unsave = el('button', { className: 'ghost', textContent: 'Remove selected from the cache' });
   const saveNote = el('span', { className: 'dim' });
   const count = () => {
@@ -3159,9 +3249,9 @@ async function renderTools(view) {
     const name = el('td', {}, el('strong', { textContent: tool.name }), el('span', { className: 'tag', textContent: tool.license === 'open-source' ? 'open source' : 'free' }));
     if (tool.homeUseOnly) name.append(el('span', { className: 'tag', textContent: 'check licence for business use' }));
     name.append(el('br'), el('small', { textContent: tool.description }));
-    const status = el('td', { textContent: 'Checking...' });
+    const status = el('td', { className: 'dim nowrap', textContent: 'Checking...' });
     const btn = el('button', { className: 'ghost run', textContent: 'Install', disabled: true });
-    const box = el('input', { type: 'checkbox' });
+    const box = el('input', { type: 'checkbox', ariaLabel: `Select ${tool.name}` });
     box.onchange = count;
     const guide = el('a', { className: 'link', textContent: 'How to use it' });
     guide.onclick = () => {
@@ -3183,7 +3273,7 @@ async function renderTools(view) {
     for (const { status, btn, tool, box } of rows.values()) {
       const has = installed.includes(tool.id);
       status.textContent = has ? 'Installed' : 'Not installed';
-      status.className = has ? 'good' : '';
+      status.className = has ? 'good nowrap' : 'dim nowrap';
       btn.textContent = has ? 'Remove' : state.online === false && cache.entries[tool.id] ? 'Install from cache' : 'Install';
       btn.disabled = state.running;
       const act = async () => {
@@ -3210,7 +3300,59 @@ async function renderTools(view) {
 function syncButtons() {
   document.querySelectorAll('button.run').forEach((b) => (b.disabled = state.running));
   $('#cancelBtn').hidden = !state.running;
+  document.body.classList.toggle('running', state.running);
 }
+
+// Lists with a tick box (or a choice) in their first cell: a click anywhere on the row ticks it, as it would on
+// the box itself, and each box is named after its row so screen readers say what it ticks. Clicks on the row's
+// own buttons, links and fields still do only their own job.
+{
+  const view = $('#view');
+  const boxOf = (row) => row && row.querySelector(':scope > .chk > input[type="checkbox"], :scope > .chk > input[type="radio"]');
+  view.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.target.closest('button, a, input, select, textarea, label, summary, [contenteditable]')) return;
+    const row = e.target.closest('tr, .result');
+    const box = boxOf(row);
+    if (!box || box.disabled || row.classList.contains('confirm-row') || row.closest('table.pick-table')) return;
+    if (box.type === 'radio') {
+      if (box.checked) return;
+      box.checked = true;
+    } else box.checked = !box.checked;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const name = (box) => {
+    if (box.labels?.length || box.getAttribute('aria-label') || box.title) return;
+    const row = box.closest('tr, .result');
+    const title = row && row.querySelector('strong');
+    if (title) box.setAttribute('aria-label', title.textContent);
+  };
+  new MutationObserver((list) => {
+    for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) n.querySelectorAll('.chk > input').forEach(name);
+  }).observe(view, { childList: true, subtree: true });
+}
+
+/** Folds the output in the bottom panel away, or opens it again. The choice is kept for next time. */
+function setOutputHidden(hide, remember = true) {
+  document.body.classList.toggle('out-hidden', hide);
+  const b = $('#outToggle');
+  b.textContent = hide ? 'Show output' : 'Hide output';
+  b.setAttribute('aria-expanded', String(!hide));
+  if (remember) {
+    try {
+      localStorage.setItem('mk-output-hidden', hide ? '1' : '0');
+    } catch {
+      /* not kept */
+    }
+  }
+}
+$('#outToggle').onclick = () => setOutputHidden(!document.body.classList.contains('out-hidden'));
+setOutputHidden((() => {
+  try {
+    return localStorage.getItem('mk-output-hidden') === '1';
+  } catch {
+    return false;
+  }
+})(), false);
 
 async function run(start, cancel) {
   if (state.running) {
@@ -3222,6 +3364,7 @@ async function run(start, cancel) {
   }
   state.running = true;
   state.cancel = cancel || null;
+  $('#console').classList.remove('failed');
   syncButtons();
   $('#output').textContent = '';
   outChars = 0;
@@ -3229,7 +3372,9 @@ async function run(start, cancel) {
   try {
     await start();
   } catch (err) {
+    // The job could not start or stopped with an error: the panel turns red so the message is not missed.
     $('#runStatus').textContent = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    $('#console').classList.add('failed');
   }
   state.running = false;
   state.cancel = null;
@@ -3340,7 +3485,7 @@ async function renderTweaks(view) {
   if (win) {
     const rx = el('button', { className: 'ghost', textContent: 'Restart Explorer' });
     rx.onclick = () => api.restartExplorer();
-    view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Some changes only show after you sign out or restart Explorer (the taskbar flashes for a moment).' }), rx));
+    view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'Some changes only show after you sign out or restart Explorer (the taskbar flashes for a moment).' }), rx));
   }
   refresh();
 }
@@ -3351,6 +3496,13 @@ const mig = { role: null, recv: null, peers: new Map(), paint: null, status: nul
 
 function migSafeStatus(text) {
   $('#runStatus').textContent = text;
+  // A short message in the bottom panel lights it for a moment, so it is noticed far from the button.
+  const c = $('#console');
+  c.classList.remove('failed', 'told');
+  void c.offsetWidth;
+  c.classList.add('told');
+  clearTimeout(migSafeStatus.timer);
+  migSafeStatus.timer = setTimeout(() => c.classList.remove('told'), 1800);
 }
 function migStatus(text) {
   $('#runStatus').textContent = text;
@@ -3384,7 +3536,7 @@ function renderMigrate(view) {
       mig.role = 'passwords';
       show('migrate');
     };
-    view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Saved passwords are not moved with the files above, because browsers lock them to each computer. MendKit can show you the safe way to move them yourself.' }), pw));
+    view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'Saved passwords are not moved with the files above, because browsers lock them to each computer. MendKit can show you the safe way to move them yourself.' }), pw));
     return;
   }
   const back = el('button', { className: 'ghost', textContent: 'Start over' });
@@ -3394,10 +3546,12 @@ function renderMigrate(view) {
     mig.recv = null;
     mig.peers.clear();
     setProgress(null);
+    // The bottom panel no longer says it is waiting for, or sending to, the other computer.
+    if (!state.running) $('#runStatus').textContent = 'Ready';
     show('migrate');
   };
   view.append(el('div', { className: 'toolbar' }, back));
-  mig.status = el('p', { className: 'lead mig-status' });
+  mig.status = el('p', { className: 'lead mig-status', role: 'status' });
   if (mig.role === 'receive') renderReceive(view);
   else if (mig.role === 'backup') renderBackup(view);
   else if (mig.role === 'restore') renderRestore(view);
@@ -3411,7 +3565,7 @@ async function renderReceive(view) {
     try {
       mig.recv = await api.migReceive();
     } catch (err) {
-      return view.append(el('div', { className: 'notice' }, el('span', { textContent: 'Could not start receiving: ' + (err.message || err) })));
+      return view.append(el('div', { className: 'notice bad' }, el('span', { textContent: 'Could not start receiving: ' + (err.message || err) })));
     }
   }
   if (state.screen !== 'migrate' || mig.role !== 'receive') return;

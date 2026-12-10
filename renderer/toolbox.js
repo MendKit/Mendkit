@@ -45,7 +45,11 @@ function paintToolbox(f, groups) {
     picks.forEach((p) => (p.box.checked = false));
     refresh();
   };
-  f.holder.append(el('div', { className: 'toolbar' }, usual, none));
+  // The tick helpers share the bar with Back, so the screen opens with one row of buttons, not two.
+  f.bar.querySelectorAll('.tb-pick').forEach((n) => n.remove());
+  usual.classList.add('tb-pick');
+  none.classList.add('tb-pick');
+  f.bar.prepend(usual, none);
   if (win && !state.info.elevated) f.holder.append(adminNotice());
   if (state.mode !== 'technician') {
     const tech = el('button', { className: 'ghost', textContent: 'Turn on Technician mode' });
@@ -62,7 +66,8 @@ function paintToolbox(f, groups) {
       const box = el('input', { type: 'checkbox', checked: false });
       box.onchange = refresh;
       picks.push({ c, box });
-      const tags = [levelTag[c.level], c.needsRestart && 'needs a restart', c.admin && win && !state.info.elevated && 'needs administrator'].filter(Boolean).map((t) => el('span', { className: 'tag', textContent: t }));
+      // Changes and deletions are marked in amber, as on the Repair screen.
+      const tags = [levelTag[c.level], c.needsRestart && 'needs a restart', c.admin && win && !state.info.elevated && 'needs administrator'].filter(Boolean).map((t) => el('span', { className: t === levelTag[c.level] ? 'tag hot' : 'tag', textContent: t }));
       const body = el('td', {}, el('strong', { textContent: c.name }), ...tags, el('br'), el('small', { textContent: c.description }));
       if (c.warn) body.append(el('br'), el('small', { className: 'dim', textContent: c.warn }));
       t.append(el('tr', {}, el('td', { className: 'chk' }, box), body));
@@ -86,7 +91,8 @@ function paintToolbox(f, groups) {
     }, start);
   };
   refresh();
-  f.holder.append(el('div', { className: 'result-foot' }, sum, el('label', { className: 'switch' }, override, ` Carry on without a ${net} if one cannot be saved`), go));
+  sum.classList.add('run-sum');
+  f.holder.append(sum, el('div', { className: 'result-foot run-foot' }, go, el('label', { className: 'switch' }, override, ` Carry on without a ${net} if one cannot be saved`)));
   syncButtons();
 }
 
