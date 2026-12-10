@@ -57,6 +57,9 @@ function regTypes(lists: H.HijackLists): void {
   f.ifeo = [{ key: 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\sethc.exe', exe: 'sethc.exe', name: 'Debugger', value: '%windir%\\system32\\cmd.exe', t: 'ExpandString' }];
   const io = regOps(findings(H.analyse(f, lists), 'ifeo')[0])[0];
   must(io.t === 'ExpandString' && io.from === '%windir%\\system32\\cmd.exe', `an expandable redirect is fixed with the wrong type or value: ${JSON.stringify(io)}`);
+  f.ifeo = [{ key: 'k', exe: 'taskmgr.exe', name: 'Debugger', value: '"C:\\Program Files\\SystemInformer\\SystemInformer.exe"', t: 'String' }];
+  const si = findings(H.analyse(f, lists), 'ifeo')[0];
+  must(si.level === 'info' && !si.ticked, 'System Informer replacing Task Manager is ticked for removal');
   must(/Get-MkRegValue "\$base\\\$\(\$k\.PSChildName\)" 'Debugger'/.test(WIN_HIJACK) && !/GetValue\('Debugger'\)/.test(WIN_HIJACK), 'the probe reads Debugger expanded, so the fix never finds the same value');
 }
 
@@ -231,6 +234,8 @@ function encryption(): void {
   const vol = (o: Partial<E.WinVolume>): E.WinVolume => ({ mount: 'E:', type: 'Data', status: 'FullyEncrypted', protection: 'Off', percent: 100, method: 'XtsAes128', lock: 'Unlocked', autoUnlock: false, protectors: [{ type: 'RecoveryPassword', id: '{B}' }], suspendCount: 1, ...o });
   const titles = E.encryptionChecks({ platform: 'win32', elevated: true, win: { quick: [], volumes: [vol({}), vol({ mount: 'F:', protectors: [] })], backups: [], microsoftAccount: false, workAccount: false, domain: false } }).map((c) => c.title);
   must(!titles.some((t) => /::/.test(t)), `a drive title reads "E::": ${titles}`);
+  const keyed = (type: string) => E.encryptionChecks({ platform: 'win32', elevated: true, win: { quick: [], volumes: [vol({ mount: 'D:', type, protection: 'On', suspendCount: null })], backups: [], microsoftAccount: false, workAccount: false, domain: false } }).flatMap((c) => c.actions);
+  must(!keyed('Data').includes('suspend') && keyed('OperatingSystem').includes('suspend') && /NOT_WINDOWS_DRIVE'; exit 3/.test(E.suspendCommand('D:').args.join(' ')), 'a data drive can be "paused for one restart", which Windows only counts for the Windows drive');
   const probe = fs.readFileSync(path.join(__dirname, '..', 'main', 'encryptionprobe.js'), 'utf8');
   must(/MOUNTPOINTS/.test(probe), 'the probe asks lsblk for one mount point only');
 }

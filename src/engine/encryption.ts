@@ -131,7 +131,8 @@ function windowsChecks(f: EncryptionFacts): EncCheck[] {
           ? 'Windows recorded saving the key to an account (listed below). Before firmware or hardware work, make sure the customer can get to it, or save a copy now. Pause protection for one restart before a firmware update.'
           : `MendKit found no record on this computer of the key being saved to an account. That does not prove it was not saved${w.microsoftAccount ? ' (this computer is signed in with a Microsoft account, which usually keeps it)' : ''}. Save a copy now, or check account.microsoft.com/devices/recoverykey while signed in as the customer.`,
         mount: v.mount,
-        actions: ['show-key', 'save-key', 'suspend', 'open-msa'],
+        // Pausing for a number of restarts only exists for the Windows drive; a data drive would stay paused.
+        actions: sys ? ['show-key', 'save-key', 'suspend', 'open-msa'] : ['show-key', 'save-key', 'open-msa'],
       });
     }
     if (!sys && v.autoUnlock) out.push({ id: `vol:${v.mount}:auto`, level: 'info', title: `${name} unlocks by itself`, message: 'This drive unlocks automatically once Windows has started. Moved to another computer it needs its own recovery key, so save that too.', mount: v.mount, actions: ['show-key', 'save-key'] });
@@ -246,7 +247,9 @@ const ps = (id: string, name: string, script: string, ok: string, problem: strin
 /** Pauses BitLocker for one restart, so a firmware update does not ask for the recovery key. */
 export function suspendCommand(mount: string): CommandDef {
   if (!isMount(mount)) throw new Error('Not a drive letter');
-  return ps('bitlocker-suspend', `Pause BitLocker on ${mount} for one restart`, `Suspend-BitLocker -MountPoint '${mount}' -RebootCount 1 -ErrorAction Stop | Out-Null; 'PAUSED'`, `Protection is paused until the next restart; it then resumes by itself. Update the firmware or do the hardware work now. The Drive encryption screen can resume it straight away.`, 'Protection could not be paused. The log has the reason.');
+  // Windows counts restarts only for the Windows drive (DisableKeyProtectors: "only available on OS volumes"):
+  // paused on a data drive it would stay paused, so only the Windows drive is paused.
+  return ps('bitlocker-suspend', `Pause BitLocker on ${mount} for one restart`, `$v = Get-BitLockerVolume -MountPoint '${mount}' -ErrorAction Stop; if ("$($v.VolumeType)" -ne 'OperatingSystem') { 'NOT_WINDOWS_DRIVE'; exit 3 }; Suspend-BitLocker -MountPoint '${mount}' -RebootCount 1 -ErrorAction Stop | Out-Null; 'PAUSED'`, `Protection is paused until the next restart; it then resumes by itself. Update the firmware or do the hardware work now. The Drive encryption screen can resume it straight away.`, 'Protection could not be paused. The log has the reason.', [{ pattern: 'NOT_WINDOWS_DRIVE', level: 'attention', message: 'Not paused: only the Windows drive is paused for one restart. Other drives do not need it for a firmware update.' }]);
 }
 
 export function resumeCommand(mount: string): CommandDef {
