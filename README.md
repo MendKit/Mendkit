@@ -34,7 +34,15 @@ These links always give the newest version:
 | Linux: Fedora, openSUSE | [.rpm](https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-x86_64.rpm) | Double-click, Install, or `sudo dnf install ./MendKit-*.rpm`. |
 | Linux: other | [AppImage](https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-x86_64.AppImage) or [tar.gz](https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-latest-x64.tar.gz) | AppImage on Ubuntu 22.04 and later also needs `libfuse2t64` (`libfuse2` on 22.04). |
 
-The files are served from the project's release bucket, the same place installed copies check for updates. Versioned names (for example `MendKit-Setup-0.19.0.exe`) stay available there too.
+On Windows you can also start the portable version from PowerShell, with nothing installed:
+
+```powershell
+irm mendkit.github.io/win | iex
+```
+
+It downloads the newest portable MendKit, checks it against the SHA-256 fingerprint published with the release, and starts it, asking for administrator rights. A download that does not match is deleted and not started. The copy is kept in `%LOCALAPPDATA%\MendKit\Portable` so the next start is quick, with its settings, logs and undo records in the `MendKitData` folder beside it; delete that folder to remove everything. The script is [website/win](website/win).
+
+The files are served from the project's release bucket, the same place installed copies check for updates. Versioned names (for example `MendKit-Setup-0.20.0.exe`) work for the newest release and the one before it; older ones are removed to keep the bucket small.
 
 ## What it does
 

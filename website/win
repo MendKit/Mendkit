@@ -1,0 +1,122 @@
+# MendKit for Windows, started from PowerShell:
+#
+#     irm mendkit.github.io/win | iex
+#
+# This downloads the portable MendKit, checks it against the SHA-256 fingerprint published with each
+# release, and starts it. Nothing is installed. The copy is kept in %LOCALAPPDATA%\MendKit\Portable so
+# the next start is quick, and MendKit keeps its settings, logs and undo records in the MendKitData
+# folder beside it. Delete that folder to remove everything.
+#
+# Source: https://github.com/MendKit/Mendkit/blob/main/website/win
+
+& {
+    $ErrorActionPreference = 'Stop'
+    $bucket = 'https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev'
+    $site = 'https://mendkit.github.io'
+
+    function Say([string]$text, [string]$color = 'Gray') { Write-Host $text -ForegroundColor $color }
+
+    function Get-Download([string]$url, [string]$to, [long]$size) {
+        $request = [Net.WebRequest]::Create($url)
+        $request.UserAgent = 'MendKit-launcher'
+        $response = $request.GetResponse()
+        try {
+            $in = $response.GetResponseStream()
+            $out = [IO.File]::Open($to, [IO.FileMode]::CreateNew)
+            try {
+                $buffer = New-Object byte[] 262144
+                $done = 0L
+                $shown = -1
+                while (($n = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    $out.Write($buffer, 0, $n)
+                    $done += $n
+                    $percent = [int][math]::Floor(100 * $done / [math]::Max($size, 1))
+                    if ($percent -ne $shown -and $percent -le 100) {
+                        $shown = $percent
+                        $status = '{0} of {1} MB' -f [math]::Round($done / 1MB), [math]::Round($size / 1MB)
+                        Write-Progress -Activity 'Downloading MendKit' -Status $status -PercentComplete $percent
+                    }
+                }
+            } finally {
+                $out.Dispose()
+            }
+        } finally {
+            $response.Dispose()
+            Write-Progress -Activity 'Downloading MendKit' -Completed
+        }
+    }
+
+    try {
+        if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
+            throw "This command is for Windows. For a Mac or Linux, download MendKit from $site"
+        }
+        if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.Major -lt 10) {
+            throw 'MendKit needs 64-bit Windows 10 or 11.'
+        }
+        # Windows PowerShell 5.1 may not offer TLS 1.2 by default.
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        } catch {}
+
+        Say 'MendKit: checking for the latest version...' 'Cyan'
+        $ProgressPreference = 'SilentlyContinue'
+        $info = Invoke-RestMethod -Uri "$bucket/version.json" -UseBasicParsing -Headers @{ 'Cache-Control' = 'no-cache' }
+        $ProgressPreference = 'Continue'
+        $file = $info.files.portable
+        if (-not $file -or -not $file.name -or -not $file.size -or -not $file.sha256) {
+            throw "The download information for the latest version is incomplete. Try again in a few minutes, or download MendKit from $site"
+        }
+        if ($file.name -notmatch '^MendKit-Portable-[0-9]+\.[0-9]+\.[0-9]+\.exe$' -or $file.sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw "The download information looks wrong, so nothing was downloaded. Download MendKit from $site instead."
+        }
+        $want = ([string]$file.sha256).ToLowerInvariant()
+
+        $dir = Join-Path $env:LOCALAPPDATA 'MendKit\Portable'
+        [void](New-Item -ItemType Directory -Force -Path $dir)
+        $exe = Join-Path $dir $file.name
+
+        $haveCopy = (Test-Path -LiteralPath $exe) -and ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -eq $want)
+        if ($haveCopy) {
+            Say "Using the copy of MendKit $($info.version) already downloaded and checked."
+        } else {
+            Say ('Downloading MendKit {0} ({1} MB)...' -f $info.version, [math]::Round($file.size / 1MB))
+            $part = "$exe.$PID.part"
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            try {
+                Get-Download "$bucket/$($file.name)" $part ([long]$file.size)
+                $got = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant()
+            } catch {
+                Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+                throw "The download did not finish ($($_.Exception.Message)). Check the internet connection and try again."
+            }
+            if ($got -ne $want) {
+                Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+                throw "The download did not match its published fingerprint, so it was deleted and not started. Try again. If it happens again, download MendKit from $site"
+            }
+            Move-Item -LiteralPath $part -Destination $exe -Force
+            Say 'Download checked: it matches the published fingerprint.' 'Green'
+        }
+
+        # Earlier versions from previous starts. The MendKitData folder is kept.
+        Get-ChildItem -LiteralPath $dir -Filter 'MendKit-Portable-*.exe*' |
+            Where-Object { $_.FullName -ne $exe } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+
+        if ($env:MENDKIT_LAUNCH_TEST -eq '1') {
+            Say 'Test run: MendKit was checked but not started.'
+            return
+        }
+
+        Say 'Starting MendKit. Windows asks whether to let it make changes: choose Yes for the full set of repairs.'
+        try {
+            Start-Process -FilePath $exe -Verb RunAs
+        } catch {
+            Say 'Administrator rights were not given, so MendKit starts without them. Steps that need them will say so.' 'Yellow'
+            Start-Process -FilePath $exe
+        }
+        Say 'MendKit is starting. You can close this window.' 'Green'
+    } catch {
+        Write-Host ''
+        Write-Host $_.Exception.Message -ForegroundColor Red
+    }
+}

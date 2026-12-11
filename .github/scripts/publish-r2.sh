@@ -71,21 +71,23 @@ for f in "${!latest[@]}"; do
     --content-disposition "attachment; filename=\"$f\""
 done
 
-# 3. version.json for the website: the version, date and the real file names and sizes.
+# 3. version.json for the website and the PowerShell launcher: the version, date, and the real file names,
+#    sizes and SHA-256 fingerprints (the launcher refuses a download that does not match).
 size() { stat -c %s "$1"; }
+sha() { sha256sum "$1" | cut -d" " -f1; }
 cat > version.json <<JSON
 {
   "version": "$v",
   "released": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "files": {
-    "windows": { "name": "MendKit-Setup-$v.exe", "size": $(size "MendKit-Setup-$v.exe") },
-    "portable": { "name": "MendKit-Portable-$v.exe", "size": $(size "MendKit-Portable-$v.exe") },
-    "mac": { "name": "MendKit-$v-arm64.dmg", "size": $(size "MendKit-$v-arm64.dmg") },
-    "macIntel": { "name": "MendKit-$v-x64.dmg", "size": $(size "MendKit-$v-x64.dmg") },
-    "appimage": { "name": "MendKit-$v-x86_64.AppImage", "size": $(size "MendKit-$v-x86_64.AppImage") },
-    "targz": { "name": "MendKit-$v-x64.tar.gz", "size": $(size "MendKit-$v-x64.tar.gz") },
-    "deb": { "name": "MendKit-$v-amd64.deb", "size": $(size "MendKit-$v-amd64.deb") },
-    "rpm": { "name": "MendKit-$v-x86_64.rpm", "size": $(size "MendKit-$v-x86_64.rpm") }
+    "windows": { "name": "MendKit-Setup-$v.exe", "size": $(size "MendKit-Setup-$v.exe"), "sha256": "$(sha "MendKit-Setup-$v.exe")" },
+    "portable": { "name": "MendKit-Portable-$v.exe", "size": $(size "MendKit-Portable-$v.exe"), "sha256": "$(sha "MendKit-Portable-$v.exe")" },
+    "mac": { "name": "MendKit-$v-arm64.dmg", "size": $(size "MendKit-$v-arm64.dmg"), "sha256": "$(sha "MendKit-$v-arm64.dmg")" },
+    "macIntel": { "name": "MendKit-$v-x64.dmg", "size": $(size "MendKit-$v-x64.dmg"), "sha256": "$(sha "MendKit-$v-x64.dmg")" },
+    "appimage": { "name": "MendKit-$v-x86_64.AppImage", "size": $(size "MendKit-$v-x86_64.AppImage"), "sha256": "$(sha "MendKit-$v-x86_64.AppImage")" },
+    "targz": { "name": "MendKit-$v-x64.tar.gz", "size": $(size "MendKit-$v-x64.tar.gz"), "sha256": "$(sha "MendKit-$v-x64.tar.gz")" },
+    "deb": { "name": "MendKit-$v-amd64.deb", "size": $(size "MendKit-$v-amd64.deb"), "sha256": "$(sha "MendKit-$v-amd64.deb")" },
+    "rpm": { "name": "MendKit-$v-x86_64.rpm", "size": $(size "MendKit-$v-x86_64.rpm"), "sha256": "$(sha "MendKit-$v-x86_64.rpm")" }
   }
 }
 JSON

@@ -355,6 +355,11 @@ a:hover .roll > span + span, button:hover .roll > span + span, a:focus-visible .
 .system h3 { font-size: 2.4rem; font-stretch: 125%; text-transform: lowercase; letter-spacing: -0.03em; }
 .system .needs { color: var(--soft); }
 .system .other { color: var(--soft); font-size: .95rem; }
+/* One line to start MendKit from PowerShell, with a button that copies it. */
+.oneline { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; padding: 6px 6px 6px 14px; border-radius: 12px; background: rgba(6, 35, 29, .55); box-shadow: inset 0 0 0 1px var(--line-2); }
+.oneline code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 600 .92rem var(--mono); color: var(--mint); }
+.oneline button { flex: none; border: 0; border-radius: 8px; padding: 7px 12px; background: var(--mat-3); color: var(--text); font: 700 .85rem var(--body); cursor: pointer; }
+.oneline button:hover { background: var(--mint); color: var(--mint-ink); }
 .system .yours { display: none; align-self: flex-start; font-size: .82rem; font-weight: 700; color: var(--mint-ink); background: var(--mint); border-radius: 999px; padding: 4px 11px; }
 .system.mine { box-shadow: inset 0 0 0 2px var(--mint); }
 .system.mine .yours { display: inline-block; }
@@ -679,6 +684,8 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 110px; overflow: hid
           <p class="needs">Windows 10 or 11, 64-bit, including Windows on ARM.</p>
           <a class="cta magnetic" href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-Setup-latest.exe"><span class="roll"><span>Download for Windows</span><span aria-hidden="true">Download for Windows</span></span><small data-file="windows">Installer</small></a>
           <p class="other">Or the <a href="https://pub-a4ba3af629e94c87a8e9aec1b8e48df7.r2.dev/MendKit-Portable-latest.exe">portable version</a><span data-size="portable"></span>: one file that runs without installing.</p>
+          <p class="other">Or start the portable version from PowerShell. It downloads, checks the file against its published fingerprint, and starts:</p>
+          <div class="oneline"><code id="oneline">irm mendkit.github.io/win | iex</code><button type="button" data-copy="oneline">Copy</button></div>
           <details>
             <summary>How to install</summary>
             <ol>
@@ -1143,6 +1150,16 @@ if (finePointer && !reduce) {
     text.innerHTML = copy[on ? 'tech' : 'simple'];
   });
 })();
+
+// ---------- copy buttons ----------
+for (const b of document.querySelectorAll('[data-copy]')) {
+  b.addEventListener('click', async () => {
+    const text = document.getElementById(b.dataset.copy).textContent;
+    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+    catch { getSelection().selectAllChildren(document.getElementById(b.dataset.copy)); b.textContent = 'Press Ctrl+C'; }
+    setTimeout(() => { b.textContent = 'Copy'; }, 1800);
+  });
+}
 
 // ---------- screens: a cylinder of screenshots, turned by scrolling and tilted by the pointer ----------
 (() => {

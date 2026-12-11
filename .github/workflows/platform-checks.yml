@@ -5,7 +5,7 @@ name: Windows and Mac checks
 # Check for app updates does, and builds the app and uses the built copy through its own screens.
 on:
   push:
-    paths: ['definitions/**', 'src/**', 'renderer/**', 'package.json', '.github/workflows/platform-checks.yml']
+    paths: ['definitions/**', 'src/**', 'renderer/**', 'package.json', '.github/workflows/platform-checks.yml', 'website/win', '.github/scripts/test-launcher.ps1']
   workflow_dispatch:
 
 jobs:
@@ -21,6 +21,9 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npx tsc -p tsconfig.json
       - run: node dist/scripts/windows-check.js
+      - name: The PowerShell launcher (irm mendkit.github.io/win | iex) downloads, checks and refuses bad downloads
+        shell: pwsh
+        run: ./.github/scripts/test-launcher.ps1
       - name: Regression tests for fixed defects (backup, restore, migration, clean-up, erase)
         run: node dist/scripts/bug-hunt-tests.js
       - name: Failures are explained in plain words (codes, phrases and the runner)
