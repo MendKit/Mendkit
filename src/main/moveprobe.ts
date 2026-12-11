@@ -18,7 +18,6 @@ import { CertInfo, drivesFromBookmarks, drivesFromWindows, emptyBundle, HereNow,
 import { Platform } from '../engine/types';
 import { nmcliAddArgs, nmFieldsTerse, parseNmcliShow, parseWindowsProfile, WifiProfile, windowsProfileXml } from '../engine/wifi';
 import { exportWlanXml } from './sysinfoprobe';
-import { powershellScript } from './system';
 import { childEnv } from '../engine/runner';
 
 // Windows PowerShell 5.1 cannot load its own modules (the certificate cmdlets) with PowerShell 7's module path.
@@ -28,6 +27,17 @@ const run = (cmd: string, args: string[], opts: { timeout?: number; env?: NodeJS
   });
 
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/** A PowerShell script's JSON output (UTF-8, no progress records), run without PowerShell 7's module path. */
+async function psJson(script: string, timeout: number): Promise<any> {
+  const encoded = Buffer.from(`$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;${script}`, 'utf16le').toString('base64');
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { timeout });
+  try {
+    return JSON.parse(r.out);
+  } catch {
+    return null;
+  }
+}
 
 export const WIN_MOVE_CAPTURE = `
 $ErrorActionPreference = 'SilentlyContinue'
@@ -183,7 +193,7 @@ export async function captureSettings(o: { computer: string; staging: string; wi
   b.wifiKeys = o.wifiKeys && b.wifi.some((w) => !!w.key);
   if (wifi.note) b.notes.push(wifi.note);
   if (platform === 'win32') {
-    const r = (await powershellScript(WIN_MOVE_CAPTURE, 180000)) ?? {};
+    const r = (await psJson(WIN_MOVE_CAPTURE, 180000)) ?? {};
     b.printers = printersFromWindows({ printers: list(r.printers), ports: list(r.ports), default: r.default });
     b.arch = String(r.arch ?? '').toLowerCase().replace('amd64', 'x64') || undefined;
     b.drives = drivesFromWindows(list(r.drives));
@@ -338,7 +348,7 @@ export async function probeHere(): Promise<HereNow & { wallpaper?: string; class
   const home = os.homedir();
   const wifi = (await captureWifi(false)).wifi.map((w) => w.name);
   if (platform === 'win32') {
-    const r = (await powershellScript(WIN_MOVE_HERE, 120000)) ?? {};
+    const r = (await psJson(WIN_MOVE_HERE, 120000)) ?? {};
     const letters = list(r.mapped).map(String);
     for (let c = 65; c <= 90; c++) if (fs.existsSync(`${String.fromCharCode(c)}:\\`)) letters.push(String.fromCharCode(c));
     const local = process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
@@ -474,7 +484,7 @@ ConvertTo-Json -InputObject $out -Compress
 
 /** Drives locked by BitLocker that the person may want to unlock first. */
 export async function lockedBitlocker(): Promise<string[]> {
-  if (process.platform === 'win32') return list(await powershellScript(WIN_LOCKED_DRIVES, 60000)).map(String);
+  if (process.platform === 'win32') return list(await psJson(WIN_LOCKED_DRIVES, 60000)).map(String);
   if (process.platform === 'linux') {
     const r = await run('lsblk', ['-J', '-o', 'NAME,FSTYPE,MOUNTPOINT,SIZE,LABEL']);
     const { bitlockerFromLsblk } = await import('../engine/olddrive');

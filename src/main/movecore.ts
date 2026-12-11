@@ -156,7 +156,8 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     records = new Map();
     rewriteQueue = [];
     receiveNotes = [];
-    const settingsDir = newArrivalDir();
+    // Made when something arrives for it, so waiting on the Receive screen leaves no empty folders behind.
+    const settingsDir = path.join(arrivedDir, new Date().toISOString().replace(/[:.]/g, '-'));
     return {
       info: info(),
       rootsFor: (peer: PeerInfo) => {
@@ -196,6 +197,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
           const bundle = readBundle(raw);
           pending = { bundle, dir: settingsDir, from: peer.name, when: new Date().toISOString() };
           // The copy kept on disk has no Wi-Fi passwords; the passwords stay in memory until applied.
+          fs.mkdirSync(settingsDir, { recursive: true });
           fs.writeFileSync(path.join(settingsDir, 'settings.json'), JSON.stringify(bundleForDrive(bundle, false), null, 2));
         } catch {
           /* not a bundle: ignored */
