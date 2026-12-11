@@ -3599,6 +3599,7 @@ async function renderReceive(view) {
   }
   if (mig.last && mig.last.role === 'receive') view.insertBefore(migLastCard(), mig.status);
   if (live && live.arriving) return; // the progress keeps coming in below
+  if (!state.running) setProgress(null); // a finished move's bar is not left at 100% while waiting for the next
   migStatus(r.topUp ? 'Waiting for the old computer to send again (top up)...' : 'Waiting for the old computer...');
 }
 
