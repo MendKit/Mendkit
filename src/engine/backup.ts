@@ -365,7 +365,7 @@ export function runRestore(opts: { dir: string; roots: Record<string, string>; i
  * Copies items straight from an old drive's folders into this computer's folders.
  * Existing files are never overwritten, and every copy is read back and compared by SHA-256.
  */
-export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record<string, string>; apps?: unknown | null; appsFile?: string; onEvent: (e: MigrateEvent) => void }): JobHandle {
+export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record<string, string>; apps?: unknown | null; appsFile?: string; onEvent: (e: MigrateEvent) => void; onArrived?: (item: string, target: string) => void }): JobHandle {
   let cancelled = false;
   const done = (async (): Promise<MigrateSummary> => {
     const t0 = Date.now();
@@ -405,6 +405,7 @@ export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record
             }
             summary.copied++;
             summary.copiedBytes += st.size;
+            opts.onArrived?.(spec.id, r.to);
             if (r.renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${spec.id}/${path.relative(root, r.to).split(path.sep).join('/')}` });
           }
         } catch (err) {

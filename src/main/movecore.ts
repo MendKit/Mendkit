@@ -1,0 +1,531 @@
+/**
+ * Migrate, the core additions: the pre-move report and its customer copy, settings (Wi-Fi, printers, mapped
+ * drives, desktop, fonts, certificates) captured on the old computer and applied on the new one through the
+ * safety system, Outlook and game saves, accounts with other names, settings from an old drive's registry,
+ * the move record and the final top-up. The handlers for sending, receiving, backing up and restoring stay in
+ * main.ts and call into this file.
+ */
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { AccountRef, planAccounts, rewriteArrived, rootsForPlan, USER_FOLDERS } from '../engine/accounts';
+import { GameDef, gameNotes, loadGames } from '../engine/gamesaves';
+import { ArrivedFile, ItemSpec, MigrateSummary, PeerInfo, scanItems } from '../engine/migrate';
+import { moreItems, moreRoots, oldMoreItems, SETTINGS_ITEM } from '../engine/moveitems';
+import { bitlockerAdvice, hiveFiles, isLiveProfile, OLD_HIVE_KEYS, oldItems, OldProfile, readOldHive, HIVE_SWEEP_SCRIPT } from '../engine/olddrive';
+import { bundleFromOldLinux, bundleFromOldWindows } from '../engine/oldsettings';
+import { outlookPlan } from '../engine/outlook';
+import { ASSUMED_SPEED, buildReport, fileResults, ItemResult, LinkKind, matchResults, PreMoveReport, premoveHtml, ReportItem, ReportSection, reportText, withEstimate } from '../engine/premove';
+import { requireConfirmed } from '../engine/safety';
+import { ActionStep, Engine } from '../engine/runner';
+import { ApplyEntry, applyPlan, bundleForDrive, readBundle, SettingsBundle, undoCommand, undoLabel, UndoRecord } from '../engine/sysmove';
+import { listMoveRecords, MoveRecord, topUpWords } from '../engine/topup';
+import { CommandDef, Platform, RunSummary } from '../engine/types';
+import { needsKey } from '../engine/wifi';
+import { addBookmark, addWifiNmcli, addWifiWindows, captureSettings, currentValue, importPfx, lockedBitlocker, placeWallpaper, probeHere, removeBookmark } from './moveprobe';
+import { ITEM_SUPPLIERS, MoveContext, MoveRole, REPORT_PROVIDERS } from './movehooks';
+import { isElevated } from './system';
+import { saveNewFile } from './job';
+
+/** The settings that came with a move, waiting to be applied. Held in memory: it may hold Wi-Fi passwords. */
+interface Pending {
+  bundle: SettingsBundle;
+  /** Where the settings' files (wallpaper, certificates, the printer export) are on this computer. */
+  dir: string;
+  from: string;
+  when: string;
+}
+
+export interface MoveCoreCtx {
+  engine: Engine;
+  getWin: () => BrowserWindow | null;
+  settings: { helpContact?: { name: string; email: string; phone: string } };
+  technician: () => boolean;
+  /** This account's own items (main.ts migrateItems). */
+  baseItems: () => ItemSpec[];
+  /** The profiles found on the old drive chosen in Copy from an old drive. */
+  oldProfile: (index: number) => OldProfile | undefined;
+}
+
+const SETTINGS_PARTS = ['set-wifi', 'set-printers', 'set-drives', 'set-desktop', 'set-certs'] as const;
+
+export function registerMoveCore(ctx: MoveCoreCtx) {
+  const data = app.getPath('userData');
+  const movesDir = path.join(data, 'moves');
+  const arrivedDir = path.join(data, 'arrived-settings');
+  const undoFile = path.join(data, 'move-undo.json');
+  const speedFile = path.join(data, 'move-speed.json');
+  const defs = path.join(app.getAppPath(), 'definitions');
+  let games: GameDef[] = [];
+  try {
+    games = loadGames(defs);
+  } catch {
+    games = [];
+  }
+  const platform = process.platform as Platform;
+  const home = os.homedir();
+  const dirs = () => ({ platform, home, appData: app.getPath('appData'), localAppData: process.env.LOCALAPPDATA, documents: app.getPath('documents'), programFilesX86: process.env['ProgramFiles(x86)'] });
+  let pending: Pending | null = null;
+  let lastReport: { report: PreMoveReport; role: MoveRole } | null = null;
+  let lastResults: ItemResult[] = [];
+
+  // A hive left loaded by a run that was stopped is unloaded at start (it is MendKit's own copy, never the old drive).
+  // Quietly, without a job of its own: only hives named MendKit-Old-<8 hex digits> are touched.
+  if (platform === 'win32' && isElevated()) {
+    setTimeout(() => {
+      require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', HIVE_SWEEP_SCRIPT], { windowsHide: true, timeout: 60000 }, () => undefined);
+    }, 5000);
+  }
+
+  /** A random id for this copy of MendKit, so the other side's move record for it is found again at the top-up. */
+  const machineId = (): string => {
+    const f = path.join(data, 'machine-id');
+    try {
+      const v = fs.readFileSync(f, 'utf8').trim();
+      if (/^[0-9a-f]{16,64}$/.test(v)) return v;
+    } catch {
+      /* first time */
+    }
+    const v = crypto.randomBytes(16).toString('hex');
+    fs.writeFileSync(f, v);
+    return v;
+  };
+  const info = () => ({ machine: machineId(), platform, user: os.userInfo().username, home, version: app.getVersion() });
+
+  // ----- items -----
+  const supplierCtx = (role: MoveRole, extra: Partial<MoveContext> = {}): MoveContext => ({ role, platform, home, ...extra });
+  /** Everything this computer can send: its own folders and settings, Outlook, fonts, games, and the plugged-in suppliers. */
+  const sendItems = async (role: MoveRole, settingsDir?: string | null): Promise<ItemSpec[]> => {
+    const out = [...ctx.baseItems(), ...moreItems(dirs(), games, settingsDir)];
+    for (const s of ITEM_SUPPLIERS) if (s.items) out.push(...(await s.items(supplierCtx(role))));
+    const seen = new Set<string>();
+    return out.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+  };
+  /** Where everything lands on this computer for a given sender. */
+  const extraRoots = (role: MoveRole, settingsDir: string, from?: PeerInfo | { platform?: string; home?: string; user?: string }): Record<string, string> => {
+    const r = moreRoots(dirs(), games, settingsDir, from?.platform);
+    for (const s of ITEM_SUPPLIERS) if (s.roots) Object.assign(r, s.roots(supplierCtx(role, { from })));
+    return r;
+  };
+  const newArrivalDir = () => {
+    const d = path.join(arrivedDir, new Date().toISOString().replace(/[:.]/g, '-'));
+    fs.mkdirSync(d, { recursive: true });
+    return d;
+  };
+
+  // ----- accounts on this computer -----
+  /** Accounts on this computer that files can go to: this one always; others only as administrator on Windows (elsewhere the system does not let MendKit write into another person's folders). */
+  const localAccounts = (): AccountRef[] => {
+    const me: AccountRef = { name: os.userInfo().username, home, platform };
+    if (platform !== 'win32' || !isElevated()) return [me];
+    const users = path.dirname(home);
+    const out = [me];
+    try {
+      for (const n of fs.readdirSync(users)) {
+        const h = path.join(users, n);
+        if (/^(public|default|default user|all users|defaultapppool)$/i.test(n) || path.resolve(h) === path.resolve(home)) continue;
+        if (fs.existsSync(path.join(h, 'NTUSER.DAT'))) out.push({ name: n, home: h, platform });
+      }
+    } catch {
+      /* only this account */
+    }
+    return out;
+  };
+  /** The folders of an account on this computer: this account's from the system, another's from its usual layout. */
+  const accountItems = (a: AccountRef): ItemSpec[] => (path.resolve(a.home) === path.resolve(home) ? ctx.baseItems() : oldItems({ name: a.name, home: a.home, platform, systemRoot: path.dirname(path.dirname(a.home)) }));
+  let receiveAccount: string | null = null;
+  ipcMain.handle('move-accounts', () => ({ accounts: localAccounts().map((a) => ({ name: a.name, home: a.home, me: path.resolve(a.home) === path.resolve(home) })), canOthers: platform === 'win32' && isElevated(), current: receiveAccount ?? home }));
+
+  // ----- receiving (network) -----
+  let topUpPeer: string | null = null;
+  let records = new Map<string, MoveRecord>();
+  let rewriteQueue: { files: string[]; from: { home: string; platform: string }; to: { home: string; platform: Platform } }[] = [];
+  const recordFor = (peer: PeerInfo): MoveRecord => {
+    const id = peer.machine ?? `name-${peer.name}`;
+    let r = records.get(id);
+    if (!r) records.set(id, (r = new MoveRecord(movesDir, id, peer.name)));
+    return r;
+  };
+  /** Options for startDestination: where things land, the top-up, the move record and the settings. */
+  const destinationOptions = (opts: { topUp?: string | null; account?: string | null }) => {
+    topUpPeer = opts.topUp ?? null;
+    receiveAccount = opts.account ?? null;
+    records = new Map();
+    rewriteQueue = [];
+    const settingsDir = newArrivalDir();
+    return {
+      info: info(),
+      rootsFor: (peer: PeerInfo) => {
+        const accounts = localAccounts();
+        const target = accounts.find((a) => path.resolve(a.home) === path.resolve(receiveAccount ?? home)) ?? accounts[0];
+        const fromAcc: AccountRef = { name: peer.user ?? peer.name, home: peer.home ?? '', platform: (peer.platform as Platform) ?? platform };
+        const plan = planAccounts([{ from: fromAcc, to: target }])[0];
+        const roots = { ...extraRoots('receive', settingsDir, peer), ...rootsForPlan(accountItems(target), plan) };
+        if (peer.home && peer.platform) rewriteQueue.push({ files: [], from: { home: peer.home, platform: peer.platform }, to: { home: target.home, platform } });
+        return roots;
+      },
+      topUpFor: (peer: PeerInfo) => {
+        if (!topUpPeer) return null;
+        const id = peer.machine ?? `name-${peer.name}`;
+        if (id !== topUpPeer) return null;
+        return recordFor(peer);
+      },
+      onArrived: (peer: PeerInfo, f: ArrivedFile) => {
+        recordFor(peer).add(f);
+        if (f.how !== 'same' && !USER_FOLDERS.has(f.item) && rewriteQueue.length) rewriteQueue[rewriteQueue.length - 1].files.push(f.target);
+      },
+      onSettings: (peer: PeerInfo, raw: unknown) => {
+        try {
+          const bundle = readBundle(raw);
+          pending = { bundle, dir: settingsDir, from: peer.name, when: new Date().toISOString() };
+          // The copy kept on disk has no Wi-Fi passwords; the passwords stay in memory until applied.
+          fs.writeFileSync(path.join(settingsDir, 'settings.json'), JSON.stringify(bundleForDrive(bundle, false), null, 2));
+        } catch {
+          /* not a bundle: ignored */
+        }
+      },
+    };
+  };
+  /** After a transfer arrived: save the move record, rewrite the old home folder in settings that just arrived. */
+  const afterReceive = async (): Promise<string[]> => {
+    const notes: string[] = [];
+    for (const r of records.values()) r.flush();
+    for (const q of rewriteQueue) {
+      const done = await rewriteArrived(q.files, q.from, q.to);
+      const n = done.reduce((a, d) => a + d.count, 0);
+      if (n) notes.push(`${n} mention${n === 1 ? '' : 's'} of the old account's folder (${q.from.home}) in ${done.length} settings file${done.length === 1 ? '' : 's'} now point to ${q.to.home}.`);
+    }
+    for (const s of ITEM_SUPPLIERS) if (s.afterArrival) notes.push(...(await s.afterArrival(supplierCtx('receive'), rewriteQueue.flatMap((q) => q.files)).catch(() => [])));
+    return notes;
+  };
+  ipcMain.handle('move-topups', () => listMoveRecords(movesDir).map((r) => ({ peer: r.peer, name: r.peerName, first: r.firstMove, last: r.lastMove, files: r.files })));
+
+  // ----- capture on the old computer -----
+  /** Captures the ticked settings into a fresh folder that goes with the move. */
+  const capture = async (parts: string[], o: { keys: boolean; macAskWifi?: boolean; pfxPassword?: string | null; light?: boolean }): Promise<{ bundle: SettingsBundle; dir: string }> => {
+    const dir = path.join(data, 'outgoing-settings', new Date().toISOString().replace(/[:.]/g, '-'));
+    const bundle = await captureSettings({ computer: os.hostname(), staging: dir, wifiKeys: o.keys && parts.includes('set-wifi'), macAskWifi: o.macAskWifi, pfxPassword: parts.includes('set-certs') ? o.pfxPassword ?? null : null, elevated: isElevated(), light: o.light });
+    if (!parts.includes('set-wifi')) bundle.wifi = [];
+    if (!parts.includes('set-printers')) {
+      bundle.printers = [];
+      delete bundle.printbrm;
+    }
+    if (!parts.includes('set-drives')) bundle.drives = [];
+    if (!parts.includes('set-desktop')) bundle.desktop = { pins: [], defaults: [] };
+    if (!parts.includes('set-certs')) bundle.certs = [];
+    return { bundle, dir };
+  };
+  /** Removes MendKit's own folder of settings files made for one move (it can hold password-protected certificates). */
+  const dropStaging = (dir: string | null) => {
+    if (dir && dir.startsWith(path.join(data, 'outgoing-settings'))) fs.rmSync(dir, { recursive: true, force: true });
+  };
+
+  // ----- the pre-move report -----
+  const fileItem = (s: { id: string; label: string; files: number; bytes: number }, root: string): ReportItem => ({ id: s.id, name: s.label, verdict: 'move', selected: true, detail: USER_FOLDERS.has(s.id) ? `${s.files.toLocaleString()} files.` : 'App settings, without saved passwords, cookies or caches.', bytes: s.bytes, files: s.files, technical: root });
+  const settingsSection = (b: SettingsBundle, role: MoveRole): ReportSection => {
+    const items: ReportItem[] = [];
+    const keysCome = role === 'send' || (role === 'olddrive' && b.wifiKeys);
+    const ent = b.wifi.filter((w) => w.kind === 'enterprise');
+    const plain = b.wifi.filter((w) => w.kind !== 'enterprise');
+    if (plain.length) items.push({ id: 'set-wifi', name: `Wi-Fi networks (${plain.length})`, verdict: 'move', selected: true, detail: role === 'send' ? `${plain.map((w) => w.ssid).slice(0, 6).join(', ')}${plain.length > 6 ? ' and more' : ''}, with their passwords over the encrypted link${platform === 'darwin' ? ' (when you let macOS hand them over)' : ''}.` : role === 'backup' ? 'The network names. The passwords go on the drive only if you tick that below, and are then readable by anyone who has the drive.' : keysCome ? 'The network names and passwords, read from the old drive.' : 'The network names only: an old drive cannot give the passwords (they are encrypted for the old computer).', after: !keysCome ? 'Join each Wi-Fi network from the Wi-Fi menu and type its password (often on a sticker on the router).' : undefined, technical: plain.map((w) => `${w.ssid}: ${w.kind}${w.hidden ? ', hidden' : ''}`).join('\n') });
+    for (const w of ent) items.push({ id: `wifi-ent-${w.ssid}`, name: `Work or school Wi-Fi: ${w.ssid}`, verdict: 'manual', selected: false, detail: `Signs in with each person's own account (${w.eap ?? '802.1X'}), so there is no shared password to move.`, after: `Join ${w.ssid} from the Wi-Fi menu and sign in with the work or school account.` });
+    const real = b.printers.filter((p) => p.connection !== 'virtual');
+    if (real.length) items.push({ id: 'set-printers', name: `Printers (${real.length})`, verdict: 'move', selected: true, detail: `${real.map((p) => p.name).slice(0, 5).join(', ')}${real.length > 5 ? ' and more' : ''}. Network printers are added on the new computer${b.printbrm || (platform === 'win32' && role !== 'olddrive' && isElevated()) ? ', with their drivers when it runs Windows' : ''}; a printer whose driver cannot move is listed with its make and model.`, after: real.some((p) => p.connection === 'usb') ? 'Plug the USB printers into the new computer.' : undefined, technical: real.map((p) => `${p.name}: ${p.driver || 'driver unknown'}, ${p.connection}${p.uri ? ` ${p.uri}` : ''}`).join('\n') });
+    if (b.drives.length) items.push({ id: 'set-drives', name: `Mapped network drives (${b.drives.length})`, verdict: 'move', selected: true, detail: 'The drive letters and network paths only, never a user name or password. The new computer asks for the password when it connects.', technical: b.drives.map((d) => `${d.letter ? `${d.letter}: ` : ''}${d.path}`).join('\n') });
+    const d = b.desktop;
+    if (d.wallpaper || d.pins.length || d.defaults.length) items.push({ id: 'set-desktop', name: 'Desktop: wallpaper, pinned apps, default apps', verdict: 'move', selected: true, detail: `${d.wallpaper ? 'The wallpaper. ' : ''}${d.pins.length ? `${d.pins.length} pinned apps${platform === 'win32' ? ' (Windows lets only the person pin them, so they are listed)' : ''}. ` : ''}${d.defaults.length ? `Default apps (${d.defaults.map((x) => x.app).join(', ')})${platform !== 'linux' ? ', listed with the Settings page to set them, because the system protects them' : ''}.` : ''}`.trim(), after: d.pins.length && platform === 'win32' ? 'Pin the apps listed in the results to the taskbar and Start again (right-click, Pin to taskbar).' : undefined });
+    if (b.certs.length) items.push({ id: 'set-certs', name: `Personal certificates (${b.certs.length})`, verdict: 'move', selected: true, detail: role === 'olddrive' ? 'The public certificates. Their private keys are encrypted for the old computer and cannot come off its drive.' : 'The public certificates. Their private keys only if you choose that and set a password for them.', technical: b.certs.map((c) => `${c.subject} (${c.thumb.slice(0, 8)}, until ${c.expires.slice(0, 10)}${c.hasKey ? ', has a private key' : ''})`).join('\n') });
+    for (const n of b.notes) items.push({ id: `note-${crypto.createHash('sha1').update(n).digest('hex').slice(0, 8)}`, name: 'Note', verdict: 'skip', selected: false, detail: n });
+    return { id: 'settings', title: 'Settings', items };
+  };
+  const leftBehind = (role: MoveRole): ReportSection => ({
+    id: 'left',
+    title: 'What does not move, and why',
+    items: [
+      { id: 'passwords', name: 'Saved passwords and cookies in browsers', verdict: 'manual', selected: false, detail: 'Browsers lock them to the old computer. Use the browser\'s own sync or password export (Migrate, Move saved passwords).', before: 'Turn on sync in each browser, or export its passwords (Migrate, Move saved passwords).' },
+      { id: 'programs', name: 'Programs themselves', verdict: 'manual', selected: false, detail: 'Programs are installed fresh on the new computer from the app list, not copied.' },
+      { id: 'mail-accounts', name: 'Email and other account sign-ins', verdict: 'manual', selected: false, detail: 'Accounts are signed in again on the new computer; their passwords are not moved.' },
+      { id: 'system', name: 'Windows, macOS or Linux itself, drivers and caches', verdict: 'skip', selected: false, detail: 'The new computer has its own system; caches and temporary files are made again.' },
+      ...(role === 'olddrive' ? [{ id: 'dpapi', name: 'Wi-Fi passwords and certificate keys on the old drive', verdict: 'skip' as const, selected: false, detail: 'They are encrypted for the old computer\'s own sign-in, which only that computer can undo.' }] : []),
+    ],
+  });
+  const gamesSection = (items: { id: string; label: string; files: number; bytes: number; root: string }[], notes: { id: string; name: string; detail: string }[]): ReportSection | null => {
+    const out: ReportItem[] = items.map((g) => ({ id: g.id, name: g.label, verdict: 'move', selected: true, detail: `${g.files.toLocaleString()} files.`, bytes: g.bytes, files: g.files, technical: g.root }));
+    for (const n of notes) out.push({ id: `game-note-${n.id}`, name: n.name, verdict: n.detail.includes('Documents') ? 'skip' : 'manual', selected: false, detail: n.detail, ...(n.detail.includes('Documents') ? {} : { after: `${n.name}: sign in on the new computer to get the saves back.` }) });
+    return out.length ? { id: 'games', title: 'Game saves', items: out } : null;
+  };
+
+  /** Builds the report for sending, backing up, or copying from an old drive. */
+  const makeReport = async (role: MoveRole, old?: { profile: OldProfile; bundle: SettingsBundle | null; apps: string[] }): Promise<PreMoveReport> => {
+    const outlookIds = new Set(['outlook-pst', 'outlook-signatures', 'outlook-templates', 'outlook-autocomplete']);
+    const items = old ? [...oldItems(old.profile), ...oldMoreItems(old.profile, games)] : await sendItems(role);
+    const scanned = await scanItems(items);
+    const root = new Map(items.map((i) => [i.id, i.root]));
+    const bundle = old ? old.bundle : (await capture([...SETTINGS_PARTS], { keys: false, light: true }).then((c) => (dropStaging(c.dir), c.bundle)));
+    const providers: { id: string; title: string; run: () => Promise<ReportSection | null> }[] = [
+      { id: 'files', title: 'Files and app settings', run: async () => ({ id: 'files', title: 'Files and app settings', items: scanned.filter((s) => !outlookIds.has(s.id) && !s.id.startsWith('game-') && s.id !== SETTINGS_ITEM).map((s) => fileItem(s, root.get(s.id) ?? '')) }) },
+      { id: 'apps', title: 'Apps', run: async () => ({ id: 'apps', title: 'Apps', items: [{ id: 'app-list', name: old ? `App list (${old.apps.length} found on the old drive)` : 'List of installed apps', verdict: 'reinstall', selected: old ? old.apps.length > 0 : true, detail: old ? `A best guess from the old program folders: ${old.apps.slice(0, 10).join(', ')}${old.apps.length > 10 ? ' and more' : ''}.` : 'The new computer reinstalls the apps it can match, even on a different system.', after: 'On the new computer, click "Reinstall apps from the old computer" on the results screen.' }] }) },
+      { id: 'settings', title: 'Settings', run: async () => (bundle ? settingsSection(bundle, role) : null) },
+      {
+        id: 'outlook',
+        title: 'Outlook',
+        run: async () => {
+          if (!bundle?.outlook) return null;
+          const lines = outlookPlan(bundle.outlook, platform, { classic: bundle.outlook.classic, newOutlook: bundle.outlook.newOutlook });
+          const sizes = new Map(scanned.map((s) => [s.id, s]));
+          return { id: 'outlook', title: 'Outlook', items: lines.map((l) => ({ id: l.id, name: l.name, verdict: l.verdict === 'move' && !sizes.has(l.id) ? 'skip' : l.verdict, selected: l.verdict === 'move' && sizes.has(l.id), detail: l.detail, before: l.before, after: l.after, bytes: sizes.get(l.id)?.bytes ?? l.bytes, files: sizes.get(l.id)?.files ?? l.files, technical: l.technical })) };
+        },
+      },
+      { id: 'games', title: 'Game saves', run: async () => gamesSection(scanned.filter((s) => s.id.startsWith('game-')).map((s) => ({ ...s, root: root.get(s.id) ?? '' })), old ? [] : gameNotes(games, platform, dirs(), (p) => fs.existsSync(p))) },
+      // ----- Sections from other parts of MendKit (programs) are plugged in through src/main/movehooks.ts -----
+      ...REPORT_PROVIDERS.map((p) => ({ id: p.id, title: p.title, run: () => p.run(supplierCtx(role, old ? { old: old.profile } : {})) })),
+      { id: 'left', title: 'What does not move, and why', run: async () => leftBehind(role) },
+    ];
+    const r = await buildReport(old ? `${old.profile.name}'s old drive` : os.hostname(), platform, providers);
+    const link: LinkKind = role === 'backup' ? 'drive' : role === 'olddrive' ? 'olddrive' : 'unknown';
+    const measured = readSpeed(link);
+    return withEstimate(r, { bytesPerSecond: measured ?? ASSUMED_SPEED[link], measured: !!measured, link, parallel: role === 'send' ? 4 : 1 });
+  };
+  const readSpeed = (link: LinkKind): number | null => {
+    try {
+      const s = JSON.parse(fs.readFileSync(speedFile, 'utf8'));
+      return typeof s[link] === 'number' && s[link] > 0 ? s[link] : null;
+    } catch {
+      return null;
+    }
+  };
+  const saveSpeed = (link: LinkKind, bps: number) => {
+    if (!(bps > 0)) return;
+    let s: Record<string, number> = {};
+    try {
+      s = JSON.parse(fs.readFileSync(speedFile, 'utf8'));
+    } catch {
+      /* first time */
+    }
+    s[link] = Math.round(bps);
+    fs.writeFileSync(speedFile, JSON.stringify(s, null, 2));
+  };
+
+  ipcMain.handle('move-report', async (_e, role: string) => {
+    if (role !== 'send' && role !== 'backup') throw new Error('Bad role');
+    const report = await makeReport(role);
+    lastReport = { report, role };
+    lastResults = [];
+    return report;
+  });
+  ipcMain.handle('move-report-save', async (_e, how: string, mode: string, unticked: string[]) => {
+    if (!lastReport) throw new Error('Make the report first');
+    const { applyTicks } = await import('../engine/premove');
+    const report = applyTicks(lastReport.report, Array.isArray(unticked) ? unticked.map(String) : []);
+    const results = lastResults.length ? matchResults(report, lastResults) : undefined;
+    const html = premoveHtml(report, { mode: mode === 'technician' && ctx.technician() ? 'technician' : 'simple', results, shop: ctx.settings.helpContact, version: app.getVersion() });
+    let file: string | null = null;
+    if (how !== 'print') {
+      file = await saveNewFile(ctx.getWin(), 'Save the move report', app.getPath('documents'), `Move report - ${report.computer.replace(/[^\p{L}\p{N} .'-]+/gu, '').slice(0, 60)} - ${new Date().toISOString().slice(0, 10)}.pdf`, { name: 'PDF', extensions: ['pdf'] });
+      if (!file) return null;
+    }
+    const w = new BrowserWindow({ show: false, webPreferences: { javascript: false } });
+    try {
+      await w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      if (how === 'print') return await new Promise<boolean>((resolve) => w.webContents.print({ printBackground: true }, (ok) => resolve(ok)));
+      // "wx": fails if something appeared at that name since the question, rather than replacing it.
+      fs.writeFileSync(file!, await w.webContents.printToPDF({ pageSize: 'Letter', printBackground: true }), { flag: 'wx' });
+      return file;
+    } finally {
+      w.destroy();
+    }
+  });
+  ipcMain.handle('move-results', () => (lastReport && lastResults.length ? matchResults(lastReport.report, lastResults) : []));
+
+  /** After a send, backup or old-drive copy: what happened to each report item. */
+  const noteResults = (role: MoveRole, s: MigrateSummary, scannedIds: { id: string; label: string; files: number }[], settingsSent: string[]) => {
+    if (!lastReport) return;
+    const res: ItemResult[] = [];
+    for (const sec of ['files', 'outlook', 'games']) res.push(...fileResults(sec, scannedIds, s.failed, s.cancelled).filter((x) => lastReport!.report.sections.some((r) => r.id === sec && r.items.some((i) => `${sec}/${i.id}` === x.key))));
+    for (const sk of s.skippedItems ?? []) for (const sec of ['files', 'outlook', 'games']) res.push({ key: `${sec}/${sk.id}`, outcome: 'failed', detail: sk.reason });
+    for (const p of settingsSent) res.push({ key: `settings/${p}`, outcome: s.cancelled ? 'partly' : 'moved', detail: role === 'send' ? 'Sent to the new computer. Apply it there (Apply settings from the old computer).' : role === 'backup' ? 'Saved with the backup. Apply it after restoring.' : 'Read from the old drive. Apply it on this computer.' });
+    if (s.appsListed) res.push({ key: 'apps/app-list', outcome: 'moved', detail: `A list of ${s.appsListed} apps went with the move.` });
+    lastResults = res;
+    if (s.speed && s.copiedBytes > 50e6) saveSpeed(role === 'backup' ? 'drive' : role === 'olddrive' ? 'olddrive' : 'unknown', s.speed);
+  };
+
+  // ----- old drive: settings from its registry, and several accounts -----
+  const oldSettings = async (p: OldProfile, dir: string): Promise<SettingsBundle | null> => {
+    if (p.platform === 'linux') return bundleFromOldLinux(p);
+    if (p.platform !== 'win32') return null;
+    const f = hiveFiles(p);
+    const runner = platform === 'win32' && isElevated() ? { run: (script: string) => runPs(script) } : undefined;
+    const nt = f.ntuser ? await readOldHive(f.ntuser, OLD_HIVE_KEYS.ntuser, { workDir: os.tmpdir(), useReg: !!runner, runner, depth: 6 }) : null;
+    const sw = f.software ? await readOldHive(f.software, OLD_HIVE_KEYS.software, { workDir: os.tmpdir(), useReg: !!runner, runner, depth: 2 }) : null;
+    const b = bundleFromOldWindows(p, nt?.dump ?? null, sw?.dump ?? null, dir);
+    for (const r of [nt, sw]) if (r?.problem) b.notes.push(r.problem);
+    return b;
+  };
+  const runPs = (script: string): Promise<string> =>
+    new Promise((resolve) => {
+      const { execFile } = require('child_process') as typeof import('child_process');
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 300000, maxBuffer: 64 * 1024 * 1024 }, (_err, out) => resolve(String(out ?? '')));
+    });
+  ipcMain.handle('move-old-report', async (_e, index: number, apps: string[]) => {
+    const profile = ctx.oldProfile(Number(index));
+    if (!profile || isLiveProfile(profile.home, home)) throw new Error('Choose the old drive first');
+    const dir = newArrivalDir();
+    const bundle = await oldSettings(profile, dir);
+    if (bundle) pending = { bundle, dir, from: `${profile.name}'s old drive`, when: new Date().toISOString() };
+    const report = await makeReport('olddrive', { profile, bundle, apps: Array.isArray(apps) ? apps.map(String) : [] });
+    lastReport = { report, role: 'olddrive' };
+    lastResults = [];
+    return report;
+  });
+  ipcMain.handle('move-bitlocker', async () => {
+    const locked = await lockedBitlocker().catch(() => [] as string[]);
+    return { locked, advice: locked.length ? bitlockerAdvice(platform, locked.join(', ')) : bitlockerAdvice(platform) };
+  });
+
+  // ----- applying the settings on the new computer -----
+  const planNow = async (): Promise<{ entries: ApplyEntry[]; here: Awaited<ReturnType<typeof probeHere>> }> => {
+    if (!pending) throw new Error('No settings from an old computer are waiting. They come with Receive, Restore or Copy from an old drive.');
+    const here = await probeHere();
+    const entries = applyPlan(pending.bundle, here, { settingsDir: pending.dir, fontsDir: platform === 'win32' ? path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'Microsoft', 'Windows', 'Fonts') : undefined, dockBackup: platform === 'darwin' ? path.join(data, `dock-before-${Date.now()}.plist`) : undefined, picturesDir: app.getPath('pictures') });
+    return { entries, here };
+  };
+  /** The plan for the screen: no passwords, ever. */
+  const forScreen = (e: ApplyEntry) => ({ id: e.id, section: e.section, name: e.name, verdict: e.verdict, detail: e.detail, after: e.after, page: e.page, warn: e.safety?.warn, undo: e.safety?.undo, technical: e.technical, withKey: e.action?.kind === 'pfx-import' });
+  ipcMain.handle('move-settings', async () => {
+    if (!pending) return null;
+    const { entries } = await planNow();
+    return { from: pending.from, when: pending.when, keys: pending.bundle.wifiKeys && pending.bundle.wifi.some((w) => needsKey(w) && !!w.key), entries: entries.map(forScreen), notes: pending.bundle.notes };
+  });
+  ipcMain.handle('move-settings-open', (_e, page: string) => {
+    if (!/^ms-settings:[a-z-]+$/.test(String(page))) throw new Error('Bad page');
+    if (platform === 'win32') shell.openExternal(String(page));
+    return platform === 'win32';
+  });
+  const readUndo = (): (UndoRecord & { id: string; when: string; from: string })[] => {
+    try {
+      const l = JSON.parse(fs.readFileSync(undoFile, 'utf8'));
+      return Array.isArray(l) ? l : [];
+    } catch {
+      return [];
+    }
+  };
+  const writeUndo = (l: unknown[]) => fs.writeFileSync(undoFile, JSON.stringify(l, null, 2));
+
+  ipcMain.handle('move-settings-apply', async (_e, ids: string[], confirmed?: boolean, pfxPassword?: string) => {
+    // Changes the new computer's settings: only after the question on the screen.
+    requireConfirmed(confirmed, 'Applying the settings from the old computer');
+    const { entries, here } = await planNow();
+    const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
+    const chosen = entries.filter((e) => want.has(e.id) && (e.verdict === 'move' || e.action?.kind === 'wallpaper') && (e.command || e.action));
+    if (!chosen.length) throw new Error('Tick at least one setting to apply');
+    const from = pending!.from;
+    const recs: { step: string; recs: UndoRecord[] }[] = [];
+    const steps: (CommandDef | ActionStep)[] = [];
+    for (const e of chosen) {
+      // Values as they are now, so the Undo Center can put them back.
+      if (e.undo?.kind === 'favorites') e.undo.previous = await currentValue('favorites', e.undo.schema);
+      if (e.undo?.kind === 'default-app') e.undo.previous = await currentValue('default-app', e.undo.mime);
+      const rs = [...(e.undo ? [e.undo] : []), ...(e.undos ?? [])];
+      if (e.command) {
+        steps.push(e.command);
+        recs.push({ step: e.command.id, recs: rs });
+        continue;
+      }
+      const a = e.action!;
+      const id = `move-${e.id.replace(/[^\w-]+/g, '-')}`;
+      const step = (name: string, ok: string, problem: string, fn: () => Promise<{ ok: boolean; note?: string }>): ActionStep => ({ id, name, admin: false, ok, problem, action: async () => fn() });
+      if (a.kind === 'wifi-windows') steps.push(step(`Add the Wi-Fi network ${a.profile.ssid}`, `${a.profile.ssid} was added.`, `${a.profile.ssid} could not be added. Join it from the Wi-Fi menu.`, () => addWifiWindows(a.profile, isElevated())));
+      else if (a.kind === 'wifi-nmcli') steps.push(step(`Add the Wi-Fi network ${a.profile.ssid}`, `${a.profile.ssid} was added.`, `${a.profile.ssid} could not be added. Join it from the Wi-Fi menu.`, () => addWifiNmcli(a.profile)));
+      else if (a.kind === 'bookmark') steps.push(step(`Add the network place ${a.url}`, `${a.url} is in the file manager's list.`, 'The network place could not be added.', () => addBookmark(a.url)));
+      else if (a.kind === 'pfx-import') {
+        if (!pfxPassword) throw new Error(`Type the password chosen on the old computer for the certificate ${a.cert.subject}.`);
+        steps.push(step(`Add the certificate ${a.cert.subject} with its private key`, 'The certificate and its private key were added.', 'The certificate could not be added.', () => importPfx(a.cert.file!, pfxPassword)));
+      } else if (a.kind === 'wallpaper') {
+        const set = e.verdict === 'move';
+        const prev = here.wallpaper ?? '';
+        steps.push(step(set ? 'Set the wallpaper' : 'Copy the wallpaper into Pictures', set ? 'The wallpaper from the old computer is set.' : 'The wallpaper picture is in Pictures, Wallpaper from old computer.', 'The wallpaper could not be set. Choose it from Pictures, Wallpaper from old computer.', async () => {
+          const placed = await placeWallpaper(a.file, app.getPath('pictures'));
+          if (!set) return { ok: true };
+          const { wallpaperCommand } = await import('../engine/sysmove');
+          const schema = platform === 'linux' && here.linuxDesktop === 'cinnamon' ? 'org.cinnamon.desktop.background' : undefined;
+          const def = wallpaperCommand(platform, placed, schema);
+          const r = await new Promise<number>((resolve) => require('child_process').execFile(def.exec, def.args, { windowsHide: true, timeout: 60000 }, (err: any) => resolve(err ? 1 : 0)));
+          return r === 0 ? { ok: true } : { ok: false, note: 'The picture is in Pictures, Wallpaper from old computer; set it from the desktop settings.' };
+        }));
+        if (set && prev) rs.push({ kind: 'wallpaper', platform, previous: prev, ...(platform === 'linux' && here.linuxDesktop === 'cinnamon' ? { schema: 'org.cinnamon.desktop.background' } : {}) });
+      }
+      recs.push({ step: id, recs: rs });
+    }
+    const summary = await ctx.engine.runSteps('move-settings', 'Settings from the old computer', 'command', steps, { elevated: isElevated() });
+    // Record what can be put back, for every change that went through.
+    let log = '';
+    try {
+      log = fs.readFileSync(summary.logFile, 'utf8');
+    } catch {
+      /* the records still say what was asked for */
+    }
+    const journal = readUndo();
+    const when = new Date().toISOString();
+    for (const st of summary.steps) {
+      if (st.status !== 'ok') continue;
+      const r = recs.find((x) => x.step === st.command);
+      let list = r?.recs ?? [];
+      if (st.command === 'move-printers-printbrm') {
+        const m = /MK_ADDED_PRINTERS (\[.*\]|"[^"]*"|null)/.exec(log);
+        const names: string[] = m ? ([] as string[]).concat(JSON.parse(m[1]) ?? []) : [];
+        list = names.map((name) => ({ kind: 'printer', platform, name }));
+      }
+      for (const rec of list) journal.push({ ...rec, id: crypto.randomBytes(6).toString('hex'), when, from });
+    }
+    writeUndo(journal);
+    // Matched back to the report, when the move started here.
+    if (lastReport) for (const st of summary.steps) lastResults.push({ key: `settings/${st.command}`, outcome: st.status === 'ok' ? 'moved' : 'failed', detail: st.friendly.message });
+    // The passwords are no longer needed once used: networks not chosen keep theirs only until MendKit closes.
+    return summary;
+  });
+  ipcMain.handle('move-undo-list', () => readUndo().map((r) => ({ id: r.id, when: r.when, from: r.from, label: undoLabel(r) })));
+  ipcMain.handle('move-undo', async (_e, id: string) => {
+    const r = readUndo().find((x) => x.id === String(id));
+    if (!r) throw new Error('MendKit has no record of that change');
+    let summary: RunSummary;
+    if (r.kind === 'bookmark') summary = await ctx.engine.runSteps('move-undo', `Put back: ${undoLabel(r)}`, 'command', [{ id: 'move-undo-bookmark', name: `Remove ${r.url} from the file manager's list`, admin: false, ok: 'Removed.', problem: 'It could not be removed.', action: async () => removeBookmark(r.url) }], { elevated: isElevated() });
+    else {
+      const def = undoCommand(r);
+      if (!def) throw new Error(r.kind === 'wallpaper' || r.kind === 'favorites' || r.kind === 'default-app' ? 'There was nothing set before, so there is nothing to put back. Change it in the system settings.' : 'This change cannot be put back automatically.');
+      summary = await ctx.engine.runSteps('move-undo', `Put back: ${undoLabel(r)}`, 'command', [def], { elevated: isElevated() });
+    }
+    if (summary.steps[0]?.status === 'ok') writeUndo(readUndo().filter((x) => x.id !== r.id));
+    return summary;
+  });
+
+  return {
+    /** The items on an old drive: its user folders and app settings, Outlook, fonts and game saves. */
+    oldSendItems: (p: OldProfile) => [...oldItems(p), ...oldMoreItems(p, games)],
+    games: () => games,
+    sendItems,
+    extraRoots,
+    newArrivalDir,
+    destinationOptions,
+    afterReceive,
+    info,
+    capture,
+    dropStaging,
+    noteResults,
+    topUpWords,
+    localAccounts,
+    accountItems,
+    machineId,
+    /** Settings that arrived (network, restore, old drive), held for the Apply screen. */
+    setPending: (bundle: SettingsBundle, dir: string, fromName: string) => {
+      pending = { bundle, dir, from: fromName, when: new Date().toISOString() };
+    },
+    hasPending: () => !!pending,
+    pendingSummary: () => (pending ? { from: pending.from, wifi: pending.bundle.wifi.length, printers: pending.bundle.printers.length } : null),
+    reportText: () => (lastReport ? reportText(lastReport.report, ctx.technician() ? 'technician' : 'simple', lastResults.length ? matchResults(lastReport.report, lastResults) : undefined) : ''),
+    planAccounts,
+  };
+}
+
+export type MoveCore = ReturnType<typeof registerMoveCore>;
