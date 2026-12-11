@@ -523,9 +523,15 @@ export function classifyLinux(inv: Inventory, data: ProgramData, o: ClassifyOpti
   const l = inv.linux!;
   const target = o.target ?? 'linux';
   const out: Program[] = [];
-  for (const p of l.packages) {
-    // Snaps are known by MendKit's app id or name (spotify, vlc); packages by their name for that manager.
-    const app = data.apps.find((a) => (p.via === 'flatpak' ? a.flatpak === p.name : p.via === 'snap' ? a.id === p.name || a.name.toLowerCase() === p.name : (a as any)[p.via] === p.name));
+  for (let p of l.packages) {
+    // Snaps are known by MendKit's app id or name (spotify, vlc); packages by their name for that manager, and the
+    // parts of a suite (libreoffice-calc, libreoffice-writer) by the suite's package, listed once.
+    const named = (a: AppDef) => (a as any)[p.via] as string | undefined;
+    const app = data.apps.find((a) => (p.via === 'flatpak' ? a.flatpak === p.name : p.via === 'snap' ? a.id === p.name || a.name.toLowerCase() === p.name : named(a) === p.name || (!!named(a) && p.name.startsWith(`${named(a)}-`))));
+    if (app && p.via !== 'flatpak' && p.via !== 'snap' && named(app) !== p.name) {
+      if (out.some((o) => o.app === app.id)) continue;
+      p = { ...p, name: named(app)!, title: app.name };
+    }
     const base = { id: `linux:${p.via}:${p.name}`, name: p.title || p.name, version: p.version, publisher: '', rules: rulesFor({ name: p.name, app: app?.id, platform: 'linux', pkg: p.name }, data.rules), app: app?.id, technical: `${p.via} ${p.name}` };
     const kind = kindOf(p.title || p.name, '', data.kinds);
     let v: Program;

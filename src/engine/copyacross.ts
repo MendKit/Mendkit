@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ChangeRecord, FileChange, mkdirRecorded, PathEnv, readJournal, recordProblems, saveRecord, SECRET_FILE, SECRET_KEY, SECRET_VALUE, sha256 } from './appsettings';
+import { ChangeRecord, FileChange, mkdirRecorded, PathEnv, readJournal, recordProblems, saveRecord, SECRET_FILE, SECRET_KEY, SECRET_VALUE, sha256, undoRecord, writeJournal } from './appsettings';
 import { ItemSpec } from './migrate';
 import { PathMap, rewritePath } from './pathmap';
 import { ApplyOp, normKey, RegKeyDump, RegistryIO, RegType, UndoValue } from './registry';
@@ -512,3 +512,66 @@ export function copyRecordProblems(r: ChangeRecord, undoDir: string, env: PathEn
 }
 
 export const copyRecords = (journal: string): ChangeRecord[] => readJournal(journal).filter((r) => r.kind === 'copy');
+
+type RunPs = <T>(script: string, input: unknown, timeoutMs?: number) => Promise<T>;
+
+/**
+ * Puts a copied program in place on this computer: refused when its folder or its registry keys are already
+ * here; files never replace anything; registry values only added; startup entries added switched off;
+ * shortcuts, tasks (switched off) and firewall rules made; then the program is started once and closed.
+ * The record is saved before each change, so the Undo Center (or one click after a failed test) removes
+ * exactly what was added. Used by the Programs step and by the Windows real-machine check.
+ */
+export async function applyCopy(o: { plan: CopyPlan; staged: { part: string; dir: string }[]; env: PathEnv; map: PathMap; reg: RegistryIO; journal: string; recordId: string; runPs: RunPs; write: (s: string) => void; testSeconds?: number }): Promise<{ ok: boolean; note: string; tested: boolean }> {
+  const { plan, map, write } = o;
+  const refusals = copyRefusals(plan);
+  if (refusals.length) return { ok: false, note: refusals.join(' '), tested: false };
+  const t = copyTargets(plan, o.staged, o.env, map);
+  if (fs.existsSync(t.folder) && fs.readdirSync(t.folder).length) return { ok: false, note: `${t.folder} is already there, so the copy was refused: ${plan.name} may already be installed. Nothing was changed.`, tested: false };
+  const ops = copyRegistryOps(plan, map);
+  const present = await o.reg.exists(plan.topKeys);
+  if (present.length) return { ok: false, note: `${plan.name} already has settings in the registry here (${present[0]}), so the copy was refused. Nothing was changed.`, tested: false };
+  const rec: ChangeRecord = { id: o.recordId, kind: 'copy', when: new Date().toISOString(), title: `${plan.name} (copied across)`, platform: 'win32', files: [], dirs: [], values: [], keys: [], extras: [], status: 'in-progress', folder: t.folder, publisher: plan.publisher };
+  const save = () => writeJournal(o.journal, [...readJournal(o.journal).filter((x) => x.id !== rec.id), rec]);
+  const placed = placeFiles(t, rec, o.journal, write);
+  const r = await o.reg.apply(ops.ops);
+  if (r.rolledBack) {
+    await undoRecord(rec, null, { write });
+    writeJournal(o.journal, readJournal(o.journal).filter((x) => x.id !== rec.id));
+    return { ok: false, note: `The registry part could not be written (${r.results.find((x) => x.done === 'failed')?.err ?? 'refused'}), so the copied files were removed again. Nothing is left behind.`, tested: false };
+  }
+  rec.keys = r.createdKeys.filter((k) => copyKeyDeletable(k));
+  rec.values = valuesOutsideCreated(r.results, ops.ops, r.createdKeys);
+  save();
+  const a = await o.reg.apply(ops.approved);
+  rec.values.push(...valuesOutsideCreated(a.results, ops.approved, []));
+  save();
+  const ex = copyExtras(plan, map);
+  const made = await o.runPs<{ made: NonNullable<ChangeRecord['extras']> | NonNullable<ChangeRecord['extras']>[number]; notes: string[] | string }>(COPY_EXTRAS_SCRIPT, { shortcuts: ex.shortcuts, tasks: ex.tasks, firewall: ex.firewall }).catch((err) => ({ made: [], notes: [String((err as Error).message ?? err)] }));
+  rec.extras = Array.isArray(made.made) ? made.made : made.made ? [made.made] : [];
+  rec.status = 'done';
+  save();
+  for (const n of [...ex.skipped, ...(Array.isArray(made.notes) ? made.notes : made.notes ? [made.notes] : [])]) write(`${n}\n`);
+  if (placed.kept.length) write(`Kept files already there (not replaced): ${placed.kept.length}\n`);
+  write(`Registry keys added: ${rec.keys.length}; values added to existing keys: ${rec.values.length}; startup entries switched off: ${plan.runs.length}\n`);
+  const test = await o.runPs<{ started: boolean; running: boolean; window: boolean; exitCode: number | null; error: string }>(TEST_START_SCRIPT, { exe: rewritePath(plan.mainExe, map), folder: t.folder, seconds: o.testSeconds ?? 10 }, 120000);
+  const v = testVerdict(test, plan.name);
+  write(`${v.message}\n`);
+  if (!v.ok) return { ok: false, note: `${v.message} Use "Undo this copy" (or the Undo Center) to remove exactly what was added.`, tested: true };
+  return { ok: true, note: `${v.message} ${placed.added} files added. Its startup entries are switched off: turn them on in Startup items if wanted. The Undo Center can remove it.`, tested: true };
+}
+
+/** Puts back one record (settings or a copied program): shortcuts, tasks and firewall rules first, then files and registry. */
+export async function undoChanges(rec: ChangeRecord, reg: RegistryIO | null, runPs: RunPs, write: (s: string) => void): Promise<{ complete: boolean; note: string }> {
+  const notes: string[] = [];
+  if (rec.extras?.length) {
+    const r = await runPs<{ done: string[] | string; left: string[] | string }>(COPY_EXTRAS_UNDO_SCRIPT, { extras: rec.extras }).catch((err) => ({ done: [], left: [String((err as Error).message ?? err)] }));
+    for (const d of ([] as string[]).concat(r.done ?? [])) if (d) write(`  removed: ${d}\n`);
+    notes.push(...([] as string[]).concat(r.left ?? []).filter(Boolean));
+  }
+  const out = await undoRecord(rec, reg, { write });
+  notes.push(...out.leftAlone.map((x) => `Left alone: ${x}`), ...out.failed);
+  for (const n of notes) write(`${n}\n`);
+  const complete = out.complete && !notes.some((n) => !n.startsWith('Left alone'));
+  return { complete, note: `${out.restored} put back, ${out.removed} removed${out.leftAlone.length ? `, ${out.leftAlone.length} left alone because they changed after MendKit wrote them` : ''}.${out.failed.length ? ` ${out.failed.length} could not be changed; the log says why.` : ''}` };
+}

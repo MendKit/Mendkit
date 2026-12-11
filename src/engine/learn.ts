@@ -113,6 +113,37 @@ $w.Close()
 [IO.File]::WriteAllText($env:MK_OUT, (@{ done = $script:count; mode = $mode } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
 `;
 
+type Run = (cmd: string, args: string[]) => Promise<{ code: number; out: string }>;
+
+/**
+ * Starts the learn-mode session writing into `dir` (MendKit's own folder): any session of the same name left by
+ * a crash is stopped first. Both providers at once from a providers file, or, where logman refuses that, one
+ * provider and then the other added to the running session. Throws, with logman's words, if neither works.
+ */
+export async function etwStart(dir: string, run: Run): Promise<void> {
+  const pf = path.join(dir, 'providers.txt');
+  const etl = path.join(dir, 'learn.etl');
+  fs.writeFileSync(pf, providersFile());
+  await run('logman.exe', etwStopArgs());
+  let r = await run('logman.exe', etwStartArgs(etl, pf));
+  if (r.code !== 0) {
+    await run('logman.exe', etwStopArgs());
+    r = await run('logman.exe', etwStartOneArgs(etl));
+    if (r.code === 0) r = await run('logman.exe', etwAddFileArgs());
+  }
+  if (r.code !== 0) {
+    await run('logman.exe', etwStopArgs());
+    throw new Error(`Windows did not start the trace: ${r.out.trim().split('\n').pop() || `logman ended with code ${r.code}`}`);
+  }
+}
+
+/** Reads the stopped session's file for these processes, through TRACE_READ_SCRIPT. */
+export async function etwRead(dir: string, pids: number[], runPs: <T>(script: string, input: unknown, timeoutMs?: number) => Promise<T>): Promise<TraceFacts> {
+  const out = path.join(dir, 'events.jsonl');
+  await runPs(TRACE_READ_SCRIPT, { etl: path.join(dir, 'learn.etl'), out, pids }, 900000);
+  return parseEtwLines(fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n') : []);
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Reading what the trace saw
 // ---------------------------------------------------------------------------------------------------------

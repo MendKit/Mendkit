@@ -12,9 +12,9 @@ import { homePathMap, rewritePath } from '../engine/pathmap';
 import { ChangeRecord, CollectUnit, PathEnv, pathEnvFrom, planCollection, readJournal, readUserRules, recordProblems, restoreSettings, ruleProblems, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, undoRecord, writeJournal, writeUserRules } from '../engine/appsettings';
 import { classify, Inventory, installPlanHere, loadProgramData, newTag, Program, PROGRAM_ITEM, programItemRoot, programMigrationItems, ProgramData, programsReportSection, ProgramSelection, readIncoming, readInventory, restorePlan, setProgramsContext } from '../engine/programs';
 import { windowsRegistryIO, RegistryIO, runPsJson } from '../engine/registry';
-import { COPY_EXTRAS_SCRIPT, COPY_EXTRAS_UNDO_SCRIPT, COPY_PLAN_SCRIPT, copyExtras, copyItems, copyKeyDeletable, copyRecordProblems, CopyPlan, copyRefusals, copyRegistryOps, copyTargets, placeFiles, planFrom, planNames, TEST_START_SCRIPT, testVerdict, valuesOutsideCreated } from '../engine/copyacross';
+import { applyCopy, COPY_PLAN_SCRIPT, copyItems, copyRecordProblems, CopyPlan, copyRefusals, planFrom, planNames, undoChanges } from '../engine/copyacross';
 import { describeOfficeKeys, loadLicenses, OFFICE_KEYS_SCRIPT } from '../engine/licenses';
-import { changedFiles, etwAddFileArgs, etwStartArgs, etwStartOneArgs, etwStopArgs, LEARN_MAX_MINUTES, LearnResult, parseEtwLines, parseStrace, PROCESS_WATCH_SCRIPT, providersFile, ruleFromLearn, snapshot, Snapshot, straceArgs, summarizeLearn, TRACE_READ_SCRIPT, WATCHDOG_SCRIPT, watchRoots } from '../engine/learn';
+import { changedFiles, etwRead, etwStart, etwStopArgs, LEARN_MAX_MINUTES, LearnResult, parseStrace, PROCESS_WATCH_SCRIPT, ruleFromLearn, snapshot, Snapshot, straceArgs, summarizeLearn, WATCHDOG_SCRIPT, watchRoots } from '../engine/learn';
 import { isElevated } from './system';
 import { psJson } from '../engine/programs';
 
@@ -413,46 +413,11 @@ export function registerPrograms(ctx: Ctx): void {
         ok: `${c.name} was copied across and started.`,
         problem: `${c.name} was not copied across.`,
         action: async (write) => {
-          const refusals = copyRefusals(plan);
-          if (refusals.length) return { ok: false, note: refusals.join(' ') };
           const map = homePathMap({ from: 'win32', to: 'win32', fromHome: plan.home || m.home, toHome: e.home, extra: fs.existsSync(path.win32.parse(plan.folder).root) ? [] : [{ from: plan.folder, to: path.win32.join(e.programFiles ?? 'C:\\Program Files', path.win32.basename(plan.folder)) }] });
           const staged = c.items.map((it) => ({ part: it.part, dir: programItemRoot(files.incoming(), it.item)! }));
-          const t = copyTargets(plan, staged, e, map);
-          if (fs.existsSync(t.folder) && fs.readdirSync(t.folder).length) return { ok: false, note: `${t.folder} is already there, so the copy was refused: ${c.name} may already be installed. Nothing was changed.` };
-          const ops = copyRegistryOps(plan, map);
-          const present = await windowsRegistryIO.exists(plan.topKeys);
-          if (present.length) return { ok: false, note: `${c.name} already has settings in the registry here (${present[0]}), so the copy was refused. Nothing was changed.` };
-          const rec: ChangeRecord = { id: recordId, kind: 'copy', when: new Date().toISOString(), title: `${c.name} (copied across)`, platform: 'win32', files: [], dirs: [], values: [], keys: [], extras: [], status: 'in-progress', folder: t.folder, publisher: plan.publisher };
-          const journal = files.journal();
-          const kept = placeFiles(t, rec, journal, write);
-          const r = await windowsRegistryIO.apply(ops.ops);
-          if (r.rolledBack) {
-            await undoRecord(rec, null, { write });
-            writeJournal(journal, readJournal(journal).filter((x) => x.id !== rec.id));
-            return { ok: false, note: `The registry part could not be written (${r.results.find((x) => x.done === 'failed')?.err ?? 'refused'}), so the copied files were removed again. Nothing is left behind.` };
-          }
-          rec.keys = r.createdKeys.filter((k) => copyKeyDeletable(k));
-          rec.values = valuesOutsideCreated(r.results, ops.ops, r.createdKeys);
-          const a = await windowsRegistryIO.apply(ops.approved);
-          rec.values.push(...valuesOutsideCreated(a.results.map((x) => ({ ...x, prev: x.prev })), ops.approved, []).map((v) => v));
-          writeJournal(journal, [...readJournal(journal).filter((x) => x.id !== rec.id), rec]);
-          const ex = copyExtras(plan, map);
-          const made = await runPsJson<{ made: { kind: 'shortcut' | 'task' | 'firewall' | 'folder'; name: string; target?: string }[]; notes: string[] }>(COPY_EXTRAS_SCRIPT, { shortcuts: ex.shortcuts, tasks: ex.tasks, firewall: ex.firewall }).catch((err) => ({ made: [], notes: [String(err.message ?? err)] }));
-          rec.extras = Array.isArray(made.made) ? made.made : made.made ? [made.made as any] : [];
-          rec.status = 'done';
-          writeJournal(journal, [...readJournal(journal).filter((x) => x.id !== rec.id), rec]);
-          for (const n of [...ex.skipped, ...(Array.isArray(made.notes) ? made.notes : [])]) write(`${n}\n`);
-          if (kept.kept.length) write(`Kept files already there (not replaced): ${kept.kept.length}\n`);
-          write(`Startup entries switched off: ${plan.runs.length}\n`);
-          const exe = rewritePath(plan.mainExe, map);
-          const test = await runPsJson<{ started: boolean; running: boolean; window: boolean; exitCode: number | null; error: string }>(TEST_START_SCRIPT, { exe, folder: t.folder, seconds: 10 }, 120000);
-          const v = testVerdict(test, c.name);
-          write(`${v.message}\n`);
-          if (!v.ok) {
-            failedTests.push({ name: c.name, recordId });
-            return { ok: false, note: `${v.message} Use "Undo this copy" (or the Undo Center) to remove exactly what was added.` };
-          }
-          return { ok: true, note: `${v.message} ${kept.added} files added. Its startup entries are switched off: turn them on in Startup items if wanted. The Undo Center can remove it.` };
+          const r = await applyCopy({ plan, staged, env: e, map, reg: windowsRegistryIO, journal: files.journal(), recordId, runPs: runPsJson, write });
+          if (r.tested && !r.ok) failedTests.push({ name: c.name, recordId });
+          return { ok: r.ok, note: r.note };
         },
       });
     }
@@ -488,17 +453,9 @@ export function registerPrograms(ctx: Ctx): void {
       ok: 'Put back as it was.',
       problem: 'Not everything could be put back.',
       action: async (write) => {
-        const notes: string[] = [];
-        if (rec.extras?.length) {
-          const r = await runPsJson<{ done: string[]; left: string[] }>(COPY_EXTRAS_UNDO_SCRIPT, { extras: rec.extras }).catch((err) => ({ done: [], left: [String(err.message ?? err)] }));
-          for (const d of Array.isArray(r.done) ? r.done : [r.done]) if (d) write(`  removed: ${d}\n`);
-          notes.push(...(Array.isArray(r.left) ? r.left : [r.left]).filter(Boolean));
-        }
-        const out = await undoRecord(rec, reg(), { write });
-        notes.push(...out.leftAlone.map((x) => `Left alone: ${x}`), ...out.failed);
-        if (out.complete && !notes.some((n) => !n.startsWith('Left alone'))) writeJournal(files.journal(), readJournal(files.journal()).filter((r) => r.id !== rec.id));
-        for (const n of notes) write(`${n}\n`);
-        return { ok: out.complete, note: `${out.restored} put back, ${out.removed} removed${out.leftAlone.length ? `, ${out.leftAlone.length} left alone because they changed after MendKit wrote them` : ''}.${out.failed.length ? ` ${out.failed.length} could not be changed; the log says why.` : ''}` };
+        const out = await undoChanges(rec, reg(), runPsJson, write);
+        if (out.complete) writeJournal(files.journal(), readJournal(files.journal()).filter((r) => r.id !== rec.id));
+        return { ok: out.complete, note: out.note };
       },
     };
     return engine.runSteps('programs-undo', `Put back: ${rec.title}`, 'migrate', [step], { elevated: isElevated() });
@@ -529,18 +486,11 @@ export function registerPrograms(ctx: Ctx): void {
       if (!/\.exe$/i.test(exe) || !fs.existsSync(exe)) throw new Error(`${exe} is not a program file on this computer.`);
       s.kind = 'etw';
       s.installDir = s.installDir ?? path.dirname(exe);
-      const pf = path.join(dir, 'providers.txt');
-      fs.writeFileSync(pf, providersFile());
-      stopEtwNow();
-      let r = await exec('logman.exe', etwStartArgs(path.join(dir, 'learn.etl'), pf));
-      if (r.code !== 0) {
-        r = await exec('logman.exe', etwStartOneArgs(path.join(dir, 'learn.etl')));
-        if (r.code === 0) r = await exec('logman.exe', etwAddFileArgs());
-      }
-      if (r.code !== 0) {
-        stopEtwNow();
+      try {
+        await etwStart(dir, (c, a) => exec(c, a));
+      } catch (err) {
         fs.rmSync(dir, { recursive: true, force: true });
-        throw new Error(`Windows did not start the trace: ${r.out.trim().split('\n').pop() || `logman ended with code ${r.code}`}`);
+        throw err;
       }
       learn = s;
       const enc = (script: string) => Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64');
@@ -598,9 +548,7 @@ export function registerPrograms(ctx: Ctx): void {
     try {
       let facts;
       if (s.kind === 'etw') {
-        const out = path.join(s.dir, 'events.jsonl');
-        await runPsJson(TRACE_READ_SCRIPT, { etl: path.join(s.dir, 'learn.etl'), out, pids: [...s.pids] }, 900000);
-        facts = parseEtwLines(fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n') : []);
+        facts = await etwRead(s.dir, [...s.pids], runPsJson);
       } else if (s.kind === 'strace') {
         try {
           process.kill(-(s.child?.pid ?? 0));
