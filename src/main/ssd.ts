@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { DiskFacts, diskFingerprint, diskLine, gbs } from '../engine/disks';
 import { ActionStep, Engine } from '../engine/runner';
-import { AfterFacts, afterChecks, CheckLine, planUpgrade } from '../engine/ssdupgrade';
+import { AfterFacts, afterChecks, afterFactsFromWindows, CheckLine, planUpgrade, SSD_AFTER_PS } from '../engine/ssdupgrade';
 import { listDisks, systemDiskId } from './diskprobe';
 import { scriptsDir } from './paths';
 import { isElevated, powershellScript } from './system';
@@ -80,19 +80,8 @@ export function registerSsd(ctx: { engine: Engine }): void {
     }
     const planned = saved?.target ?? null;
     if (process.platform === 'win32') {
-      const r = await powershellScript(`
-$ErrorActionPreference='SilentlyContinue'
-$p = Get-Partition -DriveLetter $env:SystemDrive.Substring(0,1)
-$d = Get-Disk -Number $p.DiskNumber
-$pd = Get-PhysicalDisk | Where-Object { $_.DeviceId -eq [string]$d.Number } | Select-Object -First 1
-$parts = @(Get-Partition -DiskNumber $d.Number)
-$end = ($parts | ForEach-Object { $_.Offset + $_.Size } | Measure-Object -Maximum).Maximum
-$bl = Get-BitLockerVolume -MountPoint $env:SystemDrive
-@{ id=[string]$d.Number; name=$d.FriendlyName; serial=([string]$d.SerialNumber).Trim(); size=$d.Size; media=[string]$pd.MediaType;
-   trim=((fsutil behavior query DisableDeleteNotify) -join "\`n"); offsets=@($parts | ForEach-Object { $_.Offset });
-   reagentc=((reagentc /info) -join "\`n"); bitlocker=$(if ($bl) { if ([string]$bl.VolumeStatus -eq 'FullyDecrypted') { 'off' } elseif ([string]$bl.ProtectionStatus -eq 'On') { 'on' } else { 'suspended' } } else { '' });
-   unallocated=[int64]($d.Size - $end - 1MB) } | ConvertTo-Json -Compress -Depth 3`, 60000);
-      return { platform: 'win32', systemDisk: r ? { id: String(r.id), name: String(r.name ?? ''), serial: String(r.serial ?? ''), size: Number(r.size) || 0, media: String(r.media ?? '') } : null, planned, trimText: String(r?.trim ?? ''), offsets: (Array.isArray(r?.offsets) ? r.offsets : [r?.offsets]).map(Number).filter((x: number) => Number.isFinite(x)), reagentc: String(r?.reagentc ?? ''), bitlocker: String(r?.bitlocker ?? ''), bitlockerBefore: String(saved?.bitlockerBefore ?? ''), unallocated: Math.max(0, Number(r?.unallocated) || 0) };
+      const r = await powershellScript(SSD_AFTER_PS, 60000);
+      return afterFactsFromWindows(r, planned, String(saved?.bitlockerBefore ?? ''));
     }
     const list = await listDisks(scriptsDir());
     const sys = await systemDiskId(scriptsDir()).catch(() => null);

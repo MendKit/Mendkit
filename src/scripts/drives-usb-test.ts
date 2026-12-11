@@ -300,7 +300,7 @@ function testInstallUsb(tmp: string): void {
   throws(() => linuxWriteScript({ ...w, disk: '/dev/sdc; rm -rf /' }), /Bad device/, 'a bad device name');
   must(/\/dev\/nvme0n1p1/.test(linuxWriteScript({ ...w, disk: '/dev/nvme0n1', staging: '/s' })), 'partition naming for nvme and loop devices');
   const mac = macWriteScript({ ...w, disk: 'disk4', iso: '/Users/tech/Downloads/Win11.iso', staging: '/tmp/s' }, '/opt/homebrew/bin/wimlib-imagex');
-  must(shOk(mac).status === 0 && mac.indexOf('(32010928128 Bytes)') < mac.indexOf('eraseDisk') && /Device Location: \+External/.test(mac) && /eraseDisk MS-DOS 'WININSTALL' MBR disk4/.test(mac), `Mac write script: ${shOk(mac).stderr}`);
+  must(shOk(mac).status === 0 && mac.indexOf('(32010928128 Bytes)') < mac.indexOf('eraseDisk') && /Device Location: \+External/.test(mac) && /eraseDisk 'MS-DOS FAT32' 'WININSTALL' MBR disk4/.test(mac), `Mac write script: ${shOk(mac).stderr}`);
   must(!/Device Location/.test(macWriteScript({ ...w, disk: 'disk4', staging: '/s', testBus: 'image' })), 'test bus');
   must(writeProgress('STEP 4: copying') === 0.5 && writeProgress('nothing') === null, 'progress');
   // Drivers: only storage and network controllers.

@@ -187,3 +187,33 @@ export function afterChecks(f: AfterFacts): CheckLine[] {
   const order: Level[] = ['problem', 'attention', 'info', 'good'];
   return out.sort((x, y) => order.indexOf(x.level) - order.indexOf(y.level));
 }
+
+/** Windows: the facts after the move, as JSON (read-only; reagentc needs administrator rights to answer). */
+export const SSD_AFTER_PS = `
+$ErrorActionPreference='SilentlyContinue'
+$p = Get-Partition -DriveLetter $env:SystemDrive.Substring(0,1)
+$d = Get-Disk -Number $p.DiskNumber
+$pd = Get-PhysicalDisk | Where-Object { $_.DeviceId -eq [string]$d.Number } | Select-Object -First 1
+$parts = @(Get-Partition -DiskNumber $d.Number)
+$end = ($parts | ForEach-Object { $_.Offset + $_.Size } | Measure-Object -Maximum).Maximum
+$bl = Get-BitLockerVolume -MountPoint $env:SystemDrive
+@{ id=[string]$d.Number; name=$d.FriendlyName; serial=([string]$d.SerialNumber).Trim(); size=$d.Size; media=[string]$pd.MediaType;
+   trim=((fsutil behavior query DisableDeleteNotify) -join "\`n"); offsets=@($parts | ForEach-Object { $_.Offset });
+   reagentc=((reagentc /info) -join "\`n"); bitlocker=$(if ($bl) { if ([string]$bl.VolumeStatus -eq 'FullyDecrypted') { 'off' } elseif ([string]$bl.ProtectionStatus -eq 'On') { 'on' } else { 'suspended' } } else { '' });
+   unallocated=[int64]($d.Size - $end - 1MB) } | ConvertTo-Json -Compress -Depth 3`;
+
+/** The JSON SSD_AFTER_PS prints, as the facts afterChecks reads. */
+export function afterFactsFromWindows(r: any, planned: AfterFacts['planned'], bitlockerBefore = ''): AfterFacts {
+  const offs = Array.isArray(r?.offsets) ? r.offsets : r?.offsets !== undefined ? [r.offsets] : [];
+  return {
+    platform: 'win32',
+    systemDisk: r && r.id !== undefined ? { id: String(r.id), name: String(r.name ?? ''), serial: String(r.serial ?? ''), size: Number(r.size) || 0, media: String(r.media ?? '') } : null,
+    planned,
+    trimText: String(r?.trim ?? ''),
+    offsets: offs.map(Number).filter((x: number) => Number.isFinite(x)),
+    reagentc: String(r?.reagentc ?? ''),
+    bitlocker: String(r?.bitlocker ?? ''),
+    bitlockerBefore,
+    unallocated: Math.max(0, Number(r?.unallocated) || 0),
+  };
+}

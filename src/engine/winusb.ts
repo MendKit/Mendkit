@@ -363,7 +363,7 @@ ${w.testBus ? '' : "echo \"$info\" | grep -Eq 'Device Location: +External|Remova
 echo "STEP 2: opening the ISO read-only"
 hdiutil attach -readonly -nobrowse -mountpoint "$mi" ${shq(w.iso)} >/dev/null || fail 'The ISO could not be opened. Nothing was erased.'
 ${posixIsoChecks(w, stat, wimlib)}echo "STEP 3: erasing the stick (${w.disk})"
-diskutil eraseDisk MS-DOS ${shq(w.label.slice(0, 11).toUpperCase())} MBR ${w.disk} >/dev/null || fail 'The stick could not be erased and formatted.'
+diskutil eraseDisk 'MS-DOS FAT32' ${shq(w.label.slice(0, 11).toUpperCase())} MBR ${w.disk} >/dev/null || fail 'The stick could not be erased and formatted.'
 mu=$(diskutil info ${w.disk}s1 | sed -n 's/^ *Mount Point: *//p')
 [ -d "$mu" ] || fail 'The new partition did not open.'
 ${posixCopy(w, stat, wimlib)}dot_clean "$mu" 2>/dev/null

@@ -22,6 +22,7 @@ import { loadCatalog, onPath } from '../engine/catalog';
 import { updateCategoriesFor, updateSteps } from '../engine/appupdates';
 import { CONTROL_PACKAGE, installPlan, loadApps, missingPackages, packageAvailableCommand } from '../engine/apps';
 import { programsReal } from './programs-real';
+import { drivesReal } from './drives-real'; // drives-usb
 import { parseOsRelease } from '../engine/eol';
 import { OLD_KERNELS_SCRIPT, parseKernelPlan } from '../engine/kernels';
 import { linuxDownloadCommand, offlineInstallCommand, offlineSupport } from '../engine/offline';
@@ -183,6 +184,8 @@ async function main() {
 
   // Programs (Migrate): the desktop programs sorted, and learn mode under strace in a test home folder.
   await programsReal(path.join(__dirname, '..', '..'), { change: mayInstall, manager: m });
+  // Drives and USB kits: ddrescue, PhotoRec on an image, read-only rescue mounts and the install USB on loop devices (drives-usb).
+  await drivesReal(path.join(__dirname, '..', '..'), { change: mayInstall, manager: m });
   if (!mayInstall) return console.log('\nRead-only parts done. Run with --install on a test machine for the install checks.');
 
   // 4. Install and remove tools through the package manager, as the Tools screen does.

@@ -191,7 +191,7 @@ export function heavyOnDrive(c: { exec: string; args: string[] }): string | null
 
 /** The question shown before a heavy job on a failing drive: what it is, why it matters, and what to do instead. */
 export function failingDriveWarning(drive: DiskHealth, job: string): string {
-  return `${drive.name} is failing. ${drive.reasons[0] ?? ''} Running ${job} now could be the last thing it does, and what is still readable could be lost. Copy the whole drive to an image on another drive first (Image a failing drive), then work from the image.`.replace(/\s+/g, ' ').trim();
+  return `${drive.name} is failing. ${drive.reasons[0] ?? ''} This job works the whole drive hard (${job}) and could be the last thing the drive does; what is still readable could be lost. Copy the whole drive to an image on another drive first (Image a failing drive), then work from the image.`.replace(/\s+/g, ' ').trim();
 }
 
 /** The marker the main process puts at the start of the error it throws, so the screen can offer the choice. */

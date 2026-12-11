@@ -19,6 +19,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { loadApps } from '../engine/apps';
 import { programsReal } from './programs-real';
+import { drivesReal } from './drives-real'; // drives-usb
 import { loadCatalog, withToolPaths } from '../engine/catalog';
 import { AppUpdate, appUpdateCommands, MAC_ASKPASS_SCRIPT, parseBrewOutdated, updateCategoriesFor, updateSteps } from '../engine/appupdates';
 import { Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
@@ -270,6 +271,8 @@ async function main() {
 
   // Programs (Migrate): the installed apps sorted, and learn mode's changed-files watch.
   await programsReal(path.join(__dirname, '..', '..'), { change: mayInstall });
+  // Drives and USB kits: ddrescue from a disk image, and the install USB written to a disk image (drives-usb).
+  await drivesReal(path.join(__dirname, '..', '..'), { change: mayInstall });
   if (!mayInstall) return console.log('\nRead-only parts done. Run with --install on a test Mac for the install and update checks.');
 
   // 4. Install and remove a formula and an app through Homebrew, as the Tools screen does.
