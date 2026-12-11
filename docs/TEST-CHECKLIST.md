@@ -35,7 +35,9 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Image a failing drive (Linux or the Rescue USB): image a small USB stick to a folder on another drive,
       Cancel part-way, run Pass 1 again (it resumes), then Pass 2; the readout matches ddrescue's own summary.
       Open the image read-only and copy a file out with Copy from an old drive. Choose a folder on the stick being
-      imaged: refused.
+      imaged: refused. Onto a replacement drive: the Technician or Rescue USB MendKit runs from, and a drive with a
+      mounted Windows or home folder, are refused; at the password prompt, unplug the replacement drive and plug in
+      another (or the same model with another serial): the script stops with "Nothing was written".
 - [ ] SSD upgrade: with an SSD in a USB enclosure, Check both drives on a computer with an HDD: the plan names
       both drives with serials; with a smaller SSD it says fresh install. After a Rescuezilla clone, Check the
       new drive: started from the new drive, TRIM on, aligned, recovery environment on.
@@ -44,6 +46,9 @@ things need a real computer and a person. Tick these on a bench machine before e
       read-only and confirm a file cannot be created; Test the drives; Test the memory; Copy from an old drive;
       Read the Windows details. Unlock a BitLocker test drive with its recovery key. If the automatic start does
       not happen, type startx, then mendkit-rescue, and note which step failed (/tmp/mendkit-rescue.log).
+      With an older Ventoy (no VentoyPart), start it with a Linux drive (ext4) in a USB dock that was unplugged
+      while in use: the dock's drive is not changed (its journal is still there to replay: `dumpe2fs -h` shows
+      needs_recovery afterwards).
 - [ ] Windows install USB, dedicated stick (Windows, then a Mac or Linux with wimlib): a Windows 11 ISO with
       install.wim over 4 GB, a local account with the password chosen at first sign-in, UK region, a setup profile
       and storage drivers from a driver backup. Pick the stick, type ERASE, make it. Install on a test computer:
@@ -51,7 +56,8 @@ things need a real computer and a person. Tick these on a bench machine before e
       password; MendKit opens with the profile and a countdown; the drivers are installed.
 - [ ] Windows install USB on the Ventoy stick: the same, plus the Windows 11 bypass on a computer without TPM 2.0
       (Setup does not stop at "This PC can't run Windows 11"). Unplug and replug another stick between listing
-      and erasing: the erase is refused.
+      and erasing: the erase is refused. Dedicated stick on Linux and a Mac with two sticks of the same model and
+      size: swap them while the ISO is being opened (STEP 2): the script refuses before erasing.
 - [ ] Phone photos: plug in an iPhone and an Android phone (unlocked, trusted / File transfer), copy, run again
       and confirm nothing is copied twice.
 - [ ] Migrate, old drive: plug in a drive from another computer, choose its Users folder, and confirm closed
@@ -141,7 +147,12 @@ things need a real computer and a person. Tick these on a bench machine before e
       certificate (PDF and print) has the shop heading, model, serial, parts and results. The test file is gone.
 - [ ] Burn-in auto-stop: set the processor limit to 60 °C and run the processor only: it stops by itself within a
       few seconds of passing 60 °C and the certificate says FAILED with the reading. Pull a laptop's charger
-      during a run below the battery limit: it stops and says why.
+      during a run below the battery limit: it stops and says why (on Windows also once Windows calls the battery
+      Low). Close LibreHardwareMonitor during a run (Windows), or stop powermetrics (Mac): it stops within about a
+      minute, NOT FINISHED, saying the temperature could no longer be read. Choose a drive that reports it is
+      failing for the drive test: the Image first / Carry on anyway choice comes before anything starts.
+- [ ] Portable MendKit on two computers: make a burn-in certificate and a shop job on computer A, then on computer
+      B: B's certificate, job and job report show B's model and serial, never A's.
 - [ ] Burn-in cut short: start a 1-hour burn-in and switch the computer off at the wall. After it starts again,
       Reports lists the burn-in as failed ("restarted"), and no "MendKit burn-in test" folder is left.
 - [ ] Memory test: Windows, Schedule Windows Memory Diagnostic, Restart now: after the restart the Dashboard shows

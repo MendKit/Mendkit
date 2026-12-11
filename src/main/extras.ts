@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { advise, healthScore } from '../engine/advisor';
 import { onPath } from '../engine/catalog';
+import { computerKey, savedMachineFor } from '../engine/computerkey';
 import { Engine } from '../engine/runner';
 import { TweakManager } from '../engine/tweaks';
 import { Catalog, EngineEvent, RunSummary } from '../engine/types';
@@ -85,12 +86,21 @@ export function registerExtras(ctx: { engine: Engine; catalog: Catalog; logDir: 
   const machineFile = path.join(userData, 'machine.json');
   const historyFile = path.join(userData, 'job-history.jsonl');
   let machine: Machine = { maker: '', model: '', serial: '' };
+  // Saved with this computer's key: a portable MendKit's data folder visits many computers, and the model and serial
+  // of the last one must not end up on this one's burn-in certificate, shop job or report. Another computer's file
+  // (or one from before the key) is removed at once, so nothing reads it while this computer's details are read.
+  let saved: Machine | null = null;
   try {
-    machine = JSON.parse(fs.readFileSync(machineFile, 'utf8'));
+    saved = savedMachineFor(fs.readFileSync(machineFile, 'utf8'), computerKey());
   } catch {
+    /* none yet */
+  }
+  if (saved) machine = saved;
+  else {
+    fs.rmSync(machineFile, { force: true });
     readMachine().then((m) => {
       machine = m;
-      if (m.model || m.serial) fs.writeFileSync(machineFile, JSON.stringify(m));
+      if (m.model || m.serial) fs.writeFileSync(machineFile, JSON.stringify({ ...m, computer: computerKey() }));
     });
   }
   const history = (): HistoryEntry[] => {

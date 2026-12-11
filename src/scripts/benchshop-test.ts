@@ -23,7 +23,7 @@ import { consentLines, intakeFormHtml, labelHtml } from '../engine/shopforms';
 import * as Q from '../engine/shopqueue';
 import { CPU_UNIT, DRIVE_HELPER, makeSampler, startHelper } from '../main/burninprobe';
 import { BurnIn, burnInSummary, latestBurnIn, markerName, recoverInterrupted, saveBurnIn } from '../main/burninrun';
-import { computerKey, isComputerKey } from '../engine/computerkey';
+import { computerKey, isComputerKey, savedMachineFor } from '../engine/computerkey';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`bench-shop: ${msg}`);
@@ -133,6 +133,20 @@ function burnInLogic(): void {
   const ws = B.parseWinSample({ temps: [{ name: 'Intel Core i7 - CPU Package', c: 78.5 }, { name: 'bad', c: 0 }], perf: 112, limit: 85, baseMHz: 2600, lhmClock: null, gpuBusy: 64.4, battery: { percent: 55, status: 1 } });
   must(ws.temps.length === 1 && ws.temps[0].kind === 'cpu' && ws.cpuMHz === 2912 && ws.throttled === true && ws.gpuBusy === 64 && ws.battery?.charging === false, `Windows sample read wrongly: ${JSON.stringify(ws)}`);
   must(B.parseWinSample({ temps: [], perf: 100, limit: 100, baseMHz: 3000, lhmClock: 4512.3 }).cpuMHz === 4512 && B.parseWinSample({}).throttled === null, 'Windows clock from LibreHardwareMonitor or unknown throttling read wrongly');
+  // Review: Win32_Battery reports 4 (Low) and 5 (Critical) while discharging; only mains power and charging count as charging.
+  for (const [status, charging] of [[1, false], [2, true], [3, true], [4, false], [5, false], [6, true], [9, true], [11, false]] as const) must(B.parseWinSample({ battery: { percent: 12, status } }).battery?.charging === charging, `Windows battery status ${status} read as ${charging ? 'on battery' : 'charging'}`);
+  must(B.decideStop([sample(5, [], { ...B.parseWinSample({ battery: { percent: 12, status: 4 } }), temps: [] })], L).part === 'battery', 'a laptop at 12% with Windows saying "Low" did not stop the burn-in');
+  // Review: LibreHardwareMonitor's "Distance to TjMax" is degrees below the limit, not a temperature.
+  must(B.parseWinSample({ temps: [{ name: 'Intel Core i7 - CPU Core #1 Distance to TjMax', c: 62 }, { name: 'Intel Core i7 - CPU Package', c: 40 }] }).temps.map((t) => t.name).join() === 'Intel Core i7 - CPU Package', 'a "Distance to TjMax" sensor was read as a temperature');
+  // Review: a temperature that stops being readable mid-run stops the run (it must not go on as if all were well).
+  const cpuT = (t: number) => sample(t, [['CPU Package', 70]]);
+  const none = (t: number) => sample(t, [['acpitz - temp1', 40]]);
+  const lost = B.decideStop([cpuT(5), none(10), none(15), none(20)], L);
+  must(lost.stop && lost.part === 'sensors' && /processor temperature could no longer be read/.test(lost.reason ?? ''), `processor readings lost for three samples did not stop the run: ${JSON.stringify(lost)}`);
+  must(!B.decideStop([cpuT(5), cpuT(10), none(15), none(20)], L).stop, 'two missed readings stopped the run (one odd sample must not)');
+  must(!B.decideStop([none(5), none(10), none(15), none(20)], L).stop, 'a run agreed without temperatures was stopped for having none');
+  must(B.decideStop([sample(5, [['CPU Package', 60], ['GPU - RTX', 70]]), cpuT(10), cpuT(15), cpuT(20)], L).part === 'sensors', 'graphics readings lost did not stop the run');
+  must(B.verdict(record({ ended: 'sensors', endReason: lost.reason!, ran: ['cpu'], cpu: { threads: 8, units: 100, errors: 0, firstErrors: [] } })) === 'incomplete', 'a run stopped for lost temperatures must not pass');
 
   // Memory size kept safe
   const G = 1024 ** 3;
@@ -206,6 +220,14 @@ async function burnInRun(tmp: string): Promise<void> {
   const r2 = await b2.run();
   must(r2.ended === 'stopped' && B.verdict(r2) === 'incomplete', `Stop did not end the run as not finished: ${r2.ended}`);
 
+  // Review: the temperature program closes part-way (readings stop coming): the run stops itself, not finished.
+  let n = 0;
+  const fading = { ...sampler, sample: async (s: number) => (++n <= 3 ? sample(s, [['CPU Package', 55]]) : sample(s, [])) };
+  const bLost = new BurnIn(B.cleanOptions({ parts: ['cpu'], minutes: 2 }), { sampler: fading, disks: [], volumes: [], version: 't', privileged: false, sampleSeconds: 0.25 });
+  const tl = Date.now();
+  const rLost = await bLost.run();
+  must(rLost.ended === 'sensors' && /could no longer be read/.test(rLost.endReason) && Date.now() - tl < 20000 && B.verdict(rLost) === 'incomplete', `a burn-in whose temperatures stopped being readable went on: ${rLost.ended} ${rLost.endReason}`);
+
   // Drives: an image read across its whole size, and a write test that leaves nothing behind.
   const img = path.join(tmp, 'disk.img');
   fs.writeFileSync(img, Buffer.alloc(24 * 1048576, 1));
@@ -240,6 +262,12 @@ async function burnInRun(tmp: string): Promise<void> {
   const here = computerKey();
   const other = computerKey('another computer|/home/someone');
   must(isComputerKey(here) && isComputerKey(other) && here !== other && computerKey() === here && markerName(here) !== markerName(other), 'computer keys are not stable, distinct 32-character keys');
+  // Review: the maker, model and serial saved by a portable MendKit on the last customer's computer are not this one's.
+  const savedHere = JSON.stringify({ maker: 'Dell Inc.', model: 'Latitude 5420', serial: 'ABC1234', computer: here });
+  must(savedMachineFor(savedHere, here)?.serial === 'ABC1234', 'this computer\'s saved details were not used');
+  must(savedMachineFor(savedHere, other) === null && savedMachineFor(JSON.stringify({ maker: 'HP', model: 'x', serial: 'OLD' }), here) === null && savedMachineFor('not json', here) === null, 'another computer\'s model and serial (or a file without its key) were taken for this computer');
+  const extrasSrc = fs.readFileSync(path.join(path.dirname(path.dirname(__dirname)), 'src', 'main', 'extras.ts'), 'utf8');
+  must(/savedMachineFor\(fs\.readFileSync\(machineFile/.test(extrasSrc) && /fs\.rmSync\(machineFile/.test(extrasSrc) && /computer: computerKey\(\) \}\)\)/.test(extrasSrc), 'machine.json must be saved with this computer\'s key and another computer\'s removed at start');
   fs.writeFileSync(marker, JSON.stringify({ startedAt: new Date(Date.now() - os.uptime() * 1000 - 3600000).toISOString(), pid: 1, options: opts, version: 't', computer: other }));
   must((await recoverInterrupted(marker, logs, here)) === null && fs.existsSync(marker) && fs.existsSync(path.join(left, 'test.tmp')), 'another computer\'s burn-in marker was acted on here');
   fs.writeFileSync(marker, JSON.stringify({ startedAt: new Date(Date.now() - 5000).toISOString(), pid: 1, options: opts, version: 't', computer: here }));

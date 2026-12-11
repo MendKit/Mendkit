@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { ddrescueArgs, ddrescueStep, imageNames, imagingProblems, mapReadout, parseMapfile, readoutWords } from '../engine/ddrescue';
+import { ddrescueArgs, ddrescueStep, imageNames, imagingProblems, mapReadout, parseMapfile, readoutWords, targetCheck } from '../engine/ddrescue';
 import { DiskFacts, diskFingerprint, layoutEnd, linuxDisks, macDisks, REPORT_STEPS, usedBytes, windowsDisks } from '../engine/disks';
 import { countByKind, linuxParentDisk, parsePhotorecLog, parsePhotorecReport, recoverSummary, sameDrive, sourceWriteWarnings, winfrArgs, winfrFilters, winfrMode, winfrStep } from '../engine/recoverplus';
 import { bitlockerUnlockArgs, clamavSteps, filetimeToIso, injectionArchive, INJECTION_DIR, INJECTION_HOOK, memtesterStep, mergeInjection, mountStep, offlineWindowsInfo, readOnlyOptions, RESCUE_LAUNCHER, RESCUE_PROFILE, rescueLayout, tar, untar, validRecoveryKey } from '../engine/rescueusb';
@@ -98,6 +98,33 @@ function testDdrescue(tmp: string): void {
   const st = ddrescueStep('linux', '/usr/bin/ddrescue', { source: '/dev/sdb', dest: "/media/it's here/x.img", map: "/media/it's here/x.map", pass: 1, toDrive: false }, 'WD', { uid: 1000, gid: 1000 });
   must(shOk(st.args[1]).status === 0, `ddrescue step script is not valid sh: ${shOk(st.args[1]).stderr}`);
   must(/trap stop TERM/.test(st.args[1]) && st.literalArgs && st.admin, 'ddrescue step must stop cleanly on Cancel and run as written');
+  // Review: onto a replacement drive, the root script checks the drive again (size, serial, model) just before
+  // ddrescue writes: the password prompt sits between MendKit's own check and the write.
+  throws(() => ddrescueStep('linux', 'ddrescue', { source: '/dev/sdb', dest: '/dev/sdc', map: '/m/x.map', pass: 1, toDrive: true }, 'x'), /needs the drive as it was chosen/, 'a copy onto a drive without the drive to check again');
+  const expect = { size: 1000204886016, model: 'WDC WD10EZEX-08W', serial: "WD-WCC6Y4JN'1" };
+  const onto = ddrescueStep('linux', '/usr/bin/ddrescue', { source: '/dev/sdb', dest: '/dev/sdc', map: '/m/x.map', pass: 1, toDrive: true, expect }, 'WD').args[1];
+  must(shOk(onto).status === 0 && onto.indexOf("lsblk -dnbo SIZE '/dev/sdc'") >= 0 && onto.indexOf("lsblk -dnbo SIZE '/dev/sdc'") < onto.indexOf("'/usr/bin/ddrescue'"), `the drive must be checked again in the script, before ddrescue: ${shOk(onto).stderr}`);
+  const stubDir = path.join(tmp, 'stub');
+  fs.mkdirSync(stubDir, { recursive: true });
+  const runCheck = (check: string, stub: string, name: string) => {
+    fs.writeFileSync(path.join(stubDir, name), `#!/bin/sh\n${stub}\n`, { mode: 0o755 });
+    return spawnSync('sh', ['-c', check.replace(/\[ -b '\/dev\/sdc' \]/, 'true')], { encoding: 'utf8', env: { ...process.env, PATH: `${stubDir}:${process.env.PATH}` } });
+  };
+  const lsblkSays = (size: string, serial: string, model: string) => `case "$*" in *SIZE*) echo "${size}";; *SERIAL*) echo "  ${serial}  ";; *MODEL*) echo "${model}   ";; esac`;
+  const linCheck = targetCheck('linux', '/dev/sdc', expect);
+  must(runCheck(linCheck, lsblkSays('1000204886016', "WD-WCC6Y4JN'1", 'WDC WD10EZEX-08W'), 'lsblk').status === 0, 'the same replacement drive was refused');
+  const other = runCheck(linCheck, lsblkSays('1000204886016', 'WD-OTHER', 'WDC WD10EZEX-08W'), 'lsblk');
+  must(other.status === 1 && /Nothing was written/.test(other.stdout), `a different drive of the same model and size (replugged under the same name) was not refused: ${other.stdout}`);
+  must(runCheck(targetCheck('linux', '/dev/sdc', { size: 64e9, model: 'Drive', serial: '' }), lsblkSays('64000000000', '', ''), 'lsblk').status === 0, 'a drive with no model or serial to read was refused although its size matches');
+  must(runCheck(targetCheck('linux', '/dev/sdc', { size: 64e9, model: 'Drive', serial: '' }), lsblkSays('32000000000', '', ''), 'lsblk').status === 1, 'a drive of another size was not refused');
+  const macCheck = targetCheck('darwin', '/dev/rdisk4', { size: 500107862016, model: 'Samsung SSD 860 EVO', serial: '' });
+  must(shOk(macCheck).status === 0 && /diskutil info disk4/.test(macCheck), 'Mac check');
+  const diskutilSays = (size: number, media: string, mount = '') => `printf '   Device Identifier:         disk4\\n   Device / Media Name:       ${media}\\n   Disk Size:                 500.1 GB (${size} Bytes) (exactly 976773168 512-Byte-Units)\\n${mount}'`;
+  must(runCheck(macCheck, diskutilSays(500107862016, 'Samsung SSD 860 EVO'), 'diskutil').status === 0, 'the same Mac drive was refused');
+  must(runCheck(macCheck, diskutilSays(500107862016, 'Crucial MX500'), 'diskutil').status === 1, 'a different Mac drive of the same size was not refused');
+  must(runCheck(macCheck, diskutilSays(500107862016, 'Samsung SSD 860 EVO', '   Mount Point:               /\\n'), 'diskutil').status === 1, 'the Mac system drive was not refused');
+  const imaging = fs.readFileSync(path.join(path.dirname(path.dirname(__dirname)), 'src', 'main', 'imaging.ts'), 'utf8');
+  must(/expect: toDrive \? \{ size: p\.target!\.size, model: p\.target!\.name, serial: p\.target!\.serial \}/.test(imaging) && /ctx\.keepPaths\(\)/.test(imaging) && /\/run\/mendkit-stick/.test(imaging) && /holdsPeoplesData\(target!\)/.test(imaging), 'imaging must check the replacement drive again in the script and refuse the drive MendKit runs from or one holding people\'s data');
   // The guards.
   const base = { sourceDisk: '/dev/sdb', destDisk: '/dev/sdc', systemDisk: '/dev/sda', sourceSize: 500e9, destFree: 600e9, toDrive: false, source: '/dev/sdb', resuming: false };
   must(!imagingProblems(base).length, 'a good imaging plan was refused');
@@ -297,6 +324,13 @@ function testInstallUsb(tmp: string): void {
   must(shOk(ln).status === 0, `Linux write script is not valid sh: ${shOk(ln).stderr}`);
   must(ln.indexOf('/sys/block/sdc/size') < ln.indexOf('wipefs') && ln.indexOf('lang.ini') < ln.indexOf('wipefs') && /4294967295/.test(ln) && /wimlib-imagex' split/.test(ln) && /mkfs\.vfat -F 32/.test(ln) && /'\/dev\/sdc1'/.test(ln), 'the Linux script must check the stick and the ISO before erasing, and split with wimlib');
   must(/case "\$m" in \/\|\/boot/.test(ln), 'the Linux script must refuse a drive holding the running system');
+  // Review: checked again just before erasing (after the ISO was opened, which takes a while), with the serial and
+  // the connection too, on all three systems: drive names and numbers move when sticks are replugged.
+  const lnErase = ln.indexOf('wipefs -a');
+  must((ln.match(/^check$/gm) ?? []).length === 2 && ln.lastIndexOf('\ncheck\n', lnErase) > ln.indexOf('lang.ini') && /\[ "\$serial" = '4C53' \]/.test(ln) && /lsblk -dno TRAN '\/dev\/sdc'/.test(ln), 'the Linux script must check the stick (with its serial and USB connection) again just before erasing');
+  must(!/lsblk -dno TRAN/.test(linuxWriteScript({ ...w, disk: '/dev/loop7', testBus: 'loop' })), 'test bus on Linux');
+  const psErase = ps.indexOf('Clear-Disk -Number');
+  must((ps.match(/\$d = Test-Stick/g) ?? []).length === 2 && ps.lastIndexOf('$d = Test-Stick', psErase) > ps.indexOf('lang.ini'), 'the Windows script must check the stick again just before Clear-Disk');
   // Behaviour of the copy part with this system's sh: folders and files copied, install.wim left for the split.
   const sim = path.join(tmp, 'copysim');
   fs.mkdirSync(path.join(sim, 'iso', 'sources', 'sub dir'), { recursive: true });
@@ -313,6 +347,7 @@ function testInstallUsb(tmp: string): void {
   must(/\/dev\/nvme0n1p1/.test(linuxWriteScript({ ...w, disk: '/dev/nvme0n1', staging: '/s' })), 'partition naming for nvme and loop devices');
   const mac = macWriteScript({ ...w, disk: 'disk4', iso: '/Users/tech/Downloads/Win11.iso', staging: '/tmp/s' }, '/opt/homebrew/bin/wimlib-imagex');
   must(shOk(mac).status === 0 && mac.indexOf('(32010928128 Bytes)') < mac.indexOf('eraseDisk') && /Device Location: \+External/.test(mac) && /eraseDisk 'MS-DOS FAT32' 'WININSTALL' MBR disk4/.test(mac), `Mac write script: ${shOk(mac).stderr}`);
+  must((mac.match(/^check$/gm) ?? []).length === 2 && mac.lastIndexOf('\ncheck\n', mac.indexOf('diskutil eraseDisk')) > mac.indexOf('lang.ini') && mac.includes("Media Name: *//p' | sed 's/ *$//')\" = 'SanDisk Cruzer'\\''s' ]"), `the Mac script must check the stick (with its name) again just before erasing: ${mac.slice(0, 900)}`);
   must(!/Device Location/.test(macWriteScript({ ...w, disk: 'disk4', staging: '/s', testBus: 'image' })), 'test bus');
   must(writeProgress('STEP 4: copying') === 0.5 && writeProgress('nothing') === null, 'progress');
   // Drivers: only storage and network controllers.
@@ -338,6 +373,39 @@ function testInstallUsb(tmp: string): void {
   console.log('Windows install USB: install.wim over 4 GB split (DISM, wimlib), ESD refused, ISO checked before erasing, stick re-checked (size, model, serial, bus), drivers, kit, Ventoy settings, scripts valid OK');
 }
 
+/**
+ * The Rescue USB starter against a real block device, when this test runs as root on Linux with loop devices: an
+ * ext4 file system whose journal needs replaying stands in for a customer's drive in a USB dock. The starter
+ * looks for the stick on it and must leave it exactly as it was (a plain read-only mount would replay the journal).
+ */
+function launcherJournalCheck(tmp: string): void {
+  if (process.platform !== 'linux' || typeof process.getuid !== 'function' || process.getuid() !== 0) return;
+  const has = (c: string) => spawnSync('sh', ['-c', `command -v ${c}`]).status === 0;
+  if (!['losetup', 'mkfs.ext4', 'debugfs', 'blockdev'].every(has)) return;
+  const dir = path.join(tmp, 'journal');
+  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+  const img = path.join(dir, 'customer.img');
+  fs.writeFileSync(img, Buffer.alloc(0));
+  fs.truncateSync(img, 64 * 1024 * 1024);
+  if (spawnSync('mkfs.ext4', ['-q', '-F', img]).status !== 0) return;
+  spawnSync('debugfs', ['-w', '-R', 'feature needs_recovery', img]);
+  const loop = spawnSync('losetup', ['-f', '--show', img], { encoding: 'utf8' }).stdout.trim();
+  if (!/^\/dev\/loop\d+$/.test(loop)) return;
+  try {
+    const before = fs.readFileSync(img);
+    // lsblk stand-in: the loop device is a partition of a USB disk, and there is no "Ventoy" label.
+    fs.writeFileSync(path.join(dir, 'bin', 'lsblk'), `#!/bin/sh\ncase "$*" in\n  "-nrpo PATH,TYPE,TRAN,RM") echo "/dev/mkfake disk usb 1";;\n  "-nrpo PATH,TYPE /dev/mkfake") echo "/dev/mkfake disk"; echo "${loop} part";;\nesac\nexit 0\n`, { mode: 0o755 });
+    const script = RESCUE_LAUNCHER.replace('log=/tmp/mendkit-rescue.log', `log='${dir}/log'`).replace('mnt=/run/mendkit-stick', `mnt='${dir}/mnt'`);
+    const r = spawnSync('sh', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(dir, 'bin')}:${process.env.PATH}` } });
+    must(r.status === 1 && /not found/.test(r.stdout), `the starter run against a stand-in drive: ${r.stdout}${r.stderr}`);
+    must(Buffer.compare(before, fs.readFileSync(img)) === 0, 'the Rescue USB starter wrote to a customer\'s USB drive while looking for the stick (journal replayed)');
+    must(spawnSync('blockdev', ['--getro', loop], { encoding: 'utf8' }).stdout.trim() === '0', 'the starter left a drive that is not the stick read-only');
+  } finally {
+    spawnSync('umount', [path.join(dir, 'mnt')]);
+    spawnSync('losetup', ['-d', loop]);
+  }
+}
+
 function testRescue(tmp: string): void {
   // tar round trip, long paths, and the system tar reads it.
   const long = `a/${'b'.repeat(90)}/${'c'.repeat(60)}.txt`;
@@ -352,6 +420,11 @@ function testRescue(tmp: string): void {
   must(sys.find((e) => e.path.endsWith('mendkit-rescue'))!.mode === 0o755, 'the starter must be executable');
   for (const [name, script] of [['launcher', RESCUE_LAUNCHER], ['hook', INJECTION_HOOK], ['profile', RESCUE_PROFILE]]) must(shOk(script).status === 0, `${name} is not valid sh: ${shOk(script).stderr}`);
   must(/mount -o ro/.test(RESCUE_LAUNCHER) && !/mount -o rw|mount -o remount,rw/.test(RESCUE_LAUNCHER) && /--readonly/.test(RESCUE_LAUNCHER) && /--no-sandbox/.test(RESCUE_LAUNCHER), 'the starter must open the stick read-only and start MendKit as root without Chromium\'s sandbox');
+  // Review: a plain read-only mount replays an ext4 or XFS journal (it writes), so every partition the starter tries
+  // while looking for the stick (a customer's drive in a USB dock among them) is set read-only in the kernel first.
+  const probe = RESCUE_LAUNCHER.slice(RESCUE_LAUNCHER.indexOf('for dev in'), RESCUE_LAUNCHER.indexOf('  done'));
+  must(probe.indexOf('blockdev --setro "$dev" 2>/dev/null || continue') > 0 && probe.indexOf('blockdev --setro "$dev"') < probe.indexOf('mount -o ro "$dev"') && /\[ "\$was" = 0 \] && blockdev --setrw "\$dev"/.test(probe), 'the starter must set each partition it tries read-only before mounting it, and put it back after');
+  launcherJournalCheck(tmp);
   // The hook, run against a stand-in for the start-up system: the files land in the new root.
   if (spawnSync('tar', ['--version']).status === 0) {
     const fake = path.join(tmp, 'initramfs');
@@ -445,6 +518,10 @@ function testSafety(root: string): void {
   must(/opts\.confirmed = true;\s*start\(\)/.test(ui.slice(ui.indexOf('if (opts.win11Bypass) confirmFirst'), ui.indexOf('if (opts.win11Bypass) confirmFirst') + 600)), 'the Windows 11 bypass must be confirmed in a question');
   // The main process refuses what the screens should never send.
   const main = ['imaging.ts', 'winusb.ts', 'rescue.ts', 'drivesguard.ts'].map((f) => fs.readFileSync(path.join(root, 'src', 'main', f), 'utf8')).join('\n');
+  // Review: the burn-in's drive test reads (or writes to) a drive for the whole test, so it is a heavy job too.
+  const bench = fs.readFileSync(path.join(root, 'src', 'main', 'benchtests.ts'), 'utf8');
+  const startAt = bench.indexOf("ipcMain.handle('burnin-start'");
+  must(startAt > 0 && /await guardHeavy\(/.test(bench.slice(startAt, bench.indexOf('new BurnIn(', startAt))), 'the burn-in drive test must go through the failing-drive guard before it starts');
   must(/String\(o\.confirm\) !== 'ERASE'/.test(main) && /before\.get\(t\.id\) !== diskFingerprint\(t\)/.test(main) && /before\.get\(d\.id\) !== diskFingerprint\(d\)/.test(main), 'the main process must check the typed ERASE and the fingerprint again');
   must(/d\.removable && !d\.system && !keep\.has\(d\.id\)/.test(main), 'install sticks: removable, never the system drive or a drive MendKit needs');
   must(/stdin\.end\(String\(key\)\.trim\(\)\)/.test(main) && !/console\.log\([^)]*key/.test(main), 'the BitLocker key must go only to cryptsetup\'s standard input');

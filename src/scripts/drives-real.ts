@@ -291,7 +291,7 @@ async function installUsbOnStandIn(root: string, tmp: string, plat: string, engi
     cleanups.push(() => asRoot(`umount '${mnt}' 2>/dev/null; losetup -d ${dev}`));
     const name = dev.slice(5);
     const model = sh('sh', ['-c', `cat /sys/block/${name}/device/model 2>/dev/null | sed 's/ *$//'`]).out.trim();
-    const w = { disk: dev, expect: { size, model, serial: '' }, iso, staging, label: 'WININSTALL', uiLanguage: 'en-US', splitAbove: 1024 * 1024, splitMb: 1 };
+    const w = { disk: dev, expect: { size, model, serial: '' }, iso, staging, label: 'WININSTALL', uiLanguage: 'en-US', splitAbove: 1024 * 1024, splitMb: 1, testBus: 'loop' };
     // The fingerprint no longer matches (another drive took this name): nothing is erased.
     const wrong = await engine.runSteps('winusb-test', 'Install USB, wrong drive', 'command', [{ id: 'winusb-write', name: 'wrong drive', description: '', exec: 'sh', args: ['-c', linuxWriteScript({ ...w, expect: { ...w.expect, size: size + 512 } })], admin: true, literalArgs: true }], opts);
     if (wrong.steps[0].status === 'ok' || !/Nothing was erased/.test(out.get('winusb-write') ?? '') || !fs.readFileSync(backing).subarray(0, 14).equals(Buffer.from('MENDKIT-MARKER'))) fail('a stick whose size no longer matched was erased');

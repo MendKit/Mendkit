@@ -30,7 +30,20 @@ export function findDdrescue(): string | null {
 /** The device ddrescue reads: the raw device on a Mac (much faster), the disk itself on Linux. */
 const deviceOf = (d: DiskFacts) => (process.platform === 'darwin' ? `/dev/r${d.id}` : d.id);
 
-export function registerImaging(ctx: { engine: Engine; getWin: () => BrowserWindow | null; rescue: () => boolean }): void {
+/** A mounted partition of the drive holds a Windows installation, people's folders or a MendKit backup. */
+function holdsPeoplesData(d: DiskFacts): boolean {
+  return d.parts.some((p) => {
+    const root = process.platform === 'win32' ? (p.mount ? `${p.mount}\\` : '') : p.mount;
+    if (!root) return false;
+    try {
+      return fs.existsSync(path.join(root, 'Windows', 'System32')) || fs.existsSync(path.join(root, 'Users')) || fs.existsSync(path.join(root, 'home')) || fs.readdirSync(root).some((n) => /^MendKit-Backup/i.test(n));
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function registerImaging(ctx: { engine: Engine; getWin: () => BrowserWindow | null; rescue: () => boolean; keepPaths: () => string[] }): void {
   const { engine } = ctx;
   let disks: DiskFacts[] = [];
   let shown = new Map<string, string>();
@@ -100,6 +113,17 @@ export function registerImaging(ctx: { engine: Engine; getWin: () => BrowserWind
     const problems = imagingProblems({ sourceDisk: src.id, destDisk: destDisk ?? '', systemDisk: sys ?? '', sourceSize: src.size, destFree: free, toDrive, destSize: target?.size, mapCommandLine: map?.commandLine, source: deviceOf(src), resuming: !!map });
     if ((src.system || src.id === sys) && !ctx.rescue()) problems.push('This is the drive the computer is running from. Image it from the MendKit Rescue USB instead, so nothing writes to it while it is copied.');
     if (toDrive && target!.system) problems.push('MendKit never writes over the drive the system runs from.');
+    if (toDrive) {
+      // Never the drive MendKit runs from or keeps its data on (a Technician USB, or the Rescue USB in rescue mode).
+      const keep = [...ctx.keepPaths(), ...(ctx.rescue() ? ['/run/mendkit-stick'] : [])];
+      for (const k of keep) {
+        if ((await diskOfPath(k).catch(() => null)) === target!.id) {
+          problems.push('The replacement drive holds MendKit itself or its data (the Technician or Rescue USB). Choose another drive.');
+          break;
+        }
+      }
+      if (holdsPeoplesData(target!)) problems.push('The replacement drive holds a Windows installation, people\'s folders or a MendKit backup. A replacement drive is erased: choose an empty or new drive.');
+    }
     const readout = map ? mapReadout(map, src.size) : null;
     return { src, target, names, map, problems, readout, words: readout ? readoutWords(readout) : null };
   };
@@ -128,7 +152,7 @@ export function registerImaging(ctx: { engine: Engine; getWin: () => BrowserWind
     const pass = o.pass === 2 ? 2 : 1;
     const owner = process.platform === 'win32' ? undefined : { uid: os.userInfo().uid, gid: os.userInfo().gid };
     const label = src.name;
-    const step: CommandDef = ddrescueStep(process.platform, dd, { source: deviceOf(src), dest: p.names.image, map: p.names.map, pass, toDrive }, label, owner);
+    const step: CommandDef = ddrescueStep(process.platform, dd, { source: deviceOf(src), dest: p.names.image, map: p.names.map, pass, toDrive, expect: toDrive ? { size: p.target!.size, model: p.target!.name, serial: p.target!.serial } : undefined }, label, owner);
     const steps: CommandDef[] = [];
     if (toDrive) {
       step.safety = { level: 'remove', warn: `Replaces everything on ${diskLine(p.target!)} with a copy of the failing drive.`, undo: 'Cannot be undone: what was on the replacement drive is gone.' };
@@ -199,22 +223,23 @@ export function registerImaging(ctx: { engine: Engine; getWin: () => BrowserWind
       opened.push({ image, how: 'hdiutil', dev, dirs });
       return { image, dirs, note: dirs.length ? 'Opened read-only. Use Migrate, Copy from an old drive, and choose the folder below.' : 'The image opened, but macOS could not read any of its partitions (NTFS and Linux partitions need the Rescue USB or a Linux computer).' };
     }
-    const id = Date.now().toString(36);
-    const base = `/tmp/mendkit-image-${id}`;
+    // A private folder of MendKit's own (not a name anyone could guess and plant in /tmp before the root script writes there).
+    const base = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-image-')), 'open');
+    const qb = `'${base.replace(/'/g, `'\\''`)}'`;
     const opts = ['ext4', 'ext3', 'ext2', 'xfs', 'btrfs', 'ntfs', 'vfat', 'exfat', 'hfsplus'].map((f) => `${f}) o='${readOnlyOptions(f)!.options}'; t='${readOnlyOptions(f)!.type}';;`).join(' ');
     const script = [
       `l=$(losetup -r -P -f --show '${image.replace(/'/g, `'\\''`)}') || { echo "The image could not be opened."; exit 1; }`,
       'blockdev --setro "$l"',
       'udevadm settle 2>/dev/null; sleep 1',
-      `mkdir -p ${base}`,
-      `echo "LOOP $l" > ${base}.txt`,
+      `mkdir -p ${qb}`,
+      `echo "LOOP $l" > ${qb}.txt`,
       'for p in $(lsblk -nrpo PATH "$l" | tail -n +2) "$l"; do',
       '  f=$(lsblk -nro FSTYPE "$p" | head -n 1); [ -n "$f" ] || continue',
       `  case "$f" in ${opts} *) continue;; esac`,
-      `  d=${base}/$(basename "$p"); mkdir -p "$d"`,
-      '  if mount -t "$t" -o "$o" "$p" "$d" 2>/dev/null || { [ "$f" = ntfs ] && ntfs-3g -o ro "$p" "$d" 2>/dev/null; }; then echo "DIR $d" >> ' + `${base}.txt; echo "Opened $p ($f) read-only at $d"; else rmdir "$d"; fi`,
+      `  d=${qb}/$(basename "$p"); mkdir -p "$d"`,
+      '  if mount -t "$t" -o "$o" "$p" "$d" 2>/dev/null || { [ "$f" = ntfs ] && ntfs-3g -o ro "$p" "$d" 2>/dev/null; }; then echo "DIR $d" >> ' + `${qb}.txt; echo "Opened $p ($f) read-only at $d"; else rmdir "$d"; fi`,
       'done',
-      `chmod 644 ${base}.txt`,
+      `chmod 644 ${qb}.txt`,
     ].join('\n');
     const def: CommandDef = { id: 'image-open', name: 'Open the image read-only', description: '', exec: 'sh', args: ['-c', script], admin: true, literalArgs: true, typicalMinutes: 1, friendly: { title: 'Image opened', ok: 'The image is open read-only.', problem: 'The image could not be opened.' } };
     const s = await engine.runSteps('image-open', 'Open a disk image read-only', 'command', [def], { elevated: isElevated() });

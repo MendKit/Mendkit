@@ -246,7 +246,8 @@ export function parsePmsetBatt(text: string): { percent: number; charging: boole
 export function parseWinSample(j: any): Omit<Sample, 't'> {
   const temps: Reading[] = (Array.isArray(j?.temps) ? j.temps : j?.temps ? [j.temps] : [])
     .map((t: any) => ({ name: String(t?.name ?? ''), c: Number(t?.c) }))
-    .filter((t: any) => t.name && t.c > 0 && t.c < 150)
+    // LibreHardwareMonitor lists "Distance to TjMax" as a temperature: it is degrees below the limit, not a reading.
+    .filter((t: any) => t.name && t.c > 0 && t.c < 150 && !/distance to tj ?max/i.test(t.name))
     .map((t: any) => reading(t.name, t.c));
   const perf = Number(j?.perf);
   const limit = Number(j?.limit);
@@ -262,7 +263,9 @@ export function parseWinSample(j: any): Omit<Sample, 't'> {
     throttleWhy: Number.isFinite(limit) && limit < 100 ? `Windows reports the processor held to ${Math.round(limit)}% of its normal speed` : undefined,
     gpuBusy: Number.isFinite(busy) && j?.gpuBusy !== null && j?.gpuBusy !== undefined ? Math.min(100, Math.round(busy)) : null,
     gpuMHz: Number(j?.gpuMHz) > 0 ? Math.round(Number(j.gpuMHz)) : null,
-    battery: bat && Number.isFinite(Number(bat.percent)) ? { percent: Number(bat.percent), charging: Number(bat.status) !== 1 } : null,
+    // Win32_Battery's BatteryStatus: 2 on mains power, 3 full, 6 to 9 charging. 1 is discharging, and 4 (Low) and
+    // 5 (Critical) are discharging too, so anything else counts as on battery and the low-battery stop applies.
+    battery: bat && Number.isFinite(Number(bat.percent)) ? { percent: Number(bat.percent), charging: [2, 3, 6, 7, 8, 9].includes(Number(bat.status)) } : null,
   };
 }
 
@@ -271,8 +274,11 @@ export function parseWinSample(j: any): Omit<Sample, 't'> {
 export interface StopDecision {
   stop: boolean;
   reason?: string;
-  part?: Part | 'battery';
+  part?: Part | 'battery' | 'sensors';
 }
+
+/** Samples in a row without a temperature that was being read before: then the run stops instead of going on blind. */
+export const LOST_SAMPLES = 3;
 
 const partOf = (k: SensorKind): Part | null => (k === 'cpu' ? 'cpu' : k === 'gpu' || k === 'gpu-hotspot' ? 'gpu' : k === 'nvme' || k === 'drive' ? 'drives' : null);
 
@@ -293,6 +299,14 @@ export function decideStop(history: Sample[], l: Limits): StopDecision {
     const recent = history.slice(-SUSTAIN);
     if (r.celsius >= lim + HARD_MARGIN || (recent.length === SUSTAIN && recent.every(over))) {
       return { stop: true, part, reason: `${r.name} reached ${Math.round(r.celsius)} °C (${f(r.celsius)} °F); the limit for ${PART_NAME[part].toLowerCase()} is ${lim} °C. The test stopped so nothing overheats.` };
+    }
+  }
+  // A temperature that was being read and then stops answering (the monitoring program closed, a reading timed out
+  // under load) leaves the test without its guard against heat: stop rather than carry on as if all were well.
+  for (const [what, kinds, part] of [['processor', ['cpu'], 'cpu'], ['graphics', ['gpu', 'gpu-hotspot'], 'gpu']] as const) {
+    const has = (s: Sample) => s.temps.some((t) => (kinds as readonly SensorKind[]).includes(t.kind));
+    if (history.length > LOST_SAMPLES && has(history[history.length - LOST_SAMPLES - 1]) && history.slice(-LOST_SAMPLES).every((s) => !has(s))) {
+      return { stop: true, part: 'sensors', reason: `The ${what} temperature could no longer be read (${LOST_SAMPLES} readings in a row), so MendKit could not stop the test if the ${part === 'cpu' ? 'processor' : 'graphics card'} got too hot. The test stopped. Check that the temperature program (LibreHardwareMonitor on Windows) is still open, then start again.` };
     }
   }
   if (now.pressure && /trapping|sleeping|critical/i.test(now.pressure)) return { stop: true, part: 'cpu', reason: `macOS reports ${now.pressure.toLowerCase()} thermal pressure: the Mac is too hot to carry on. The test stopped so nothing overheats.` };
@@ -347,8 +361,8 @@ export interface BurnInRecord {
   options: BurnInOptions;
   startedAt: string;
   finishedAt: string;
-  /** Why it ended: done (time up), stopped (technician), heat (auto-stop), error (stop on first error), battery, crashed. */
-  ended: 'done' | 'stopped' | 'heat' | 'error' | 'battery' | 'crashed';
+  /** Why it ended: done (time up), stopped (technician), heat (auto-stop), error (stop on first error), battery, sensors (temperatures no longer readable), crashed. */
+  ended: 'done' | 'stopped' | 'heat' | 'error' | 'battery' | 'sensors' | 'crashed';
   endReason: string;
   seconds: number;
   ran: Part[];
@@ -459,7 +473,7 @@ export type Verdict = 'pass' | 'fail' | 'incomplete';
  */
 export function verdict(r: BurnInRecord, results = burnInResults(r)): Verdict {
   if (r.ended === 'crashed' || r.ended === 'heat' || results.some((x) => x.level === 'problem')) return 'fail';
-  if (r.ended === 'stopped' || r.ended === 'battery') return 'incomplete';
+  if (r.ended === 'stopped' || r.ended === 'battery' || r.ended === 'sensors') return 'incomplete';
   const tested = results.filter((x) => ['cpu', 'gpu', 'memory', 'drives'].includes(x.part) && x.level !== 'skipped');
   return tested.length ? 'pass' : 'incomplete';
 }

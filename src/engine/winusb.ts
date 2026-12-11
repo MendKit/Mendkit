@@ -209,13 +209,18 @@ export function windowsWriteScript(w: StickWrite): string {
 $ProgressPreference = 'SilentlyContinue'
 $iso = ${psq(w.iso)}
 $staging = ${psq(w.staging)}
+# The stick as it was chosen (number, size, model, serial, bus, not the Windows disk): checked now, and again just before erasing.
+function Test-Stick {
+  $d = Get-Disk -Number ${n}
+  if (-not $d) { throw 'The stick is no longer connected. Nothing was erased.' }
+  if ($d.IsBoot -or $d.IsSystem) { throw 'That disk is the one Windows starts from. Nothing was erased.' }
+  if ([int64]$d.Size -ne ${w.expect.size} -or [string]$d.FriendlyName -ne ${psq(w.expect.model)} -or ([string]$d.SerialNumber).Trim() -ne ${psq(w.expect.serial)}) { throw 'The disks changed since the list was shown (a different drive now has this number). Nothing was erased; choose the stick again.' }
+  if ([string]$d.BusType -notin ${buses}) { throw "Disk ${n} is not a USB stick or memory card ($($d.BusType)). Nothing was erased." }
+  if ($d.IsReadOnly) { throw 'The stick is write-protected. Check for a lock switch on it. Nothing was erased.' }
+  $d
+}
 "STEP 1: checking the stick is still the one chosen"
-$d = Get-Disk -Number ${n}
-if (-not $d) { throw 'The stick is no longer connected. Nothing was erased.' }
-if ($d.IsBoot -or $d.IsSystem) { throw 'That disk is the one Windows starts from. Nothing was erased.' }
-if ([int64]$d.Size -ne ${w.expect.size} -or [string]$d.FriendlyName -ne ${psq(w.expect.model)} -or ([string]$d.SerialNumber).Trim() -ne ${psq(w.expect.serial)}) { throw 'The disks changed since the list was shown (a different drive now has this number). Nothing was erased; choose the stick again.' }
-if ([string]$d.BusType -notin ${buses}) { throw "Disk ${n} is not a USB stick or memory card ($($d.BusType)). Nothing was erased." }
-if ($d.IsReadOnly) { throw 'The stick is write-protected. Check for a lock switch on it. Nothing was erased.' }
+$d = Test-Stick
 "STEP 2: opening the ISO read-only"
 $img = Mount-DiskImage -ImagePath $iso -Access ReadOnly -StorageType ISO -PassThru
 try {
@@ -230,6 +235,7 @@ try {
   $split = (Test-Path -LiteralPath $wim) -and ((Get-Item -LiteralPath $wim).Length -gt ${w.splitAbove ?? FAT32_MAX_FILE})
   if ((Test-Path -LiteralPath $esd) -and (Get-Item -LiteralPath $esd).Length -gt ${FAT32_MAX_FILE}) { throw 'install.esd is larger than 4 GB and cannot be split. Use the Technician USB (Ventoy) instead. Nothing was erased.' }
   "STEP 3: erasing the stick (disk ${n})"
+  $d = Test-Stick
   if ($d.IsOffline) { Set-Disk -Number ${n} -IsOffline $false }
   if ([string]$d.PartitionStyle -ne 'RAW') { Clear-Disk -Number ${n} -RemoveData -RemoveOEM -Confirm:$false }
   Initialize-Disk -Number ${n} -PartitionStyle MBR
@@ -313,7 +319,7 @@ if [ "$split" = 1 ] && ! command -v ${shq(wimlib)} >/dev/null 2>&1 && [ ! -x ${s
 
 /**
  * Linux, as root: the same steps with parted, mkfs.vfat and wimlib. The ISO is opened read-only through a loop
- * device. The drive's size and model are read from /sys again just before it is erased.
+ * device. The drive's size, model, serial and connection are read again at the start and just before it is erased.
  */
 export function linuxWriteScript(w: StickWrite, wimlib = 'wimlib-imagex'): string {
   if (!/^\/dev\/[a-z0-9]+$/.test(w.disk)) throw new Error('Bad device');
@@ -327,15 +333,23 @@ mi=$(mktemp -d /tmp/mendkit-iso.XXXXXX) || exit 1
 mu=$(mktemp -d /tmp/mendkit-usb.XXXXXX) || exit 1
 cleanup() { umount "$mu" 2>/dev/null; umount "$mi" 2>/dev/null; rmdir "$mu" "$mi" 2>/dev/null; }
 trap cleanup EXIT
+# The stick as it was chosen (size, model, serial, USB or memory card, not the running system): checked now, and
+# again just before erasing, since /dev/sdX moves to another drive when sticks are replugged.
+check() {
+  [ -b ${shq(dev)} ] || fail 'The stick is no longer connected. Nothing was erased.'
+  size=$(( $(cat /sys/block/${name}/size) * 512 ))
+  model=$(cat /sys/block/${name}/device/model 2>/dev/null | sed 's/ *$//')
+  serial=$(lsblk -dno SERIAL ${shq(dev)} 2>/dev/null | sed 's/^ *//;s/ *$//')
+  [ "$size" = ${shq(String(w.expect.size))} ] && [ "$model" = ${shq(w.expect.model)} ] && [ "$serial" = ${shq(w.expect.serial.trim())} ] || fail 'The drives changed since the list was shown. Nothing was erased; choose the stick again.'
+${w.testBus ? '' : `  [ "$(lsblk -dno TRAN ${shq(dev)} 2>/dev/null | tr -d ' ')" = usb ] || [ "$(cat /sys/block/${name}/removable 2>/dev/null)" = 1 ] || [ "$(lsblk -dno HOTPLUG ${shq(dev)} 2>/dev/null | tr -d ' ')" = 1 ] || fail 'That drive is not a USB stick or memory card. Nothing was erased.'
+`}  for m in $(lsblk -nro MOUNTPOINT ${shq(dev)}); do case "$m" in /|/boot|/boot/*|/home|/usr|/var) fail 'That drive holds the running system. Nothing was erased.';; esac; done
+}
 echo "STEP 1: checking the stick is still the one chosen"
-[ -b ${shq(dev)} ] || fail 'The stick is no longer connected. Nothing was erased.'
-size=$(( $(cat /sys/block/${name}/size) * 512 ))
-model=$(cat /sys/block/${name}/device/model 2>/dev/null | sed 's/ *$//')
-[ "$size" = ${shq(String(w.expect.size))} ] && [ "$model" = ${shq(w.expect.model)} ] || fail 'The drives changed since the list was shown. Nothing was erased; choose the stick again.'
-for m in $(lsblk -nro MOUNTPOINT ${shq(dev)}); do case "$m" in /|/boot|/boot/*|/home|/usr|/var) fail 'That drive holds the running system. Nothing was erased.';; esac; done
+check
 echo "STEP 2: opening the ISO read-only"
 mount -o loop,ro ${shq(w.iso)} "$mi" || fail 'The ISO could not be opened. Nothing was erased.'
 ${posixIsoChecks(w, stat, wimlib)}echo "STEP 3: erasing the stick (${dev})"
+check
 for part in $(lsblk -nrpo PATH ${shq(dev)} | tail -n +2); do umount "$part" 2>/dev/null; done
 wipefs -a ${shq(dev)} >/dev/null || fail 'The stick could not be cleared.'
 parted -s ${shq(dev)} mklabel msdos mkpart primary fat32 1MiB 100% set 1 boot on || fail 'The stick could not be partitioned.'
@@ -356,13 +370,19 @@ fail() { echo "$1"; exit 1; }
 mi=$(mktemp -d /tmp/mendkit-iso.XXXXXX) || exit 1
 cleanup() { hdiutil detach "$mi" -force >/dev/null 2>&1; rmdir "$mi" 2>/dev/null; }
 trap cleanup EXIT
+# The stick as it was chosen (size, name, external, not the running system): checked now, and again just before
+# erasing, since disk numbers move to another drive when sticks are replugged.
+check() {
+  info=$(diskutil info ${w.disk}) || fail 'The stick is no longer connected. Nothing was erased.'
+  echo "$info" | grep -q "(${w.expect.size} Bytes)" || fail 'The drives changed since the list was shown. Nothing was erased; choose the stick again.'
+${w.expect.model.trim() && w.expect.model.trim() !== 'Drive' ? `  [ "$(echo "$info" | sed -n 's/^ *Device \\/ Media Name: *//p' | sed 's/ *$//')" = ${shq(w.expect.model.trim())} ] || fail 'The drives changed since the list was shown. Nothing was erased; choose the stick again.'\n` : ''}${w.testBus ? '' : "  echo \"$info\" | grep -Eq 'Device Location: +External|Removable Media: +Removable|Protocol: +USB' || fail 'That drive is not an external USB drive. Nothing was erased.'\n"}  if echo "$info" | grep -Eq 'Mount Point: +/$'; then fail 'That drive holds the running system. Nothing was erased.'; fi
+}
 echo "STEP 1: checking the stick is still the one chosen"
-info=$(diskutil info ${w.disk}) || fail 'The stick is no longer connected. Nothing was erased.'
-echo "$info" | grep -q "(${w.expect.size} Bytes)" || fail 'The drives changed since the list was shown. Nothing was erased; choose the stick again.'
-${w.testBus ? '' : "echo \"$info\" | grep -Eq 'Device Location: +External|Removable Media: +Removable|Protocol: +USB' || fail 'That drive is not an external USB drive. Nothing was erased.'\n"}echo "$info" | grep -Eq 'Mount Point: +/$' && fail 'That drive holds the running system. Nothing was erased.'
+check
 echo "STEP 2: opening the ISO read-only"
 hdiutil attach -readonly -nobrowse -mountpoint "$mi" ${shq(w.iso)} >/dev/null || fail 'The ISO could not be opened. Nothing was erased.'
 ${posixIsoChecks(w, stat, wimlib)}echo "STEP 3: erasing the stick (${w.disk})"
+check
 diskutil eraseDisk 'MS-DOS FAT32' ${shq(w.label.slice(0, 11).toUpperCase())} MBR ${w.disk} >/dev/null || fail 'The stick could not be erased and formatted.'
 mu=$(diskutil info ${w.disk}s1 | sed -n 's/^ *Mount Point: *//p')
 [ -d "$mu" ] || fail 'The new partition did not open.'

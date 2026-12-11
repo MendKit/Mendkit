@@ -71,10 +71,15 @@ export interface Sampler {
   stop(): void;
 }
 
+/** powermetrics prints every 5 seconds: a reading older than this means it stopped, and counts as no reading. */
+export const PM_FRESH_MS = 20000;
+
 export function makeSampler(o: { driveTemps?: boolean } = {}): Sampler {
   let lastThrottle: number | null = null;
   let pm = '';
   let pmBlock = '';
+  // When powermetrics last gave a complete reading: an old one is not used (it would hide a stopped powermetrics).
+  let pmAt = 0;
   let note = '';
   const base: Omit<Sample, 't'> = { temps: [], cpuMHz: null, throttled: null, gpuBusy: null, gpuMHz: null, battery: null };
   return {
@@ -85,6 +90,7 @@ export function makeSampler(o: { driveTemps?: boolean } = {}): Sampler {
       if (parts.length > 2) {
         pmBlock = parts[parts.length - 2];
         pm = parts[parts.length - 1];
+        pmAt = Date.now();
       }
     },
     note: () => note,
@@ -155,7 +161,7 @@ export function makeSampler(o: { driveTemps?: boolean } = {}): Sampler {
           s.throttled = th.throttled;
           s.throttleWhy = th.why;
           s.battery = parsePmsetBatt(batt.out);
-          if (pmBlock) {
+          if (pmBlock && Date.now() - pmAt < PM_FRESH_MS) {
             const p = parsePowermetrics(pmBlock);
             s.temps = p.temps;
             s.cpuMHz = p.cpuMHz;

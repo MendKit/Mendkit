@@ -11,6 +11,8 @@ import { RunSummary } from '../engine/types';
 import { availableMemory, hardwareErrorsSince, listDisks, listVolumes, makeSampler, readMemdiagXml } from './burninprobe';
 import { BurnIn, GpuDriver, latestBurnIn, markerName, readBurnIn, recoverInterrupted, saveBurnIn } from './burninrun';
 import { computerKey } from '../engine/computerkey';
+import { diskOfPath } from './diskprobe';
+import { guardHeavy } from './drivesguard';
 import { saveNewFile } from './job';
 import { friendlyOsName, getSpecs, isElevated } from './system';
 
@@ -136,6 +138,13 @@ export function registerBenchTests(ctx: BenchCtx): void {
     if (current) throw new Error('A burn-in is already running.');
     if (ctx.engine.isBusy()) throw new Error('Another job is running. Wait for it to finish first.');
     const o = cleanOptions(raw as never);
+    // Failing drive, image first: reading a failing drive for the whole test (or writing a test file to it) can be
+    // the last thing it does. Refused until the technician chooses Image this drive first or Carry on anyway.
+    if (o.parts.includes('drives') && (o.readDisks.length || o.writeDirs.length)) {
+      const reads = o.readDisks.map((id) => (process.platform === 'win32' ? id.replace(/^disk/, '') : process.platform === 'linux' ? `/dev/${id}` : id));
+      const writes = await Promise.all(o.writeDirs.map((d) => diskOfPath(d).catch(() => null)));
+      await guardHeavy('a burn-in that reads the drive, or writes a test file to it, for the whole test', [...reads, ...writes]);
+    }
     const sampler = makeSampler({ driveTemps: isElevated() });
     const first = await sampler.sample(0);
     const pm = process.platform === 'darwin' && macTemps === true ? `cpu_power,gpu_power,thermal${os.arch() === 'x64' ? ',smc' : ''}` : '';

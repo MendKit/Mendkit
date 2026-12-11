@@ -145,6 +145,8 @@ export interface ImagingJob {
   toDrive: boolean;
   /** Tests only: a map of good and bad areas for ddrescue to pretend (its --test-mode). Never set by the app. */
   testMap?: string;
+  /** Onto a whole drive: what it looked like when it was chosen, checked again by the script just before ddrescue writes. */
+  expect?: { size: number; model: string; serial: string };
 }
 
 /**
@@ -168,6 +170,34 @@ export function ddrescueArgs(platform: string, job: ImagingJob): string[] {
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /**
+ * Shell lines that stop with exit 1 unless the drive at `dev` still has the size, model and serial it had when the
+ * technician chose it. Run as root right before ddrescue writes: the password prompt comes between MendKit's own
+ * check and the write, and drive names (/dev/sdc, disk4) move to another drive when sticks are replugged.
+ * A model MendKit could not read ("Drive") or an empty serial is not compared; the size always is.
+ */
+export function targetCheck(platform: string, dev: string, expect: { size: number; model: string; serial: string }): string {
+  const changed = `{ echo "The drives changed since the list was shown (another drive now has this name). Nothing was written; choose the replacement drive again."; exit 1; }`;
+  const model = expect.model.trim() && expect.model.trim() !== 'Drive' ? expect.model.trim() : '';
+  if (platform === 'darwin') {
+    const id = dev.replace(/^\/dev\/r?/, '');
+    if (!/^disk\d+$/.test(id)) throw new Error('Bad disk');
+    return [
+      `info=$(diskutil info ${id} 2>/dev/null) || { echo "The replacement drive is no longer connected. Nothing was written."; exit 1; }`,
+      `echo "$info" | grep -q ${shq(`(${expect.size} Bytes)`)} || ${changed}`,
+      ...(model ? [`[ "$(echo "$info" | sed -n 's/^ *Device \\/ Media Name: *//p' | sed 's/ *$//')" = ${shq(model)} ] || ${changed}`] : []),
+      `if echo "$info" | grep -Eq 'Mount Point: +/$'; then echo "That drive holds the running system. Nothing was written."; exit 1; fi`,
+    ].join('\n');
+  }
+  if (!/^\/dev\/[a-z0-9]+$/.test(dev)) throw new Error('Bad device');
+  return [
+    `[ -b ${shq(dev)} ] || { echo "The replacement drive is no longer connected. Nothing was written."; exit 1; }`,
+    `[ "$(lsblk -dnbo SIZE ${shq(dev)} 2>/dev/null | tr -d ' ')" = ${shq(String(expect.size))} ] || ${changed}`,
+    ...(expect.serial.trim() ? [`[ "$(lsblk -dno SERIAL ${shq(dev)} 2>/dev/null | sed 's/^ *//;s/ *$//')" = ${shq(expect.serial.trim())} ] || ${changed}`] : []),
+    ...(model ? [`[ "$(lsblk -dno MODEL ${shq(dev)} 2>/dev/null | sed 's/^ *//;s/ *$//')" = ${shq(model)} ] || ${changed}`] : []),
+  ].join('\n');
+}
+
+/**
  * One pass as a step. ddrescue runs in the background of a small script, so Cancel (TERM) reaches it and it
  * saves its map before stopping; the map is read by MendKit for progress. Its own screen output is not
  * readable in a log, so it is kept in a file beside the map and its last lines shown at the end.
@@ -176,7 +206,10 @@ export function ddrescueStep(platform: string, ddrescue: string, job: ImagingJob
   const args = ddrescueArgs(platform, job);
   const out = `${job.map}.screen.txt`;
   const chownMine = owner ? `chown ${owner.uid}:${owner.gid} ${[job.map, out, ...(job.toDrive ? [] : [job.dest])].map(shq).join(' ')} 2>/dev/null` : ':';
+  if (job.toDrive && !job.expect) throw new Error('A copy onto a drive needs the drive as it was chosen, to check it again first.');
   const script = [
+    // Onto a whole drive: the drive is checked again here, as root, just before ddrescue writes to it.
+    ...(job.toDrive && job.expect ? [targetCheck(platform, job.dest, job.expect)] : []),
     // A folder made here (as root) is handed to the person, so they can move or delete the image later.
     `[ -d ${shq(path.posix.dirname(job.map))} ] || { mkdir -p ${shq(path.posix.dirname(job.map))} ${owner ? `&& chown ${owner.uid}:${owner.gid} ${shq(path.posix.dirname(job.map))} ` : ''}; } || exit 1`,
     `${[ddrescue, ...args].map(shq).join(' ')} >${shq(out)} 2>&1 &`,

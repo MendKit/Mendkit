@@ -33,7 +33,7 @@ export function registerDrivesUsb(ctx: { engine: Engine; getWin: () => BrowserWi
     return [...new Set(list.filter(Boolean))];
   };
   registerDrivesGuard();
-  registerImaging({ engine: ctx.engine, getWin: ctx.getWin, rescue: inRescueMode });
+  registerImaging({ engine: ctx.engine, getWin: ctx.getWin, rescue: inRescueMode, keepPaths });
   registerSsd({ engine: ctx.engine });
   registerRescue({ engine: ctx.engine, getWin: ctx.getWin, bucket });
   registerWinUsb({ engine: ctx.engine, getWin: ctx.getWin, bucket, shop: ctx.shop, keepPaths });

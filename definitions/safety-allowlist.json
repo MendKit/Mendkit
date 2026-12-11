@@ -404,6 +404,12 @@
    "reason": "Removes MendKit's own temporary print file."
   },
   {
+   "file": "src/main/extras.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Removes only MendKit's own machine.json in its data folder when it was saved on another computer (a portable copy) or without a computer key, so this computer's maker, model and serial are read again here."
+  },
+  {
    "file": "src/main/linuxtools.ts",
    "kind": "boot",
    "lines": 1,

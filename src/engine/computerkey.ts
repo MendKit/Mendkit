@@ -14,3 +14,18 @@ export function computerKey(of: string = thisComputer()): string {
 }
 
 export const isComputerKey = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{32}$/.test(s);
+
+/**
+ * The computer's maker, model and serial as MendKit saved them (machine.json), only when they were saved on this
+ * computer: a portable MendKit carries its data folder from customer to customer, and one computer's serial must
+ * never appear on another's certificate, job or report. Null means read them again.
+ */
+export function savedMachineFor(text: string, computer: string): { maker: string; model: string; serial: string } | null {
+  try {
+    const m = JSON.parse(text);
+    if (!m || typeof m !== 'object' || !isComputerKey(computer) || m.computer !== computer) return null;
+    return { maker: String(m.maker ?? ''), model: String(m.model ?? ''), serial: String(m.serial ?? '') };
+  } catch {
+    return null;
+  }
+}

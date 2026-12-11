@@ -5027,7 +5027,7 @@
     "steps": [
      {
       "t": "Technician USB (Ventoy): nothing is erased. Choose the Ventoy stick; the ISO goes on as it is and Ventoy hands Setup the answer file.",
-      "tip": "Ventoy offers the answer file for 10 seconds when the ISO starts. With Secure Boot on, Ventoy needs its key enrolled once per computer (see the Ventoy guide). If Setup shows no drive, click Load driver and open the stick's MendKit-Setup folder for this kit."
+      "tip": "Ventoy offers the answer file for 10 seconds when the ISO starts. With Secure Boot on, Ventoy needs its key enrolled once per computer (see the Ventoy guide). If Setup shows no drive, click Load driver and open the stick's MendKit-Setup folder for this kit. Each kit's answer file (with any password you typed) stays on the Technician USB as another choice: delete its mendkit-kit file in ventoy\\script and its MendKit-Setup folder when the install is done."
      },
      {
       "t": "Dedicated stick: erases it. Choose the stick (only USB sticks and memory cards of 8 GB or more are listed, never the system drive or a drive MendKit or the ISO is on) and type ERASE.",
@@ -5050,7 +5050,11 @@
       "t": "Setup asks only which drive to install on. Choose it, and delete old partitions only if you mean to.",
       "warn": "Deleting a partition destroys what is on it. Copy the customer's files off first."
      },
-     "When the desktop appears, MendKit opens by itself if you chose a setup profile."
+     "When the desktop appears, MendKit opens by itself if you chose a setup profile.",
+     {
+      "t": "Then unplug the install stick, and keep it out of other computers.",
+      "warn": "Windows looks for an answer file at the top of a USB stick by itself. Left in another computer that is being reset (Reset this PC) or set up, it could give that computer the account and first sign-in steps meant for this one. It never chooses or erases a drive."
+     }
     ],
     "kind": "steps"
    }

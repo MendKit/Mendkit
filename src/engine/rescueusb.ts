@@ -105,9 +105,15 @@ if ! found; then
   # Ventoy 1.1.18 and later offers its own partition as /dev/mapper/VentoyPart; otherwise look at USB partitions.
   for dev in /dev/mapper/VentoyPart $(lsblk -nrpo PATH,TYPE,TRAN,RM | awk '$2=="disk" && ($3=="usb" || $4=="1") {print $1}' | while read -r d; do lsblk -nrpo PATH,TYPE "$d" | awk '$2=="part"{print $1}'; done); do
     [ -b "$dev" ] || continue
-    mount -o ro "$dev" "$mnt" 2>/dev/null || continue
-    found && break
-    umount "$mnt" 2>/dev/null
+    # Read-only in the kernel before mounting: a plain read-only mount still replays an ext4 or XFS journal, which
+    # writes to the drive, and this may be the customer's (failing) drive in a USB dock, not the stick.
+    was=$(blockdev --getro "$dev" 2>/dev/null)
+    blockdev --setro "$dev" 2>/dev/null || continue
+    if mount -o ro "$dev" "$mnt" 2>/dev/null; then
+      found && break
+      umount "$mnt" 2>/dev/null
+    fi
+    [ "$was" = 0 ] && blockdev --setrw "$dev" 2>/dev/null
   done
 fi
 if ! found; then

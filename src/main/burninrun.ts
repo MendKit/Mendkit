@@ -295,7 +295,7 @@ export class BurnIn {
         r.samples.push(s);
         if (r.samples.length > 2400) r.samples = r.samples.reduce<Sample[]>((acc, x, i) => (i % 2 ? (acc[acc.length - 1] = mergeSamples(acc[acc.length - 1], x), acc) : (acc.push(x), acc)), []);
         const d = decideStop(r.samples.slice(-4), this.o.limits);
-        if (d.stop) this.end(d.part === 'battery' ? 'battery' : 'heat', d.reason!);
+        if (d.stop) this.end(d.part === 'battery' ? 'battery' : d.part === 'sensors' ? 'sensors' : 'heat', d.reason!);
         if (gpuLive === null || running.includes('gpu')) gpuLive = running.includes('gpu') && this.d.gpu ? await this.d.gpu.stats().catch(() => null) : gpuLive;
         if (mem) {
           // Give memory back as soon as other programs need it: the computer must stay responsive.
