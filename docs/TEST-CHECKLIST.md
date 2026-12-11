@@ -140,6 +140,22 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Migrate into a user folder that lives on an SD card or USB drive formatted exFAT or FAT32 (no hard links
       there, as on small eMMC laptops): files arrive, and a file of the same name already there is kept with the
       arriving one saved beside it.
+- [ ] Virus removal (agent/security-tools): start a job with every step; skip one with a reason; run the rest in
+      order (a later step is refused before the earlier ones). The summary is in Reports, in the open check-in's
+      job report and in the customer report, with found, removed or quarantined, left and why, and the skipped
+      step with its reason.
+- [ ] Uninstall a program completely: remove a small program that leaves settings behind (Notepad++ or VLC on
+      Windows, an app with Library folders on a Mac, a package with ~/.config files on Linux). Its uninstaller
+      runs; Scan for leftovers ticks only its own folders and keys; anything shared with another program by the
+      same maker is unticked. Move them to the quarantine, then Undo Center, Put back: everything returns.
+- [ ] Sign-in help (Windows and Linux): Reset is refused before the owner's confirmation is recorded and for the
+      signed-in account. Record it, reset a test account's password, sign in to it with the new one. Nothing of
+      the password is in the log, the report or the job record. Add a safety-net administrator and remove it from
+      the Undo Center.
+- [ ] Network tools on a home network with a printer and a phone: Find devices lists the router, the printer
+      with its maker and the phone as a private address. Check Wi-Fi channels gives a suggestion. Test DNS speed,
+      Switch this connection to another service, browse, then Undo Center, Put back: the old DNS is back. The
+      port check refuses an address outside the network (8.8.8.8).
 
 - [ ] Burn-in (Hardware Tests): on a desktop with a graphics card, run "All together" for 15 minutes with the
       write test on a second drive. The live view shows temperatures, processor speed, graphics frame time,
@@ -199,6 +215,14 @@ things need a real computer and a person. Tick these on a bench machine before e
       and close MendKit from Task Manager during another: `logman query -ets` no longer lists MendKit-Learn within
       a minute, and the learn-traces folder in MendKit's data folder is empty.
 
+- [ ] Virus removal on Windows: with Defender on, the full scan, then Restart into the offline scan; after
+      Windows starts again, Read the offline scan result. Malwarebytes and AdwCleaner install when missing,
+      AdwCleaner's findings are listed and quarantined, Read Malwarebytes' report reads a real report, and ESET
+      Online Scanner opens (signed by ESET) and its results can be recorded.
+- [ ] Uninstall a program installed for one account only, from a standard account: it runs without
+      administrator rights. A Windows Installer program shows its own removal window.
+- [ ] Sign-in help on Windows: Make a password reset disk opens Windows' wizard; the Microsoft account recovery
+      page opens.
 ## Mac
 - [ ] Both disk images: Apple silicon and Intel. Each opens without "damaged" (ad-hoc signed) and, once signing
       is set up, without any Gatekeeper warning.
@@ -209,6 +233,11 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Learn mode on a Mac: record a program changing a preference; its plist in ~/Library/Preferences is listed
       and named. Programs lists apps from /Applications with Homebrew casks where one exists.
 
+- [ ] Virus removal on a Mac: XProtect and Gatekeeper are read; ClamAV installs with Homebrew, downloads its
+      definitions and scans; a launch agent planted in ~/Library/LaunchAgents is listed as suspicious.
+- [ ] Uninstall an app with its own uninstaller and one without: the second goes to the Trash; its Library
+      folders are found by bundle id and Put back returns them.
+- [ ] Sign-in help on a Mac: Open Users & Groups opens; the keychain warning is shown; iforgot.apple.com opens.
 ## Linux (Ubuntu or Mint at least)
 - [ ] .deb installs and updates; AppImage runs.
 - [ ] Linux tools: driver check, startup items, Timeshift count.
@@ -220,3 +249,7 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Learn mode with strace installed: record a program changing a setting; its ~/.config folder is listed. Without
       strace, or for a Flatpak, the changed files are listed instead.
 - [ ] Learn mode with strace: Cancel, then check `pgrep strace` finds nothing while the program keeps running.
+- [ ] Virus removal on Linux: ClamAV and rkhunter install when missing and run; rkhunter's warnings are listed
+      with advice.
+- [ ] Uninstall a Flatpak and a Snap: each is removed; the Flatpak's folder in ~/.var/app is offered as a
+      leftover; the Snap's result says snapd keeps a snapshot of its data for 31 days.

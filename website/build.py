@@ -60,6 +60,9 @@ for g in guides:
         groups.append((g['group'], 0))
 groups = [[n, sum(1 for g in guides if g['group'] == n)] for n, _ in groups]
 tool_names = [t['name'] for t in load('tools.json')]
+# The plain list shown before the page's script runs uses these two group counts too.
+counts['guides-start'] = dict(groups).get('Start here', 0)
+counts['guides-using'] = dict(groups).get('Using MendKit', 0)
 data = json.dumps({'problems': problems, 'counts': counts, 'guideGroups': groups, 'tools': tool_names}, separators=(',', ':'), ensure_ascii=False)
 html, n = re.subn(r'(/\*DATA\*/).*?(/\*END\*/)', lambda m: m.group(1) + data + m.group(2), html, flags=re.S)
 assert n == 1, 'DATA markers missing'

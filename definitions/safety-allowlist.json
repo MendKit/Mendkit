@@ -232,6 +232,13 @@
     "format"
    ],
    "reason": "Erases only the USB stick or memory card the technician chose and confirmed by typing ERASE: removable drives only, never the system drive or a drive holding MendKit, the ISO or the drivers. The drive is checked again in the main process and again inside the script, just before it is cleared (number, size, model, serial), and the script stops before erasing if the ISO is not Windows media in the answer file's language."
+  },
+  {
+   "command": "uninstall-program",
+   "allows": [
+    "uninstall"
+   ],
+   "reason": "Full uninstaller (Linux): removes only the one package, Flatpak or Snap the technician chose, after a question. apt, dnf and zypper removals check first and remove nothing if another package would go with it (the same guard as removing a tool); Flatpak keeps the app's data; Snap keeps a 31-day snapshot."
   }
  ],
  "sources": [
@@ -726,6 +733,54 @@
    "kind": "fs-delete",
    "lines": 4,
    "reason": "Burn-in (bench-shop): removes MendKit's own 'burn-in running' marker in its data folder when a run ends or has been reported as cut short, and after a restart during a write test only the 'test.tmp' inside folders named 'MendKit burn-in test ...' in the folders the technician chose for it; a folder is removed only if it is then empty (rmdirSync, never recursive)."
+  },
+  {
+   "file": "src/main/virus.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Virus removal, Abandon this job: deletes only MendKit's own record of the job (virus-job.json in its data folder). Nothing on the computer is touched."
+  },
+  {
+   "file": "src/main/virusprobe.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "ESET Online Scanner: a download that Windows does not show as validly signed by ESET is deleted at once, before it can be opened. Only the file MendKit just downloaded into its own temporary folder."
+  },
+  {
+   "file": "src/engine/uninstall.ts",
+   "kind": "uninstall",
+   "lines": 12,
+   "reason": "Full uninstaller: the word appears in names (uninstall entries, quarantine folder names) and in the one built uninstall line, msiexec /x for the Windows Installer program the technician chose (its own removal screens). Runs only after the screen's question, which the main process requires; never reachable from app updates (tested)."
+  },
+  {
+   "file": "src/engine/uninstall.ts",
+   "kind": "registry-delete",
+   "lines": 4,
+   "reason": "Full uninstaller quarantine: a leftover registry key is deleted only after reg export saved it into the quarantine (checked), a leftover value is recorded first, a scheduled task is exported before it is unregistered and a firewall rule's settings are recorded before it is removed. Only ticked leftovers; Put back restores each."
+  },
+  {
+   "file": "src/engine/uninstall.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Mac and Linux quarantine across drives: after copying a leftover into the quarantine (refusing to replace anything), the original is removed so it is moved, not duplicated. Only ticked leftovers in the person's own folders. Also the job file MendKit itself wrote for its quarantine and put-back PowerShell scripts, deleted after the script ends."
+  },
+  {
+   "file": "src/main/security.ts",
+   "kind": "uninstall",
+   "lines": 1,
+   "reason": "Only the import line that registers the uninstaller's handlers."
+  },
+  {
+   "file": "src/main/uninstall.ts",
+   "kind": "uninstall",
+   "lines": 20,
+   "reason": "Full uninstaller handlers: the word appears in handler names, file names and step ids. The uninstall itself runs the chosen program's own uninstaller (with the remote access audit's time limits, never as administrator for a per-account copy), only after the screen's question, which the main process requires."
+  },
+  {
+   "file": "src/main/uninstall.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Quarantine folders older than 30 days are deleted, only MendKit's own quarantine folders (checked by ownQuarantineDir) from records MendKit wrote (checked by qRecordProblems)."
   }
  ],
  "handlers": {
@@ -773,7 +828,19 @@
     "winusb-build",
     "burnin-start",
     "memtest-schedule",
-    "health-enable"
+    "health-enable",
+    "net-dns-set",
+    "net-dns-undo",
+    "signin-reset",
+    "signin-add-admin",
+    "signin-added-remove",
+    "virus-run",
+    "virus-adw-clean",
+    "virus-clam-quarantine",
+    "virus-offline-start",
+    "uninstall-run",
+    "uninstall-clean",
+    "uninstall-putback"
    ]
   },
   "explicit": {
@@ -885,7 +952,15 @@
     "shop-attach",
     "shop-sync-results",
     "shop-print",
-    "shop-export-csv"
+    "shop-export-csv",
+    "signin-authorise",
+    "virus-start",
+    "virus-skip",
+    "virus-abandon",
+    "virus-record",
+    "virus-finish-step",
+    "virus-summary",
+    "net-report"
    ]
   },
   "opens": {
@@ -947,7 +1022,11 @@
     "winusb-pick-drivers",
     "winusb-pick-ventoy",
     "ssd-open",
-    "shop-pick-folder"
+    "shop-pick-folder",
+    "net-open-location",
+    "net-router-open",
+    "signin-reset-disk",
+    "signin-open"
    ]
   },
   "reads": {
@@ -1090,7 +1169,23 @@
     "memtest-info",
     "health-status",
     "health-check-now",
-    "shop-info"
+    "shop-info",
+    "net-overview",
+    "net-devices",
+    "net-cancel",
+    "net-wifi",
+    "net-dns-test",
+    "net-dns-undo-list",
+    "net-port-check",
+    "signin-info",
+    "signin-loss",
+    "signin-added-list",
+    "virus-plan",
+    "virus-mbam-read",
+    "virus-offline-result",
+    "uninstall-list",
+    "uninstall-leftovers",
+    "uninstall-quarantine-list"
    ]
   }
  }
