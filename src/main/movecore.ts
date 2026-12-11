@@ -360,11 +360,18 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   const noteResults = (role: MoveRole, s: MigrateSummary, scannedIds: { id: string; label: string; files: number }[], settingsSent: string[]) => {
     if (!lastReport) return;
     const res: ItemResult[] = [];
-    for (const sec of ['files', 'outlook', 'games']) res.push(...fileResults(sec, scannedIds, s.failed, s.cancelled).filter((x) => lastReport!.report.sections.some((r) => r.id === sec && r.items.some((i) => `${sec}/${i.id}` === x.key))));
-    for (const sk of s.skippedItems ?? []) for (const sec of ['files', 'outlook', 'games']) res.push({ key: `${sec}/${sk.id}`, outcome: 'failed', detail: sk.reason });
+    // Any report item whose id is a migration item that went (in any section, the plugged-in ones too) gets its file results.
+    const report = lastReport.report;
+    for (const sec of report.sections) {
+      const mine = scannedIds.filter((x) => sec.items.some((i) => i.id === x.id));
+      if (mine.length) res.push(...fileResults(sec.id, mine, s.failed, s.cancelled));
+      for (const sk of s.skippedItems ?? []) if (sec.items.some((i) => i.id === sk.id)) res.push({ key: `${sec.id}/${sk.id}`, outcome: 'failed', detail: sk.reason });
+    }
     for (const p of settingsSent) res.push({ key: `settings/${p}`, outcome: s.cancelled ? 'partly' : 'moved', detail: role === 'send' ? 'Sent to the new computer. Apply it there (Apply settings from the old computer).' : role === 'backup' ? 'Saved with the backup. Apply it after restoring.' : 'Read from the old drive. Apply it on this computer.' });
     if (s.appsListed) res.push({ key: 'apps/app-list', outcome: 'moved', detail: `A list of ${s.appsListed} apps went with the move.` });
     lastResults = res;
+    // Results the plugged-in parts work out themselves (programs reinstalled or copied, for example).
+    for (const sup of ITEM_SUPPLIERS) if (sup.results) void sup.results(supplierCtx(role)).then((r) => lastResults.push(...r), () => undefined);
     if (s.speed && s.copiedBytes > 50e6) saveSpeed(role === 'backup' ? 'drive' : role === 'olddrive' ? 'olddrive' : 'unknown', s.speed);
   };
 
@@ -522,9 +529,17 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     return summary;
   });
 
+  /** Notes from the plugged-in parts after files arrived from a drive (restore, old drive). */
+  const afterArrivalHooks = async (role: MoveRole, files: string[]): Promise<string[]> => {
+    const out: string[] = [];
+    for (const sup of ITEM_SUPPLIERS) if (sup.afterArrival) out.push(...(await sup.afterArrival(supplierCtx(role), files).catch(() => [])));
+    return out;
+  };
+
   return {
+    afterArrivalHooks,
     /** The items on an old drive: its user folders and app settings, Outlook, fonts and game saves. */
-    oldSendItems: (p: OldProfile) => [...oldItems(p), ...oldMoreItems(p, games)],
+    oldSendItems: (p: OldProfile) => [...oldItems(p), ...oldMoreItems(p, games), ...ITEM_SUPPLIERS.flatMap((sup) => { const r = sup.items?.(supplierCtx('olddrive', { old: p })); return Array.isArray(r) ? r : []; })],
     games: () => games,
     sendItems,
     extraRoots,

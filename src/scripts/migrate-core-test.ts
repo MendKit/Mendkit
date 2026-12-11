@@ -820,6 +820,9 @@ function testWiring(root: string): void {
   // Wi-Fi passwords never reach the screen: the plan sent to it is built from named fields only.
   const core = fs.readFileSync(path.join(root, 'src', 'main', 'movecore.ts'), 'utf8');
   must(/const forScreen = \(e: ApplyEntry\) => \(\{ id: e\.id/.test(core) && /entries: entries\.map\(forScreen\)/.test(core), 'the settings plan is not filtered before it goes to the screen');
+  // The plug-in point is used everywhere it promises: report sections, items to send and where they land, the old
+  // drive, results and notes after arrival.
+  for (const use of ['...REPORT_PROVIDERS.map(', 'for (const s of ITEM_SUPPLIERS) if (s.items)', 'for (const s of ITEM_SUPPLIERS) if (s.roots)', 'ITEM_SUPPLIERS.flatMap(', 'if (sup.results)', 'if (sup.afterArrival)', 'if (s.afterArrival)']) must(core.includes(use), `the plug-in lists are not used at: ${use}`);
 }
 
 export async function migrateCoreAsyncExtras(): Promise<void> {

@@ -740,6 +740,7 @@ function registerIpc(): void {
         const c = done.reduce((a, d) => a + d.count, 0);
         if (c) notes.push(`${c} mention${c === 1 ? '' : 's'} of the old account's folder (${m0.home}) in settings now point to ${os.homedir()}.`);
       }
+      notes.push(...(await core.afterArrivalHooks('restore', arrived)));
       try {
         core.setPending(readBundle(JSON.parse(fs.readFileSync(path.join(restoreDir, 'settings.json'), 'utf8'))), arrival, `the backup of ${m0.computer}`);
       } catch {
@@ -911,6 +912,7 @@ function registerIpc(): void {
         const done = await rewriteArrived(arrived, { home: windowsHomeOnOld(prof), platform: prof.platform }, { home: plan.to.home, platform: process.platform as 'win32' | 'darwin' | 'linux' });
         const c = done.reduce((a, d) => a + d.count, 0);
         if (c) notes.push(`${c} mention${c === 1 ? '' : 's'} of ${prof.name}'s old folder in settings now point to ${plan.to.home}.`);
+        notes.push(...(await core.afterArrivalHooks('olddrive', arrived)));
         if (m.cancelled) break;
       } finally {
         if (job === handle) job = null;

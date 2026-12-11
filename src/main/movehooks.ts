@@ -53,7 +53,7 @@ export interface ReportProviderEntry {
 
 export interface ItemSupplier {
   id: string;
-  /** Sending side (send, backup, olddrive): the items to move from this computer or the old drive. */
+  /** Sending side (send, backup, olddrive): the items to move from this computer or the old drive. Return an array; a Promise is waited for when sending and backing up, but not for an old drive (ctx.old), where it must be an array. */
   items?: (ctx: MoveContext) => ItemSpec[] | Promise<ItemSpec[]>;
   /** Receiving side (receive, restore, olddrive): where each item id lands on this computer. */
   roots?: (ctx: MoveContext) => Record<string, string>;
