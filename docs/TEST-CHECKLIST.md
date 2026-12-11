@@ -25,7 +25,33 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Browser cleanup: with Chrome or Edge closed, remove a test extension and a notification site; open the
       browser and confirm both are gone; Undo Center puts the settings back.
 - [ ] Recover deleted files: on a USB stick, delete a photo, search the stick saving to another drive, and open
-      the recovered photo.
+      the recovered photo. Choose a folder on the same stick (and, on a drive with two partitions, on the other
+      partition): both are refused. The results screen and the customer report give the count.
+- [ ] Recover deleted files on Windows with Windows File Recovery: Install Windows File Recovery, delete a
+      document on a second NTFS drive, search it (regular mode): it comes back with its name and folder. Format a
+      card as exFAT and search it with "formatted" ticked (extensive mode).
+- [ ] Failing drive (a drive known to have pending sectors, or a test drive): the Dashboard names it; Fix my
+      computer, Backup image and Erase free space stop with "This drive is failing"; Carry on anyway asks again.
+- [ ] Image a failing drive (Linux or the Rescue USB): image a small USB stick to a folder on another drive,
+      Cancel part-way, run Pass 1 again (it resumes), then Pass 2; the readout matches ddrescue's own summary.
+      Open the image read-only and copy a file out with Copy from an old drive. Choose a folder on the stick being
+      imaged: refused.
+- [ ] SSD upgrade: with an SSD in a USB enclosure, Check both drives on a computer with an HDD: the plan names
+      both drives with serials; with a smaller SSD it says fresh install. After a Rescuezilla clone, Check the
+      new drive: started from the new drive, TRIM on, aligned, recovery environment on.
+- [ ] Rescue USB: build it on Windows and on Linux onto a Ventoy stick; start a computer from it with Secure Boot
+      off; SystemRescue's desktop and MendKit start by themselves after the countdown. Open the internal drive
+      read-only and confirm a file cannot be created; Test the drives; Test the memory; Copy from an old drive;
+      Read the Windows details. Unlock a BitLocker test drive with its recovery key. If the automatic start does
+      not happen, type startx, then mendkit-rescue, and note which step failed (/tmp/mendkit-rescue.log).
+- [ ] Windows install USB, dedicated stick (Windows, then a Mac or Linux with wimlib): a Windows 11 ISO with
+      install.wim over 4 GB, a local account with the password chosen at first sign-in, UK region, a setup profile
+      and storage drivers from a driver backup. Pick the stick, type ERASE, make it. Install on a test computer:
+      Setup asks only for the drive; no privacy pages; the account is made; the first sign-in asks for a new
+      password; MendKit opens with the profile and a countdown; the drivers are installed.
+- [ ] Windows install USB on the Ventoy stick: the same, plus the Windows 11 bypass on a computer without TPM 2.0
+      (Setup does not stop at "This PC can't run Windows 11"). Unplug and replug another stick between listing
+      and erasing: the erase is refused.
 - [ ] Phone photos: plug in an iPhone and an Android phone (unlocked, trusted / File transfer), copy, run again
       and confirm nothing is copied twice.
 - [ ] Migrate, old drive: plug in a drive from another computer, choose its Users folder, and confirm closed

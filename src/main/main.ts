@@ -44,6 +44,9 @@ import { SETTINGS_ITEM } from '../engine/moveitems';
 import { bundleForDrive, readBundle } from '../engine/sysmove';
 import { planAccounts, rewriteArrived, rootsForPlan, USER_FOLDERS } from '../engine/accounts';
 import { selfTempFolder } from '../engine/wintools';
+// Drives and USB kits (agent/drives-usb): failing-drive guard, imaging, SSD upgrade, Rescue USB, Windows install USB.
+import { registerDrivesUsb } from './drivesusb';
+import { guardCommands, guardPath } from './drivesguard';
 // [migrate-apps] Programs: verdicts, settings, copy across and learn mode (src/main/programs.ts; plugged into the move in movehooks.ts).
 import { registerPrograms } from './programs';
 
@@ -160,15 +163,18 @@ function registerIpc(): void {
     const recipe = catalog.recipes.find((r) => r.id === id);
     if (!recipe) throw new Error('Unknown recipe');
     if (settings.mode === 'simple' && !recipe.simpleMode) throw new Error('This recipe needs Technician mode');
-    return engine.runRecipe(id, { elevated: isElevated(), overrideGates: settings.mode === 'technician' && overrideGates === true });
+    // drives-usb: a recipe that works the drive hard (disk check, defragment, full scan) first checks the drive is not failing.
+    return guardCommands((recipe.steps[catalog.platform] ?? []).map((s) => catalog.commands.get(s.command)).filter((c): c is NonNullable<typeof c> => !!c)).then(() =>
+      engine.runRecipe(id, { elevated: isElevated(), overrideGates: settings.mode === 'technician' && overrideGates === true }));
   });
-  ipcMain.handle('run-command', (_e, id: string, confirmed?: boolean, overrideGates?: boolean) => {
+  ipcMain.handle('run-command', async (_e, id: string, confirmed?: boolean, overrideGates?: boolean) => {
     if (settings.mode !== 'technician') throw new Error('Single commands need Technician mode');
     const def = catalog.commands.get(String(id));
     if (!def) throw new Error('Unknown command');
     // A command that changes or deletes something only runs after the screen's confirmation, and on Windows
     // after a restore point, so there is a way back.
     if (isRisky(def)) requireConfirmed(confirmed, def.name);
+    await guardCommands([def]); // drives-usb: refused on a failing drive until the technician chooses to carry on
     if (catalog.platform === 'win32' && wantsNet(def)) return engine.runGuarded(SAFETY_NET.win32, def.id, { elevated: isElevated(), overrideGates: overrideGates === true });
     return engine.runCommand(def.id, { elevated: isElevated() });
   });
@@ -412,6 +418,7 @@ function registerIpc(): void {
   registerWinTools({ engine });
   registerBrowsers({ engine });
   registerRecover({ engine, getWin: () => win });
+  registerDrivesUsb({ engine, getWin: () => win, logDir, shop: () => settings.helpContact?.name ?? '' }); // drives-usb
   registerUpgrade({ engine });
   registerPhone({ engine, getWin: () => win });
   registerHistory();
@@ -677,6 +684,7 @@ function registerIpc(): void {
   });
   ipcMain.handle('mig-backup', async (_e, ids: string[], includeApps: boolean, opts?: { wifiKeysOnDrive?: boolean; pfxPassword?: string }) => {
     if (!backupDir) throw new Error('Choose where to save the backup first');
+    await guardPath('a backup that reads every file and reads it again to check it', os.homedir()); // drives-usb
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const parts = [...want].filter((i) => i.startsWith('set-'));
     // Wi-Fi passwords go on the drive only when the person ticked the box that says they will be readable there.

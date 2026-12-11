@@ -63,6 +63,8 @@ jobs:
       - run: npx tsc -p tsconfig.json
       - name: A print server for Migrate's printer checks (CUPS)
         run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cups >/dev/null && lpstat -r
+      - name: Tools for the drives checks (a stand-in Windows ISO and USB stick on loop devices, split install image)
+        run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xorriso wimtools dosfstools parted >/dev/null && wimlib-imagex --version | head -1
       - name: Use MendKit as a normal user (read-only commands, update checks, tool installs, offline cache, Migrate's settings)
         run: node dist/scripts/linux-check.js
       - name: Flatpak (turn on Flathub, install an app, update an old version of it, remove it)

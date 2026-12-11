@@ -261,6 +261,18 @@
     }
   },
   {
+    "id": "wimlib",
+    "name": "wimlib",
+    "job": "Data recovery",
+    "description": "Splits a Windows install image over 4 GB so it fits a FAT32 USB stick (used by Windows install USB on a Mac or Linux).",
+    "license": "open-source",
+    "packages": {
+      "brew": "wimlib",
+      "apt": "wimtools",
+      "dnf": "wimlib-utils"
+    }
+  },
+  {
     "id": "lm-sensors",
     "name": "lm-sensors",
     "job": "Sensors",

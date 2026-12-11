@@ -29,6 +29,7 @@ import { features2Tests } from './features2-test';
 import { jobsTests } from './jobs-test';
 import { winsuiteTests } from './winsuite-test';
 import { migrateCoreAsyncExtras, migrateCoreTests } from './migrate-core-test';
+import { drivesUsbTests } from './drives-usb-test'; // drives-usb
 import { programsTests } from './programs-test';
 import { migrationReviewTests } from './migration-review-test';
 import { regfFuzzTests } from './regf-fuzz-test';
@@ -995,6 +996,7 @@ async function main(): Promise<void> {
   await programsTests(path.join(__dirname, '..', '..'));
   regfFuzzTests();
   await migrationReviewTests(path.join(__dirname, '..', '..'));
+  await drivesUsbTests(path.join(__dirname, '..', '..')); // drives-usb
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

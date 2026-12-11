@@ -1,0 +1,50 @@
+Using locale 'C'.
+
+
+Thu Dec 10 22:22:52 2026
+Command line: PhotoRec /log /d /tmp/pr/out/recup_dir /cmd card.img partition_none,options,keep_corrupted_file_no,fileopt,everything,disable,jpg,enable,pdf,enable,wholespace,search
+
+PhotoRec 7.1, Data Recovery Utility, July 2019
+Christophe GRENIER <grenier@cgsecurity.org>
+https://www.cgsecurity.org
+OS: Linux, kernel 6.18.44-fc-v1523 (#1 SMP PREEMPT_DYNAMIC @0) x86_64
+Compiler: GCC 13.2
+ext2fs lib: 1.47.0, ntfs lib: libntfs-3g, ewf lib: none, libjpeg: libjpeg-turbo-2.1.5, curses lib: ncurses 6.4
+Hard disk list
+Disk card.img - 33 MB / 32 MiB - CHS 512 4 32 (RO), sector size=512
+
+Partition table type (auto): None
+Disk card.img - 33 MB / 32 MiB (RO)
+Partition table type: None
+check_FAT: Unusual number of reserved sectors 4 (FAT), should be 1.
+check_FAT: Unusual number of reserved sectors 4 (FAT), should be 1.
+     Unknown                  0   0  1   511   3 32      65536 [Whole disk]
+   P FAT16                    0   0  1   511   3 32      65536 [CARD]
+     FAT16, blocksize=2048, 33 MB / 32 MiB
+New options :
+ Paranoid : Yes
+ Brute force : No
+ Keep corrupted files : No
+ ext2/ext3 mode : No
+ Expert mode : No
+ Low memory : No
+
+Interface File Select
+2 first-level signatures enabled
+
+Analyse
+   P FAT16                    0   0  1   511   3 32      65536 [CARD]
+     FAT16, blocksize=2048, 33 MB / 32 MiB
+Pass 0 (blocksize=512) STATUS_FIND_OFFSET
+blocksize=2048, offset=0
+Elapsed time 0h00m00s
+Pass 1 (blocksize=2048) STATUS_EXT2_OFF
+/tmp/pr/out/recup_dir.1/f0000164.jpg	 164-207
+/tmp/pr/out/recup_dir.1/f0000208.jpg	 208-251
+Elapsed time 0h00m00s
+Pass 1 +2 files
+jpg: 2/2 recovered
+Total: 2 files found
+
+65448 sectors contain unknown data, 0 invalid files found and rejected.
+PhotoRec exited normally.

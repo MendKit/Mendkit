@@ -225,6 +225,13 @@
     "registry-delete"
    ],
    "reason": "Maps one network drive under HKCU\\Network, only when that letter is free; nothing is deleted. Listed so the check covers a future change to the text."
+  },
+  {
+   "command": "winusb-write",
+   "allows": [
+    "format"
+   ],
+   "reason": "Erases only the USB stick or memory card the technician chose and confirmed by typing ERASE: removable drives only, never the system drive or a drive holding MendKit, the ISO or the drivers. The drive is checked again in the main process and again inside the script, just before it is cleared (number, size, model, serial), and the script stops before erasing if the ISO is not Windows media in the answer file's language."
   }
  ],
  "sources": [
@@ -653,6 +660,48 @@
    "kind": "fs-delete",
    "lines": 2,
    "reason": "Deletes MendKit's own private temporary folder that held one Wi-Fi profile (with its password) or a certificate password for the moment the system's tool read it."
+  },
+  {
+   "file": "src/engine/smart.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "Only the pattern that recognises disk checks and repairs (CHKDSK, fsck, e2fsck, xfs_repair) so MendKit can warn before running one on a failing drive. It runs nothing."
+  },
+  {
+   "file": "src/engine/winusb.ts",
+   "kind": "format",
+   "lines": 6,
+   "reason": "The Windows install USB scripts: Clear-Disk, Initialize-Disk, wipefs, parted, mkfs.vfat and diskutil eraseDisk on the chosen USB stick only, after the script itself checks the stick is still the one shown (size, model, serial; USB or memory card; not the system drive) and the ISO is Windows media. Reached only through winusb-build, which needs ERASE typed and a matching fingerprint."
+  },
+  {
+   "file": "src/engine/winusb.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "The same scripts' partitioning line (parted) on the chosen, re-checked USB stick only."
+  },
+  {
+   "file": "src/main/imaging.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "Only the file extension .dd offered in the image file picker. Nothing is erased."
+  },
+  {
+   "file": "src/main/recover.ts",
+   "kind": "erase-tool",
+   "lines": 1,
+   "reason": "Only the file extension .dd offered in the disk image picker. Nothing is erased."
+  },
+  {
+   "file": "src/main/rescue.ts",
+   "kind": "fs-delete",
+   "lines": 3,
+   "reason": "Removes only MendKit's own unfinished \".mendkit-part\" copy on the stick, a downloaded AppImage that failed its SHA-256 check, and its own temporary folder of hive copies."
+  },
+  {
+   "file": "src/main/winusb.ts",
+   "kind": "fs-delete",
+   "lines": 6,
+   "reason": "Removes only MendKit's own unfinished \".mendkit-part\" and \".part\" files, a download that failed its SHA-256 check, its own staging folder (which holds the answer file) and its own temporary script after the stick is made."
   }
  ],
  "handlers": {
@@ -693,7 +742,11 @@
     "programs-undo",
     "learn-start",
     "rules-delete",
-    "move-settings-apply"
+    "move-settings-apply",
+    "drives-failing-ack",
+    "image2-run",
+    "rescue-mount",
+    "winusb-build"
    ]
   },
   "explicit": {
@@ -750,7 +803,11 @@
     "debloat-reinstall",
     "sysinfo-save-programs",
     "sysinfo-save-specs",
-    "sysinfo-driver-backup"
+    "sysinfo-driver-backup",
+    "recover-install-winfr",
+    "rescue-build",
+    "rescue-clamav",
+    "winusb-save-answer"
    ]
   },
   "ownData": {
@@ -783,7 +840,10 @@
     "learn-stop",
     "move-report",
     "move-old-report",
-    "move-report-save"
+    "move-report-save",
+    "ssd-plan",
+    "firstlogon-done",
+    "image2-close"
    ]
   },
   "opens": {
@@ -835,7 +895,16 @@
     "debloat-open-store",
     "rules-export",
     "learn-pick-exe",
-    "move-settings-open"
+    "move-settings-open",
+    "image2-pick-folder",
+    "image2-readout",
+    "recover-pick-image",
+    "rescue-pick-iso",
+    "rescue-pick-stick",
+    "winusb-pick-iso",
+    "winusb-pick-drivers",
+    "winusb-pick-ventoy",
+    "ssd-open"
    ]
   },
   "reads": {
@@ -953,7 +1022,26 @@
     "move-results",
     "move-bitlocker",
     "move-settings",
-    "move-undo-list"
+    "move-undo-list",
+    "drives-health",
+    "image2-info",
+    "image2-plan",
+    "image2-open",
+    "rescue-info",
+    "rescue-iso-hash",
+    "rescue-plan",
+    "rescue-cancel",
+    "rescue-mode",
+    "rescue-unlock",
+    "rescue-smart",
+    "rescue-memtest",
+    "rescue-windows",
+    "ssd-scan",
+    "ssd-after",
+    "winusb-info",
+    "winusb-preview",
+    "winusb-sticks",
+    "firstlogon-info"
    ]
   }
  }

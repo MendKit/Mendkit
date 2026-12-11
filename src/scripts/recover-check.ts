@@ -10,6 +10,7 @@ import * as path from 'path';
 import { Engine } from '../engine/runner';
 import { loadCatalog } from '../engine/catalog';
 import { countRecovered, findPhotorec, macVolumes, photorecScan, sortRecovered, windowsVolumes } from '../engine/recover';
+import { parsePhotorecLog } from '../engine/recoverplus';
 
 function fail(msg: string): never {
   console.error(`FAIL: ${msg}`);
@@ -109,6 +110,20 @@ async function main(): Promise<void> {
   const back = fs.readdirSync(path.join(out, 'Photos')).map((f) => fs.statSync(path.join(out, 'Photos', f)).size);
   console.log(`recovered: ${JSON.stringify(sorted)}, photo sizes ${back.join(', ')} (original ${fs.statSync(photo).size})`);
   if (!back.includes(fs.statSync(photo).size)) fail('the recovered photo is not the same size as the original');
+
+  // drives-usb: a disk image (as Image a failing drive makes) searched instead of the drive itself.
+  const raw = Buffer.alloc(8 * 1024 * 1024);
+  fs.readFileSync(photo).copy(raw, 1024 * 1024);
+  const imageFile = path.join(tmp, 'failing-drive.img');
+  fs.writeFileSync(imageFile, raw);
+  const out2 = path.join(tmp, 'From the image');
+  const scan2 = photorecScan(process.platform, pr, { device: imageFile, partition: 'partition_none' }, out2, ['photos'], true, 'the image', owner);
+  scan2.admin = false;
+  const s2 = await engine.runSteps('recover-image-check', 'Recover deleted files from an image', 'command', [scan2], { elevated: process.platform === 'win32' });
+  const fromImage = sortRecovered(out2);
+  const log = parsePhotorecLog((() => { try { return fs.readFileSync(path.join(out2, 'photorec.log'), 'utf8'); } catch { return ''; } })());
+  console.log(`from an image: ${s2.steps[0].status}, ${JSON.stringify(fromImage)}, PhotoRec's log says ${log.total} found`);
+  if (s2.steps[0].status !== 'ok' || !(fromImage.Photos >= 1) || log.total < 1) fail('the photo was not recovered from a disk image file');
   console.log('recover check passed');
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

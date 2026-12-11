@@ -10,6 +10,7 @@ import { CommandDef, RunSummary } from '../engine/types';
 import { driveFingerprint, isProtected, linuxDiskHolds, macPhysicalDisk, measure, sameDrive, shredPaths, ShownDrive, wipeFreeSpace } from '../engine/wipe';
 import { getCacheDir } from './offline';
 import { isElevated, powershellScript } from './system';
+import { guardPath } from './drivesguard';
 
 /** Backup image before repair, secure wipe and the crash analyzer. */
 
@@ -71,6 +72,7 @@ $t=@(Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter) -n
     const info = await imageInfo();
     const t = info.targets.find((x) => x.id === String(id) && x.ok);
     if (!t) throw new Error('Choose a drive from the list');
+    await guardPath('a backup image that reads the whole drive', win32 ? (process.env.SystemDrive ?? 'C:') + '\\' : '/'); // drives-usb
     const base = { description: '', admin: true, heavy: true, timeoutMinutes: 600, typicalMinutes: 60 };
     let def: CommandDef;
     if (win32) {
@@ -162,6 +164,7 @@ $t=@(Get-Volume | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter) -n
   ipcMain.handle('wipe-free-start', async (_e, id: string): Promise<RunSummary> => {
     const t = (await freeTargets()).find((x) => x.id === String(id));
     if (!t) throw new Error('Choose a drive from the list');
+    await guardPath('overwriting the free space', t.dir); // drives-usb: failing drive, image first
     stop = false;
     if (win32) {
       const def: CommandDef = { id: 'wipe-free-space', name: `Overwrite free space on ${t.id}:`, description: '', exec: 'cipher.exe', args: [`/w:${t.dir}`], admin: false, heavy: true, timeoutMinutes: 2880, typicalMinutes: 60, friendly: { title: 'Free space', ok: `The free space on drive ${t.id}: was overwritten three times. Files deleted earlier can no longer be recovered from it.`, problem: 'The free space could not be overwritten.' } };
