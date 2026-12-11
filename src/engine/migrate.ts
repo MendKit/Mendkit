@@ -5,19 +5,43 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { countApps } from './apps';
+import { CPace, hkdf, lvCat, PakeError, POINT_BYTES, sameTag } from './pake';
 
 /**
  * Computer-to-computer migration over the local network.
  *
- * The Destination listens and shows a six-digit code. The Source connects, both sides do an
- * X25519 key exchange, and the session keys are derived from the shared secret AND the code
- * (scrypt), so a connection without the right code cannot read or send anything.
- * Every frame after that is AES-256-GCM. Files are verified with SHA-256 before they are kept.
+ * The Destination listens and shows a six-digit one-time code. The Source connects and the two run CPace (a
+ * password-authenticated key exchange, see pake.ts) with the code, then each proves it has the same key before
+ * anything else is sent. Someone without the code gets one guess per pairing, and nothing in a recorded
+ * pairing lets them test guesses afterwards. The code changes after every pairing and every few minutes.
+ * Every key (both directions of each connection, the session id, the extra connections) comes from the CPace
+ * key through HKDF. Every frame after pairing is AES-256-GCM. Files are verified with SHA-256 before they are kept.
+ *
+ * MendKit 0.20 and earlier used a weaker pairing (X25519 with keys from the shared secret and the code through
+ * scrypt, which a recording lets someone test codes against). It is only spoken when the technician says the
+ * other computer has an older MendKit, and then only the 0.20 items travel: never settings, Wi-Fi passwords,
+ * certificates or other accounts.
  */
 
 export const BEACON_PORT = 47600;
 export const DEFAULT_PORT = 47601;
+/** The 0.20 protocol (and the beacon, which both versions share). */
 const MAGIC = 'mendkit-migrate-1';
+/** The 0.21 protocol: CPace pairing. */
+const MAGIC2 = 'mendkit-migrate-2';
+/** CPace channel identifier: the initiator (the new computer, which sends its share first) first. */
+const PAIR_CI = lvCat(Buffer.from(MAGIC2), Buffer.from('new computer (receives)'), Buffer.from('old computer (sends)'));
+/** CPace associated data: the protocol and each side's role, bound into the key so neither can be swapped. */
+const AD_NEW = Buffer.from(`${MAGIC2} new computer`);
+const AD_OLD = Buffer.from(`${MAGIC2} old computer`);
+/** The fixed CPace inputs of a pairing (for tests that check a recording). */
+export const PAIRING_PARAMS = { ci: PAIR_CI, adNew: AD_NEW, adOld: AD_OLD, magic: MAGIC2, legacyMagic: MAGIC } as const;
+/** How long a pairing (or the join of an extra connection) may take before the connection is dropped. */
+const PAIRING_MS = 30000;
+/** How long a code shown on the Receive screen stays valid when nobody uses it. */
+export const CODE_LIFETIME_MS = 10 * 60 * 1000;
+/** The items MendKit 0.20 could move. With an older MendKit on the other side, nothing else travels. */
+export const LEGACY_ITEMS: ReadonlySet<string> = new Set(['desktop', 'documents', 'pictures', 'music', 'videos', 'downloads', 'firefox', 'thunderbird', 'libreoffice', 'vscode', 'chrome-bookmarks', 'edge-bookmarks']);
 const CHUNK = 256 * 1024;
 const MAX_FRAME = 8 * 1024 * 1024;
 const T_JSON = 1;
@@ -101,6 +125,12 @@ export type MigrateEvent =
   | { phase: 'progress'; bytesDone: number; totalBytes: number; filesDone: number; totalFiles: number; current: string; bytesPerSecond?: number; etaSeconds?: number }
   | { phase: 'speed'; bytesPerSecond: number; parallel: number }
   | { phase: 'older-peer'; message: string }
+  /** Receive screen: the one-time code changed (after a pairing attempt, or when it expired). */
+  | { phase: 'code'; code: string; why: 'used' | 'expired' }
+  /** Receive screen: a computer using the 0.20 pairing tried to connect and was refused (not allowed here). */
+  | { phase: 'older-refused'; message: string }
+  /** Send screen: the other computer did not answer the 0.21 pairing (it may be an older MendKit). */
+  | { phase: 'pairing-unanswered'; message: string }
   | { phase: 'done'; summary: MigrateSummary }
   | { phase: 'error'; message: string };
 
@@ -181,21 +211,55 @@ export class Channel {
     });
   }
 
-  private async readPlain(): Promise<any> {
+  /** One unencrypted pairing message (only used before the keys exist). */
+  async readPlain(): Promise<any> {
     const n = (await this.read(4)).readUInt32BE(0);
     if (n > 4096) throw new Error('Bad handshake');
-    return JSON.parse((await this.read(n)).toString('utf8'));
+    let obj: unknown;
+    try {
+      obj = JSON.parse((await this.read(n)).toString('utf8'));
+    } catch (err) {
+      if (err instanceof SyntaxError) throw new Error('Bad handshake');
+      throw err;
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('Bad handshake');
+    return obj;
   }
 
-  private writePlain(obj: unknown): Promise<void> {
-    const body = Buffer.from(JSON.stringify(obj), 'utf8');
-    const head = Buffer.alloc(4);
-    head.writeUInt32BE(body.length);
-    return this.write(Buffer.concat([head, body]));
+  writePlain(obj: unknown): Promise<void> {
+    return this.write(plainFrame(obj));
   }
 
-  /** Key exchange. Both sides must use the same code or nothing after this can be read. */
-  async handshake(role: 'source' | 'destination', code: string): Promise<void> {
+  /** Every frame from now on is encrypted with these keys (one per direction, never used by another connection). */
+  setKeys(send: Buffer, recv: Buffer, confirmed: boolean): void {
+    this.sendKey = send;
+    this.recvKey = recv;
+    this.sendCtr = 0n;
+    this.recvCtr = 0n;
+    this.confirmed = confirmed;
+  }
+
+  /** True once both sides proved they hold the same keys (0.21 pairing): a frame that fails then was tampered with. */
+  private confirmed = false;
+
+  /**
+   * Pairs this connection with the one-time code (CPace, then key confirmation both ways) and returns the
+   * session's keys. The destination side is for tests and tools; startDestination pairs with pairAsDestination.
+   */
+  async handshake(role: 'source' | 'destination', code: string, o: PairOptions = {}): Promise<SessionKeys> {
+    if (role === 'source') return pairAsSource(this, code, o);
+    const first = await this.readPlain();
+    if (first.magic !== MAGIC2 || first.join !== undefined) throw new PairingError('bad-message', 'Not a MendKit 0.21 pairing');
+    return pairAsDestination(this, first, code, o);
+  }
+
+  /**
+   * The pairing of MendKit 0.20 and earlier: X25519, then keys from the shared secret and the code through scrypt.
+   * Not a PAKE: whoever receives the old computer's first encrypted message can test codes against it on their
+   * own equipment. Only used when the technician says the other computer has an older MendKit.
+   * `first` is the old computer's first message when the new computer has already read it.
+   */
+  async legacyHandshake(role: 'source' | 'destination', code: string, first?: any): Promise<void> {
     const kp = crypto.generateKeyPairSync('x25519');
     const myPub = kp.publicKey.export({ type: 'spki', format: 'der' });
     let peerPub: Buffer;
@@ -203,7 +267,7 @@ export class Channel {
       await this.writePlain({ magic: MAGIC, pub: myPub.toString('base64') });
       peerPub = Buffer.from(String((await this.readPlain()).pub), 'base64');
     } else {
-      const hello = await this.readPlain();
+      const hello = first ?? (await this.readPlain());
       if (hello.magic !== MAGIC) throw new Error('Not a MendKit connection');
       peerPub = Buffer.from(String(hello.pub), 'base64');
       await this.writePlain({ pub: myPub.toString('base64') });
@@ -214,7 +278,8 @@ export class Channel {
     const keys = await new Promise<Buffer>((resolve, reject) => crypto.scrypt(code, salt, 64, { N: 16384, r: 8, p: 1 }, (e, k) => (e ? reject(e) : resolve(k))));
     const a = keys.subarray(0, 32);
     const b = keys.subarray(32, 64);
-    [this.sendKey, this.recvKey] = role === 'source' ? [a, b] : [b, a];
+    const [send, recv] = role === 'source' ? [a, b] : [b, a];
+    this.setKeys(send, recv, false);
   }
 
   private nonce(ctr: bigint): Buffer {
@@ -224,7 +289,8 @@ export class Channel {
   }
 
   async send(type: number, payload: Buffer): Promise<void> {
-    const c = crypto.createCipheriv('aes-256-gcm', this.sendKey!, this.nonce(this.sendCtr++));
+    if (!this.sendKey) throw new Error('Not paired');
+    const c = crypto.createCipheriv('aes-256-gcm', this.sendKey, this.nonce(this.sendCtr++));
     const ct = Buffer.concat([c.update(Buffer.from([type])), c.update(payload), c.final(), c.getAuthTag()]);
     const head = Buffer.alloc(4);
     head.writeUInt32BE(ct.length);
@@ -239,13 +305,15 @@ export class Channel {
     const n = (await this.read(4)).readUInt32BE(0);
     if (n < 17 || n > MAX_FRAME) throw new Error('Bad frame');
     const body = await this.read(n);
-    const d = crypto.createDecipheriv('aes-256-gcm', this.recvKey!, this.nonce(this.recvCtr++));
+    if (!this.recvKey) throw new Error('Not paired');
+    const d = crypto.createDecipheriv('aes-256-gcm', this.recvKey, this.nonce(this.recvCtr++));
     d.setAuthTag(body.subarray(n - 16));
     let plain: Buffer;
     try {
       plain = Buffer.concat([d.update(body.subarray(0, n - 16)), d.final()]);
     } catch {
-      throw new Error('wrong-code');
+      // Before 0.21 the first frame was the only check of the code. After a confirmed pairing it means tampering.
+      throw new Error(this.confirmed ? 'The connection was changed on the way or damaged. The transfer was stopped.' : 'wrong-code');
     }
     return { type: plain[0], payload: plain.subarray(1) };
   }
@@ -277,11 +345,209 @@ export class Channel {
   }
 }
 
+// ---------- pairing (0.21) ----------
+
+/** An unencrypted pairing message as it goes on the wire (4-byte length, then JSON). */
+function plainFrame(obj: unknown): Buffer {
+  const body = Buffer.from(JSON.stringify(obj), 'utf8');
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(body.length);
+  return Buffer.concat([head, body]);
+}
+
+/** Keys of one paired session, all from the CPace key (ISK) through HKDF-SHA-512 with the session id as salt. */
+export interface SessionKeys {
+  /** The CPace session id: both sides' random nonces. */
+  sid: Buffer;
+  /** First connection, old computer to new. */
+  oldToNew: Buffer;
+  /** First connection, new computer to old. */
+  newToOld: Buffer;
+  /** Names the session to an extra connection. Not a secret: joining also needs `laneKey`. */
+  sessionId: string;
+  /** Extra connections prove they belong to the session with keys from this one. */
+  laneKey: Buffer;
+}
+
+export interface PairOptions {
+  /** Random bytes (tests use a fixed sequence to compare recordings). */
+  random?: (n: number) => Buffer;
+  /** Called with each unencrypted pairing message this side sends and receives, in order (tests). */
+  record?: (dir: 'sent' | 'received', msg: any) => void;
+}
+
+export type PairingFailure = 'unanswered' | 'wrong-code' | 'bad-message' | 'not-proven' | 'busy' | 'locked';
+
+/** Why a pairing did not happen. `kind` tells the screens apart; the message is in plain words. */
+export class PairingError extends Error {
+  constructor(readonly kind: PairingFailure, message: string) {
+    super(message);
+  }
+}
+
+const NONCE_BYTES = 16;
+
+/** Base64 of exactly `len` bytes (or at most `max`), written the one canonical way; anything else is refused. */
+function field(v: unknown, len: number | { max: number }): Buffer | null {
+  if (typeof v !== 'string' || v.length > 400) return null;
+  const b = Buffer.from(v, 'base64');
+  if (b.toString('base64') !== v) return null;
+  if (typeof len === 'number' ? b.length !== len : b.length > len.max) return null;
+  return b;
+}
+const b64 = (b: Buffer) => b.toString('base64');
+
+export function sessionKeys(isk: Buffer, sid: Buffer): SessionKeys {
+  return {
+    sid,
+    oldToNew: hkdf(isk, sid, `${MAGIC2} control old-to-new`, 32),
+    newToOld: hkdf(isk, sid, `${MAGIC2} control new-to-old`, 32),
+    sessionId: hkdf(isk, sid, `${MAGIC2} session id`, 16).toString('hex'),
+    laneKey: hkdf(isk, sid, `${MAGIC2} lane key`, 32),
+  };
+}
+
+/** One extra connection's keys: from the session's lane key and both sides' fresh nonces. */
+export function laneKeys(laneKey: Buffer, nonceOld: Buffer, nonceNew: Buffer): { oldToNew: Buffer; newToOld: Buffer; tagOld: Buffer; tagNew: Buffer } {
+  const salt = Buffer.concat([nonceOld, nonceNew]);
+  const confirm = hkdf(laneKey, salt, `${MAGIC2} lane confirm`, 32);
+  return {
+    oldToNew: hkdf(laneKey, salt, `${MAGIC2} lane old-to-new`, 32),
+    newToOld: hkdf(laneKey, salt, `${MAGIC2} lane new-to-old`, 32),
+    tagOld: crypto.createHmac('sha256', confirm).update('old computer').digest(),
+    tagNew: crypto.createHmac('sha256', confirm).update('new computer').digest(),
+  };
+}
+
+/**
+ * The old computer's side of pairing:
+ *   1. old -> new  { magic, nonce }                    (random; says "0.21 pairing")
+ *   2. new -> old  { magic, nonce, y, ad }             (CPace initiator share; the session id is both nonces)
+ *   3. old -> new  { y, ad, tag }                      (CPace responder share and this side's confirmation)
+ *   4. new -> old  { tag }                             (sent only after the new computer checked 3)
+ * Nothing but the two shares depends on the code before the confirmations, and a confirmation needs the
+ * secret scalar of a side that took part. Nothing else is sent until 4 is checked.
+ */
+export async function pairAsSource(ch: Channel, code: string, o: PairOptions = {}): Promise<SessionKeys> {
+  const random = o.random ?? crypto.randomBytes;
+  const nonceOld = Buffer.from(random(NONCE_BYTES));
+  const m1 = { magic: MAGIC2, nonce: b64(nonceOld) };
+  await ch.writePlain(m1);
+  o.record?.('sent', m1);
+  let m2: any;
+  try {
+    m2 = await ch.readPlain();
+  } catch {
+    throw new PairingError('unanswered', 'The other computer did not answer MendKit\'s pairing.');
+  }
+  o.record?.('received', m2);
+  if (m2.magic !== MAGIC2) throw new PairingError('unanswered', 'The other computer did not answer MendKit\'s pairing.');
+  // Not a secret and not trusted: only so the screen can say why (anyone could also just hang up).
+  if (m2.refused === 'busy') throw new PairingError('busy', 'The new computer is busy with another transfer. Wait for it to finish, or choose Start over there.');
+  if (m2.refused === 'locked') throw new PairingError('locked', 'The new computer stopped accepting codes after too many wrong ones. Choose New code there, then type the new code here.');
+  const nonceNew = field(m2.nonce, NONCE_BYTES);
+  const yNew = field(m2.y, POINT_BYTES);
+  const adNew = field(m2.ad, { max: 256 });
+  if (!nonceNew || !yNew || !adNew || !adNew.equals(AD_NEW)) throw new PairingError('bad-message', 'The other computer sent a pairing message that is not valid. Nothing was sent.');
+  const sid = Buffer.concat([nonceOld, nonceNew]);
+  const me = new CPace('responder', Buffer.from(code, 'utf8'), PAIR_CI, sid, AD_OLD, random);
+  let r;
+  try {
+    r = me.finish(yNew, adNew);
+  } catch (err) {
+    if (err instanceof PakeError) throw new PairingError('bad-message', 'The other computer sent a pairing message that is not valid. Nothing was sent.');
+    throw err;
+  }
+  const m3 = { y: b64(me.y), ad: b64(AD_OLD), tag: b64(r.myTag) };
+  await ch.writePlain(m3);
+  o.record?.('sent', m3);
+  let m4: any;
+  try {
+    m4 = await ch.readPlain();
+  } catch {
+    // The new computer checks our confirmation first and hangs up when it does not match: a different code.
+    throw new PairingError('wrong-code', 'The code did not match. The new computer now shows a new code: type that one.');
+  }
+  o.record?.('received', m4);
+  if (!sameTag(r.peerTag, field(m4.tag, r.peerTag.length))) throw new PairingError('not-proven', 'The other computer could not prove it knows the code, so it may not be the new computer. Nothing was sent.');
+  const keys = sessionKeys(r.isk, sid);
+  ch.setKeys(keys.oldToNew, keys.newToOld, true);
+  return keys;
+}
+
+/** The new computer's side of pairing, once message 1 (`first`) has been read. Throws before sending 4 on any doubt. */
+export async function pairAsDestination(ch: Channel, first: any, code: string, o: PairOptions = {}): Promise<SessionKeys> {
+  const random = o.random ?? crypto.randomBytes;
+  o.record?.('received', first);
+  const nonceOld = field(first.nonce, NONCE_BYTES);
+  if (first.magic !== MAGIC2 || !nonceOld) throw new PairingError('bad-message', 'A pairing message that is not valid was refused.');
+  const nonceNew = Buffer.from(random(NONCE_BYTES));
+  const sid = Buffer.concat([nonceOld, nonceNew]);
+  const me = new CPace('initiator', Buffer.from(code, 'utf8'), PAIR_CI, sid, AD_NEW, random);
+  const m2 = { magic: MAGIC2, nonce: b64(nonceNew), y: b64(me.y), ad: b64(AD_NEW) };
+  await ch.writePlain(m2);
+  o.record?.('sent', m2);
+  const m3 = await ch.readPlain();
+  o.record?.('received', m3);
+  const yOld = field(m3.y, POINT_BYTES);
+  const adOld = field(m3.ad, { max: 256 });
+  if (!yOld || !adOld || !adOld.equals(AD_OLD)) throw new PairingError('bad-message', 'A pairing message that is not valid was refused.');
+  let r;
+  try {
+    r = me.finish(yOld, adOld);
+  } catch (err) {
+    if (err instanceof PakeError) throw new PairingError('bad-message', 'A pairing message that is not valid was refused.');
+    throw err;
+  }
+  if (!sameTag(r.peerTag, field(m3.tag, r.peerTag.length))) throw new PairingError('wrong-code', 'wrong-code');
+  const m4 = { tag: b64(r.myTag) };
+  await ch.writePlain(m4);
+  o.record?.('sent', m4);
+  const keys = sessionKeys(r.isk, sid);
+  ch.setKeys(keys.newToOld, keys.oldToNew, true);
+  return keys;
+}
+
+/**
+ * An extra connection of a paired transfer (old computer's side):
+ *   1. old -> new  { magic, join: session id, nonce }
+ *   2. new -> old  { nonce, tag }   (the new computer proves it holds the session's lane key)
+ *   3. old -> new  { tag }          (and so does the old computer)
+ * Then both directions use keys from the lane key and both nonces, so no two connections share a key.
+ */
+export async function joinAsSource(ch: Channel, s: SessionKeys, o: PairOptions = {}): Promise<void> {
+  const random = o.random ?? crypto.randomBytes;
+  const nonceOld = Buffer.from(random(NONCE_BYTES));
+  await ch.writePlain({ magic: MAGIC2, join: s.sessionId, nonce: b64(nonceOld) });
+  const m2 = await ch.readPlain();
+  const nonceNew = field(m2.nonce, NONCE_BYTES);
+  if (!nonceNew) throw new PairingError('bad-message', 'The extra connection was refused.');
+  const k = laneKeys(s.laneKey, nonceOld, nonceNew);
+  if (!sameTag(k.tagNew, field(m2.tag, k.tagNew.length))) throw new PairingError('not-proven', 'An extra connection reached a computer that is not part of this transfer.');
+  await ch.writePlain({ tag: b64(k.tagOld) });
+  ch.setKeys(k.oldToNew, k.newToOld, true);
+}
+
+/** The new computer's side of an extra connection, once message 1 (`first`) has been read. */
+export async function joinAsDestination(ch: Channel, first: any, s: SessionKeys, o: PairOptions = {}): Promise<void> {
+  const random = o.random ?? crypto.randomBytes;
+  const nonceOld = field(first.nonce, NONCE_BYTES);
+  // The session id is compared without leaking where it differs; joining also needs the lane key below.
+  const id = Buffer.from(typeof first.join === 'string' && /^[0-9a-f]{32}$/.test(first.join) ? first.join : '', 'hex');
+  if (!nonceOld || !sameTag(Buffer.from(s.sessionId, 'hex'), id)) throw new Error('not-this-session');
+  const nonceNew = Buffer.from(random(NONCE_BYTES));
+  const k = laneKeys(s.laneKey, nonceOld, nonceNew);
+  await ch.writePlain({ nonce: b64(nonceNew), tag: b64(k.tagNew) });
+  const m3 = await ch.readPlain();
+  if (!sameTag(k.tagOld, field(m3.tag, k.tagOld.length))) throw new Error('not-this-session');
+  ch.setKeys(k.newToOld, k.oldToNew, true);
+}
+
 /**
  * What this copy of MendKit can do in a transfer, told to the other side in hello and welcome. A feature is
  * only used when both sides list it, so a MendKit 0.20 on either side gets exactly the 0.20 protocol:
  *  - hash: a file's SHA-256 can be asked for (0.20 and later).
- *  - parallel: extra encrypted connections, joined with the session's token, carry files at the same time.
+ *  - parallel: extra encrypted connections, joined with keys from the pairing, carry files at the same time.
  *  - settings: the settings bundle (Wi-Fi, printers and the rest) is sent once, after the manifest.
  *  - probe: a short speed test after pairing, for the time estimate.
  *  - info: the computer, account and home folder of each side.
@@ -676,7 +942,8 @@ export function discover(onPeer: (peer: FoundPeer) => void): () => void {
 const LENGTH_CHANGED = 'The file changed while it was being copied: its length did not match';
 
 export interface DestinationHandle {
-  code: string;
+  /** The code to type on the old computer now. It changes after every pairing attempt and when it expires. */
+  readonly code: string;
   port: number;
   stop(): void;
 }
@@ -723,6 +990,16 @@ export interface DestinationOptions {
   onSettings?: (peer: PeerInfo, bundle: unknown) => void;
   /** Most connections one sender may use at once. */
   maxWorkers?: number;
+  /**
+   * The technician confirmed that the old computer has MendKit 0.20 or earlier: its weaker pairing is accepted,
+   * and from such a computer only the 0.20 items are taken (no settings, nothing for other accounts, no top-up
+   * replacing earlier copies). A 0.21 old computer still pairs the strong way.
+   */
+  allowLegacy?: boolean;
+  /** How long a code stays valid when nobody uses it (default 10 minutes). */
+  codeLifetimeMs?: number;
+  /** How long a connection may take to pair (default 30 seconds). */
+  pairingMs?: number;
 }
 
 const clean = (v: unknown, n = 260): string | undefined => (typeof v === 'string' && v.length && !/[\0]/.test(v) ? v.slice(0, n) : undefined);
@@ -738,7 +1015,10 @@ function peerFrom(hello: any): PeerInfo {
 }
 
 interface Session {
-  token: string;
+  /** The paired session's keys; null for an old computer on the 0.20 pairing (no extra connections then). */
+  keys: SessionKeys | null;
+  /** The old computer uses the 0.20 pairing: only the 0.20 items, no settings, no top-up replacing files. */
+  legacy: boolean;
   peer: PeerInfo;
   peerHashes: boolean;
   roots: Record<string, string>;
@@ -755,15 +1035,42 @@ interface Session {
   control: Channel;
 }
 
+/** Failures of connections that never paired, and need no word on the screen. */
+const QUIET = new Set(['not-this-session', 'busy', 'older-refused', 'Not a MendKit connection', 'Bad handshake']);
+
 export async function startDestination(opts: DestinationOptions): Promise<DestinationHandle> {
-  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  let code = newCode();
   const waitId = crypto.randomBytes(6).toString('hex');
   const maxWorkers = Math.max(1, Math.min(MAX_WORKERS, opts.maxWorkers ?? MAX_WORKERS));
+  const lifetime = Math.max(100, opts.codeLifetimeMs ?? CODE_LIFETIME_MS);
+  const pairingMs = Math.max(100, opts.pairingMs ?? PAIRING_MS);
   let failures = 0;
   let control: Channel | null = null;
   let session: Session | null = null;
   let stopped = false;
+  let expiry: NodeJS.Timeout | null = null;
+  let toldOlder = 0;
   const open = new Set<Channel>();
+
+  /** A new one-time code. The one before is never accepted again. */
+  const rotate = (why: 'used' | 'expired') => {
+    let next = newCode();
+    while (next === code) next = newCode();
+    code = next;
+    if (expiry) clearTimeout(expiry);
+    expiry = null;
+    if (stopped) return;
+    expiry = setTimeout(() => rotate('expired'), lifetime);
+    expiry.unref();
+    opts.onEvent({ phase: 'code', code, why });
+  };
+  /** The code for one pairing attempt: used up by it, whatever the outcome, before anything is sent back. */
+  const takeCode = () => {
+    const c = code;
+    rotate('used');
+    return c;
+  };
 
   const progress = (s: Session, current: string, force = false) => {
     const now = Date.now();
@@ -773,25 +1080,38 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
   };
 
   const server = net.createServer((sock) => {
-    // One sender at a time: extra connections are only for the sender already paired (it shows the session token).
-    if (failures >= 5 || (!session && control) || (session && session.workers.size + 1 >= maxWorkers)) {
-      sock.destroy();
+    // Locked after five failed pairings. A few connections may be pairing at once besides a transfer's own.
+    if (failures >= 5 || open.size >= maxWorkers + 4) {
+      sock.on('error', () => undefined);
+      sock.end(plainFrame({ magic: MAGIC2, refused: failures >= 5 ? 'locked' : 'busy' }));
+      setTimeout(() => sock.destroy(), 1000).unref();
       return;
     }
     const ch = new Channel(sock);
     open.add(ch);
     sock.setTimeout(120000, () => sock.destroy());
-    const isControl = !session && !control;
-    if (isControl) control = ch;
-    handle(ch)
+    const state = { usedCode: false, paired: false };
+    handle(ch, state)
       .catch((err: Error) => {
-        if (err.message === 'wrong-code') {
+        const kind = err instanceof PairingError ? err.kind : err.message === 'wrong-code' ? 'wrong-code' : null;
+        if (kind === 'wrong-code' || kind === 'bad-message') {
           failures++;
-          opts.onEvent(failures >= 5 ? { phase: 'locked' } : { phase: 'error', message: 'Someone entered the wrong code. Check the six digits and try again.' });
-        } else if (!stopped && err.message !== 'not-this-session') {
+          opts.onEvent(
+            failures >= 5
+              ? { phase: 'locked' }
+              : { phase: 'error', message: kind === 'wrong-code' ? 'Someone entered the wrong code. The code has changed: type the new one on the old computer.' : 'A connection that was not a valid MendKit pairing was refused. The code has changed.' },
+          );
+        } else if (stopped) {
+          /* stopped on purpose */
+        } else if (!state.paired) {
+          // Pairing began with the code and then stopped (the old computer gave up, or the time ran out).
+          if (state.usedCode) opts.onEvent({ phase: 'error', message: 'A pairing attempt stopped before it finished. The code has changed: type the new one on the old computer.' });
+          else if (!QUIET.has(err.message)) opts.onEvent({ phase: 'error', message: err.message });
+        } else {
           opts.onEvent({ phase: 'error', message: err.message });
           // One connection of a transfer failed: end the others too, so the old computer sees it and can start again.
-          if (session) for (const c of [session.control, ...session.workers]) if (c !== ch) c.close();
+          const s = session;
+          if (s && (s.control === ch || s.workers.has(ch))) for (const c of [s.control, ...s.workers]) if (c !== ch) c.close();
         }
       })
       .finally(() => {
@@ -804,16 +1124,59 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
       });
   });
 
-  async function handle(ch: Channel): Promise<void> {
-    await ch.handshake('destination', code);
-    const hello = await ch.recvJson('hello');
-    if (hello.join !== undefined) {
-      const s = session;
-      if (!s || ch === control || typeof hello.join !== 'string' || hello.join !== s.token) throw new Error('not-this-session');
-      return worker(ch, s);
+  /**
+   * One connection: the first message says what it is. A 0.21 pairing (one at a time, with the current code),
+   * an extra connection of the paired transfer (with keys from that pairing), or the 0.20 pairing, which is
+   * refused unless the technician allowed an older MendKit. Pairing must finish within `pairingMs`.
+   */
+  async function handle(ch: Channel, state: { usedCode: boolean; paired: boolean }): Promise<void> {
+    const deadline = setTimeout(() => ch.close(), pairingMs);
+    try {
+      const first = await ch.readPlain();
+      if (first.magic === MAGIC2 && first.join !== undefined) {
+        const s = session;
+        if (!s || !s.keys || s.workers.size + 1 >= maxWorkers) throw new Error('not-this-session');
+        await joinAsDestination(ch, first, s.keys);
+        clearTimeout(deadline);
+        if (session !== s) throw new Error('not-this-session');
+        state.paired = true;
+        return await worker(ch, s);
+      }
+      if (first.magic === MAGIC2) {
+        if (session || control) {
+          await ch.writePlain({ magic: MAGIC2, refused: 'busy' }).catch(() => undefined);
+          throw new Error('busy');
+        }
+        control = ch;
+        state.usedCode = true;
+        const keys = await pairAsDestination(ch, first, takeCode());
+        const hello = await ch.recvJson('hello');
+        clearTimeout(deadline);
+        state.paired = true;
+        return await receive(ch, hello, keys);
+      }
+      if (first.magic === MAGIC) {
+        if (!opts.allowLegacy) {
+          if (Date.now() - toldOlder > 5000) {
+            toldOlder = Date.now();
+            opts.onEvent({ phase: 'older-refused', message: 'A computer with an older MendKit (0.20 or earlier) tried to connect. Its pairing is weaker, so it was refused. Update MendKit on the old computer and send again. If you cannot, choose "Accept an older MendKit": then only files move, and settings, Wi-Fi passwords and certificates stay behind.' });
+          }
+          throw new Error('older-refused');
+        }
+        if (session || control) throw new Error('busy');
+        control = ch;
+        state.usedCode = true;
+        await ch.legacyHandshake('destination', takeCode(), first);
+        // The 0.20 pairing checks the code here: the first encrypted message does not open with the wrong one.
+        const hello = await ch.recvJson('hello');
+        clearTimeout(deadline);
+        state.paired = true;
+        return await receive(ch, hello, null);
+      }
+      throw new Error('Not a MendKit connection');
+    } finally {
+      clearTimeout(deadline);
     }
-    if (ch !== control) throw new Error('not-this-session');
-    return receive(ch, hello);
   }
 
   async function worker(ch: Channel, s: Session): Promise<void> {
@@ -834,20 +1197,30 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     }
   }
 
-  async function receive(ch: Channel, hello: any): Promise<void> {
-    const peer = peerFrom(hello);
-    const features: string[] = Array.isArray(hello.features) ? hello.features.map(String) : [];
+  /** The first connection's transfer. `keys` is null for an old computer on the 0.20 pairing. */
+  async function receive(ch: Channel, hello: any, keys: SessionKeys | null): Promise<void> {
+    const legacy = keys === null;
+    const said: string[] = Array.isArray(hello.features) ? hello.features.map(String) : [];
+    // On the 0.20 pairing only what 0.20 knew is used: whatever else that computer claims is ignored.
+    const features = legacy ? said.filter((f) => f === 'hash') : said;
+    const peer: PeerInfo = legacy ? { name: String(hello.name ?? '').slice(0, 64) } : peerFrom(hello);
     // An older MendKit on the other computer cannot send a file's hash on request: then a file of the same size
     // is received anyway and compared once it has arrived.
     const peerHashes = features.includes('hash');
-    const parallel = features.includes('parallel');
-    const roots = opts.rootsFor ? opts.rootsFor(peer) : opts.roots;
+    const parallel = !legacy && features.includes('parallel');
+    const allRoots = opts.rootsFor ? opts.rootsFor(peer) : opts.roots;
+    const roots = legacy ? Object.fromEntries(Object.entries(allRoots).filter(([id]) => LEGACY_ITEMS.has(id))) : allRoots;
     const summary: MigrateSummary = { role: 'destination', peer: peer.name, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed: 0, cancelled: false, ...(features.includes('info') ? { from: peer } : {}) };
-    const topUp = opts.topUpFor ? opts.topUpFor(peer) : null;
+    // A top-up may replace MendKit's own earlier copies; never on the weaker pairing.
+    const topUp = !legacy && opts.topUpFor ? opts.topUpFor(peer) : null;
     if (topUp) summary.topUp = { added: [], updated: [], keptBoth: [], unchanged: 0, deletedHere: [] };
-    const s: Session = { token: crypto.randomBytes(16).toString('hex'), peer, peerHashes, roots, topUp, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
+    const s: Session = { keys, legacy, peer, peerHashes, roots, topUp, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
     session = s;
-    await ch.sendJson({ t: 'welcome', name: opts.name, roots: Object.keys(roots), features: FEATURES, ...(parallel ? { session: s.token, workers: maxWorkers } : {}), ...(features.includes('info') ? opts.info ?? {} : {}) });
+    await ch.sendJson(
+      legacy
+        ? { t: 'welcome', name: opts.name, roots: Object.keys(roots), features: ['hash'] }
+        : { t: 'welcome', name: opts.name, roots: Object.keys(roots), features: FEATURES, ...(parallel ? { workers: maxWorkers } : {}), ...(features.includes('info') ? opts.info ?? {} : {}) },
+    );
     opts.onEvent({ phase: 'paired', peer: peer.name });
 
     const manifest = await ch.recvJson('manifest');
@@ -857,7 +1230,8 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
       fs.writeFileSync(opts.appsFile, JSON.stringify(manifest.apps));
       summary.appsListed = countApps(manifest.apps);
     }
-    if (manifest.settings === true && features.includes('settings')) {
+    // Settings (Wi-Fi passwords, certificates) only ever arrive over the 0.21 pairing.
+    if (!legacy && manifest.settings === true && features.includes('settings')) {
       const m = await ch.recvJson('settings');
       // Kept in memory by the caller only: it can hold Wi-Fi passwords, which never go to a file or the log.
       opts.onSettings?.(peer, m.bundle);
@@ -869,7 +1243,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     for (;;) {
       const msg = await ch.recvJson();
       if (msg.t === 'done') break;
-      if (msg.t === 'probe') {
+      if (msg.t === 'probe' && !s.legacy) {
         // A short speed test: the data is read and dropped.
         for (;;) {
           const f = await ch.recv();
@@ -1159,13 +1533,20 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     });
   }
   opts.onEvent({ phase: 'waiting' });
+  // The first code also expires when nobody uses it.
+  expiry = setTimeout(() => rotate('expired'), lifetime);
+  expiry.unref();
 
   return {
-    code,
+    get code() {
+      return code;
+    },
     port,
     stop() {
       stopped = true;
       if (timer) clearInterval(timer);
+      if (expiry) clearTimeout(expiry);
+      expiry = null;
       for (const b of [beacon, beacon6]) {
         try {
           b?.close();
@@ -1205,8 +1586,15 @@ export interface SourceOptions {
   probeBytes?: number;
   /** How often an idle first connection says the transfer is still going (default 20 seconds). */
   keepAliveMs?: number;
-  /** How long the new computer may take to answer the first message (default 30 seconds). */
+  /** How long pairing and the new computer's first answer may take (default 30 seconds). */
   welcomeMs?: number;
+  /**
+   * The technician confirmed that the new computer has MendKit 0.20 or earlier. Only then is the older, weaker
+   * pairing used, and then only the 0.20 items are sent: never settings, Wi-Fi passwords, certificates, other
+   * accounts or this computer's account details. Without it, a computer that does not answer the 0.21 pairing
+   * is never sent anything.
+   */
+  legacyPeer?: boolean;
 }
 
 function connect(host: string, port: number): Promise<net.Socket> {
@@ -1249,38 +1637,64 @@ export function runSource(opts: SourceOptions): SourceHandle {
     const scanned = await scanItems(opts.items);
     const ch = new Channel(await connect(opts.host, opts.port));
     channels.add(ch);
+    const legacy = opts.legacyPeer === true;
     try {
-      await ch.handshake('source', opts.code);
-      await ch.sendJson({ t: 'hello', name: opts.name, features: FEATURES, ...(opts.info ?? {}) });
+      let keys: SessionKeys | null = null;
       let welcome: any;
       // The real new computer answers at once. One that keeps the connection open without answering may be
-      // something else on the network trying codes against this hello: give up after a short wait.
+      // something else on the network: give up after a short wait.
       let late = false;
       const deadline = setTimeout(() => {
         late = true;
         ch.close();
-      }, opts.welcomeMs ?? 30000);
+      }, opts.welcomeMs ?? PAIRING_MS);
       try {
+        if (legacy) {
+          await ch.legacyHandshake('source', opts.code).catch(() => {
+            throw new PairingError('unanswered', 'The new computer refused the older pairing. If it has MendKit 0.21 or later, untick "The new computer has an older MendKit" and send again.');
+          });
+          // Exactly what MendKit 0.20 said: no account, home folder or other accounts.
+          await ch.sendJson({ t: 'hello', name: opts.name, features: ['hash'] });
+        } else {
+          keys = await pairAsSource(ch, opts.code);
+          await ch.sendJson({ t: 'hello', name: opts.name, features: FEATURES, ...(opts.info ?? {}) });
+        }
         welcome = await ch.recvJson('welcome');
-      } catch {
-        throw new Error(late ? 'The other computer did not answer. Check that it is the one showing this code, on the Receive screen, and try again.' : 'The code did not match. Check the six digits shown on the new computer.');
+      } catch (err) {
+        if (late) throw new Error('The other computer did not answer. Check that it is the one showing this code, on the Receive screen, and try again.');
+        if (err instanceof PairingError) {
+          if (err.kind === 'unanswered' && !legacy) {
+            const message = 'The new computer did not answer MendKit\'s pairing. Check that it shows the Receive screen. If it has MendKit 0.20 or earlier, update MendKit there (best). If you cannot, tick "The new computer has an older MendKit": its pairing is weaker, so only files move, and settings, Wi-Fi passwords and certificates stay behind.';
+            opts.onEvent({ phase: 'pairing-unanswered', message });
+            throw new Error(message);
+          }
+          throw new Error(err.message);
+        }
+        throw new Error(legacy ? 'The code did not match. Check the six digits shown on the new computer (it shows a new code after every try).' : `The connection ended while pairing: ${(err as Error).message}`);
       } finally {
         clearTimeout(deadline);
       }
       const peer = String(welcome.name).slice(0, 64);
-      const theirs: string[] = Array.isArray(welcome.features) ? welcome.features.map(String) : [];
+      const said: string[] = Array.isArray(welcome.features) ? welcome.features.map(String) : [];
+      // On the older pairing only what 0.20 knew is used, whatever the other side claims.
+      const theirs = legacy ? said.filter((f) => f === 'hash') : said;
       const peerKnowsBusy = theirs.includes('hash');
       opts.onEvent({ phase: 'paired', peer });
-      if (!theirs.includes('parallel')) opts.onEvent({ phase: 'older-peer', message: 'The new computer has an older MendKit (0.20 or earlier). Files move one at a time, and Wi-Fi, printers and the other settings stay behind. Update MendKit on the new computer to move those too.' });
+      if (legacy || !theirs.includes('parallel')) opts.onEvent({ phase: 'older-peer', message: 'The new computer has an older MendKit (0.20 or earlier), paired the older, weaker way. Only files move, one at a time; settings, Wi-Fi passwords, certificates and other accounts stay behind. Update MendKit on the new computer to move those too.' });
 
       // Only items the other computer has a place for. An older MendKit there would refuse each file of a newer item.
+      // On the older pairing only the 0.20 items go, whatever places the other side lists.
       const accepts = Array.isArray(welcome.roots) ? new Set(welcome.roots.map(String)) : null;
-      const items = accepts ? opts.items.filter((i) => accepts.has(i.id)) : opts.items;
-      const skippedItems = accepts ? opts.items.filter((i) => !accepts.has(i.id)).map((i) => ({ id: i.id, label: i.label, reason: theirs.includes('parallel') ? 'The new computer has no place for this.' : 'The new computer\'s MendKit is older and cannot take this. Update it and run Migrate again.' })) : [];
+      const allowed = (i: ItemSpec) => (!legacy || LEGACY_ITEMS.has(i.id)) && (!accepts || accepts.has(i.id));
+      const items = opts.items.filter(allowed);
+      const skippedItems = opts.items
+        .filter((i) => !allowed(i))
+        .map((i) => ({ id: i.id, label: i.label, reason: legacy ? 'Not sent: the new computer\'s MendKit is older and its pairing is weaker. Update it and run Migrate again.' : theirs.includes('parallel') ? 'The new computer has no place for this.' : 'The new computer\'s MendKit is older and cannot take this. Update it and run Migrate again.' }));
       const sent = scanned.filter((s) => items.some((i) => i.id === s.id));
       const totalBytes = sent.reduce((n, i) => n + i.bytes, 0);
       const totalFiles = sent.reduce((n, i) => n + i.files, 0);
-      const withSettings = !!opts.settings && theirs.includes('settings');
+      // Settings (with Wi-Fi passwords and certificates) never go over the older pairing.
+      const withSettings = !legacy && !!opts.settings && theirs.includes('settings');
       await ch.sendJson({ t: 'manifest', items: sent, totalBytes, totalFiles, apps: opts.apps, ...(withSettings ? { settings: true } : {}) });
       if (withSettings) await ch.sendJson({ t: 'settings', bundle: opts.settings });
       await ch.recvJson('ready');
@@ -1290,7 +1704,7 @@ export function runSource(opts: SourceOptions): SourceHandle {
       const summary: MigrateSummary = { role: 'source', peer, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed: countApps(opts.apps), cancelled: false, ...(skippedItems.length ? { skippedItems } : {}) };
       // A short speed test, so the time left is right from the start.
       const probe = opts.probeBytes ?? 16 * 1024 * 1024;
-      if (theirs.includes('probe') && probe > 0 && totalBytes > probe * 4) {
+      if (!legacy && theirs.includes('probe') && probe > 0 && totalBytes > probe * 4) {
         const p0 = Date.now();
         await ch.sendJson({ t: 'probe' });
         const block = crypto.randomBytes(CHUNK);
@@ -1300,19 +1714,23 @@ export function runSource(opts: SourceOptions): SourceHandle {
         summary.speed = Math.round(probe / Math.max(0.001, (Date.now() - p0) / 1000));
       }
 
-      // Extra connections, each its own encrypted link with the same code, joined to this transfer.
-      const want = theirs.includes('parallel') && typeof welcome.session === 'string' ? Math.max(1, Math.min(opts.workers ?? DEFAULT_WORKERS, Number(welcome.workers) || 1, MAX_WORKERS)) : 1;
+      // Extra connections, each with its own keys from this pairing (never the code again), joined to this transfer.
+      const want = keys && theirs.includes('parallel') ? Math.max(1, Math.min(opts.workers ?? DEFAULT_WORKERS, Number(welcome.workers) || 1, MAX_WORKERS)) : 1;
       const lanes: Channel[] = [ch];
       for (let i = 1; i < want; i++) {
+        let w: Channel | null = null;
+        const limit = setTimeout(() => w?.close(), opts.welcomeMs ?? PAIRING_MS);
         try {
-          const w = new Channel(await connect(opts.host, opts.port));
+          w = new Channel(await connect(opts.host, opts.port));
           channels.add(w);
-          await w.handshake('source', opts.code);
-          await w.sendJson({ t: 'hello', name: opts.name, features: FEATURES, join: welcome.session });
+          await joinAsSource(w, keys!);
           await w.recvJson('welcome');
           lanes.push(w);
         } catch {
+          w?.close();
           break; // fewer lanes is fine
+        } finally {
+          clearTimeout(limit);
         }
       }
       summary.parallel = lanes.length;

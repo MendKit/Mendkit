@@ -32,6 +32,7 @@ import { migrateCoreAsyncExtras, migrateCoreTests } from './migrate-core-test';
 import { programsTests } from './programs-test';
 import { migrationReviewTests } from './migration-review-test';
 import { regfFuzzTests } from './regf-fuzz-test';
+import { pairingTests } from './pairing-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -995,6 +996,7 @@ async function main(): Promise<void> {
   await programsTests(path.join(__dirname, '..', '..'));
   regfFuzzTests();
   await migrationReviewTests(path.join(__dirname, '..', '..'));
+  await pairingTests();
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

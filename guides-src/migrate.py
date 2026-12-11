@@ -197,7 +197,7 @@ G('mk-move-topup',MK,'Top up before hand-back','When the old computer was used a
  sec('When to use it',['The main move was done days ago and the customer kept working on the old computer. Before handing the new one back, the top-up catches the last emails, documents and photos.']),
  sec('How',[
   S('On the new computer: Migrate, Receive on this computer. Under Top up before hand-back, choose "Yes: top up from <old computer>".',see='A new code is shown.'),
-  S('On the old computer: Migrate, Send from this computer, the same items, the new code, Start moving.'),
+  S('On the old computer: Migrate, Send from this computer, the same items, the new code, Start moving.',tip='The code from the main move no longer works: every code works once.'),
   S('Read the results on the new computer. Top up lists what was new, what was brought up to date, and what was saved beside a file.')],'steps'),
  sec('What it does with each file',[
   'New on the old computer since the main move: copied.',
@@ -209,12 +209,12 @@ G('mk-move-topup',MK,'Top up before hand-back','When the old computer was used a
  systems=ALL, time='5 to 30 minutes', level='Easy', screen='migrate', related=['mk-migrate','mk-job']),
 
 G('mk-move-speed',MK,'Faster moves: a direct cable, several files at once','Making a large move quicker, and what happens when the other computer has an older MendKit.',[
- sec('Several files at once',['When both computers have MendKit newer than 0.20, up to four files move at the same time, each over its own encrypted connection with the same code. Every file is still checked with SHA-256, and a move that stops part-way picks up where it stopped when started again.']),
+ sec('Several files at once',['When both computers have MendKit newer than 0.20, up to four files move at the same time, each over its own encrypted connection with its own keys from the pairing (the code is used only once). Every file is still checked with SHA-256, and a move that stops part-way picks up where it stopped when started again.']),
  sec('A direct cable',[
   S('Connect the two computers with an Ethernet cable straight between them, or a USB-C or Thunderbolt cable that supports networking (Thunderbolt Bridge on a Mac, Thunderbolt networking on Windows).',see='Without a router, both computers give themselves an address starting 169.254. The Send screen lists the new computer with "direct cable" and prefers that link.'),
   S('On Linux, if the cable shows no address: in Settings, Network, open the wired connection, IPv4, and choose Link-Local Only. MendKit also finds the other computer over the cable\'s IPv6 link address.'),
   'A gigabit cable moves about 100 MB/s, often five times faster than Wi-Fi.'],'steps'),
  sec('The speed and time left',['MendKit measures the link in the first seconds of the move and shows the speed and the time left in the bottom panel. The measured speed is remembered for the next report\'s estimate.']),
- sec('An older MendKit on the other computer',['MendKit 0.20 on either computer still works: files then move one at a time, and Wi-Fi, printers and the other settings stay behind. The results say so; update MendKit on the older computer to move them too.'])],
+ sec('An older MendKit on the other computer',['MendKit 0.20 paired the two computers a weaker way, so MendKit only uses that pairing when you say the other computer is older: tick "The new computer has an older MendKit" on the old computer, or click Accept an older MendKit on the new one. Files then move one at a time, and Wi-Fi networks and passwords, certificates, printers, the other settings and other people\'s accounts stay behind. The results say so; update MendKit on the older computer to move them too.'])],
  systems=ALL, time='5 minutes', level='Easy', screen='migrate', need=['An Ethernet cable, or a Thunderbolt or USB4 cable'], related=['mk-migrate','mk-premove']),
 ]

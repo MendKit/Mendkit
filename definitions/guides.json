@@ -1157,7 +1157,8 @@
     "steps": [
      {
       "t": "Install and open MendKit. Click Migrate, then Receive on this computer.",
-      "see": "A six-digit code in large numbers and \"Waiting for the old computer\"."
+      "see": "A six-digit code in large numbers and \"Waiting for the old computer\".",
+      "tip": "The code works once. It changes after every try, right or wrong, and after 10 minutes, so always type the one shown now. After five wrong codes this computer stops listening: click New code."
      },
      {
       "t": "If Windows asks whether to allow MendKit on networks, tick Private networks and click Allow.",
@@ -1180,7 +1181,20 @@
      },
      {
       "t": "Type the six-digit code shown on the new computer and click Start.",
-      "see": "Progress on both computers. Large photo and video collections can take hours over Wi-Fi; a network cable is much faster."
+      "see": "Progress on both computers. Large photo and video collections can take hours over Wi-Fi; a network cable is much faster.",
+      "tip": "If it says the code did not match, the new computer already shows a new code: type that one. If the move stops part-way, start it again with the new code; what arrived is not copied twice."
+     }
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "If one computer has an older MendKit (0.20 or earlier)",
+    "steps": [
+     "MendKit 0.21 pairs the two computers with the code in a way that gives someone listening on the network nothing to work with. MendKit 0.20 paired a weaker way: someone on the same network who gets the old computer to connect to them instead could work out the code in minutes. So MendKit never uses the older pairing by itself.",
+     "Best: update MendKit on the older computer, then start again.",
+     {
+      "t": "If you cannot: on the old computer, after it says the new computer did not answer, tick \"The new computer has an older MendKit\". Or on the new computer, after it says an older MendKit tried to connect, click Accept an older MendKit and confirm.",
+      "warn": "Then only files move: Wi-Fi networks and their passwords, certificates, printers and the other settings stay behind, and so do other people's accounts. Choose the other computer by its address or a cable straight between them."
      }
     ],
     "kind": "steps"
@@ -2958,7 +2972,10 @@
       "t": "On the new computer: Migrate, Receive on this computer. Under Top up before hand-back, choose \"Yes: top up from <old computer>\".",
       "see": "A new code is shown."
      },
-     "On the old computer: Migrate, Send from this computer, the same items, the new code, Start moving.",
+     {
+      "t": "On the old computer: Migrate, Send from this computer, the same items, the new code, Start moving.",
+      "tip": "The code from the main move no longer works: every code works once."
+     },
      "Read the results on the new computer. Top up lists what was new, what was brought up to date, and what was saved beside a file."
     ],
     "kind": "steps"
@@ -2996,7 +3013,7 @@
    {
     "heading": "Several files at once",
     "steps": [
-     "When both computers have MendKit newer than 0.20, up to four files move at the same time, each over its own encrypted connection with the same code. Every file is still checked with SHA-256, and a move that stops part-way picks up where it stopped when started again."
+     "When both computers have MendKit newer than 0.20, up to four files move at the same time, each over its own encrypted connection with its own keys from the pairing (the code is used only once). Every file is still checked with SHA-256, and a move that stops part-way picks up where it stopped when started again."
     ]
    },
    {
@@ -3020,7 +3037,7 @@
    {
     "heading": "An older MendKit on the other computer",
     "steps": [
-     "MendKit 0.20 on either computer still works: files then move one at a time, and Wi-Fi, printers and the other settings stay behind. The results say so; update MendKit on the older computer to move them too."
+     "MendKit 0.20 paired the two computers a weaker way, so MendKit only uses that pairing when you say the other computer is older: tick \"The new computer has an older MendKit\" on the old computer, or click Accept an older MendKit on the new one. Files then move one at a time, and Wi-Fi networks and passwords, certificates, printers, the other settings and other people's accounts stay behind. The results say so; update MendKit on the older computer to move them too."
     ]
    }
   ]

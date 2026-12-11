@@ -695,19 +695,22 @@ async function testTopUp(tmp: string): Promise<void> {
 }
 
 /**
- * MendKit 0.20 on the other side, played by hand with the 0.20 protocol: one connection, features ['hash'],
- * no settings, no session. A newer MendKit must fall back to exactly that.
+ * MendKit 0.20 on the other side, played by hand with the 0.20 protocol (its pairing, one connection, features
+ * ['hash'], no settings, no session). A newer MendKit never falls back to it on its own; when the technician says
+ * the other computer is older, it speaks exactly that, with the 0.20 items only.
  */
 async function testOlderPeers(tmp: string): Promise<void> {
   // An old receiving computer.
   const got: string[] = [];
   let sawSettings = false;
   let connections = 0;
+  let paired = 0;
   const server = net.createServer(async (sock) => {
     connections++;
     const ch = new Channel(sock);
     try {
-      await ch.handshake('destination', '123456');
+      await ch.legacyHandshake('destination', '123456');
+      paired++;
       await ch.recvJson('hello');
       await ch.sendJson({ t: 'welcome', name: 'old-dest', roots: ['documents'], features: ['hash'] });
       const m = await ch.recvJson('manifest');
@@ -741,17 +744,23 @@ async function testOlderPeers(tmp: string): Promise<void> {
   for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(src, `${i}.txt`), String(i));
   fs.writeFileSync(path.join(fonts, 'a.ttf'), 'font');
   const events: string[] = [];
-  const m = await runSource({ host: '127.0.0.1', port: (server.address() as net.AddressInfo).port, code: '123456', name: 'new-src', items: [{ id: 'documents', label: 'Documents', root: src }, { id: 'fonts', label: 'Fonts', root: fonts }], apps: null, settings: { mendkit: 'settings' }, onEvent: (e) => events.push(e.phase) }).done;
+  const oldPort = (server.address() as net.AddressInfo).port;
+  const toOld = (legacyPeer: boolean) => runSource({ host: '127.0.0.1', port: oldPort, code: '123456', name: 'new-src', items: [{ id: 'documents', label: 'Documents', root: src }, { id: 'fonts', label: 'Fonts', root: fonts }], apps: null, settings: { mendkit: 'settings' }, legacyPeer, onEvent: (e) => events.push(e.phase) }).done;
+  // Without the technician saying so, the older pairing is never tried and nothing is sent.
+  const refused = await toOld(false).then(() => null, (e: Error) => e);
+  must(refused && /older MendKit/.test(refused.message) && events.includes('pairing-unanswered') && paired === 0 && got.length === 0, `a newer source fell back to the 0.20 pairing on its own: ${refused?.message}, paired ${paired}`);
+  connections = 0;
+  const m = await toOld(true);
   server.close();
-  must(connections === 1 && !sawSettings && got.length === 5 && m.copied === 5, `newer source to a 0.20 receiver: ${connections} connections, settings ${sawSettings}, files ${got.length}`);
+  must(connections === 1 && paired === 1 && !sawSettings && got.length === 5 && m.copied === 5, `newer source to a 0.20 receiver: ${connections} connections, settings ${sawSettings}, files ${got.length}`);
   must(m.skippedItems?.[0]?.id === 'fonts' && /older/.test(m.skippedItems[0].reason) && events.includes('older-peer'), 'the older receiver was not explained');
   // An old sending computer, to a newer receiver.
   const dst = path.join(tmp, 'old-peer-dst');
   let destSummary: any = null;
-  const dest = await startDestination({ name: 'new', roots: { documents: dst }, onEvent: (e) => e.phase === 'done' && (destSummary = e.summary), port: 0, beacon: false });
+  const dest = await startDestination({ name: 'new', roots: { documents: dst }, onEvent: (e) => e.phase === 'done' && (destSummary = e.summary), port: 0, beacon: false, allowLegacy: true });
   const ch = new Channel(net.connect(dest.port, '127.0.0.1'));
   await new Promise((r) => ch.sock.once('connect', r));
-  await ch.handshake('source', dest.code);
+  await ch.legacyHandshake('source', dest.code);
   await ch.sendJson({ t: 'hello', name: 'old-src', features: ['hash'] });
   const welcome = await ch.recvJson('welcome');
   must(welcome.session === undefined && Array.isArray(welcome.features), 'a 0.20 sender was offered a session it does not know');
@@ -770,7 +779,7 @@ async function testOlderPeers(tmp: string): Promise<void> {
   must(fs.readFileSync(path.join(dst, 'hello.txt'), 'utf8') === 'hello' && destSummary?.copied === 1 && !destSummary.from, 'a 0.20 sender to a newer receiver');
   dest.stop();
   must(FEATURES.includes('hash'), 'the 0.20 feature was dropped');
-  console.log('migrate core: MendKit 0.20 on either side gets the 0.20 protocol (one connection, no settings), and newer items are left out with a reason OK');
+  console.log('migrate core: MendKit 0.20 on either side gets the 0.20 protocol (one connection, no settings) only when the technician says so, and newer items are left out with a reason OK');
 }
 
 async function testSettingsOverLink(tmp: string): Promise<void> {

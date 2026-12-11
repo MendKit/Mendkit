@@ -147,6 +147,7 @@
     ]
   },
   "dependencies": {
+    "@noble/curves": "2.4.0",
     "electron-updater": "^6.8.11"
   },
   "homepage": "https://mendkit.github.io",
