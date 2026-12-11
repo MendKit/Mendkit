@@ -69,8 +69,11 @@ export function matchScan(raw: RawScan, defs: RemoteToolDef[]): RemoteFinding[] 
     const globs = d.exe.map(glob);
     const hits = (s: string) => d.match.some((m) => s.includes(m));
     const isExe = (p: string) => globs.some((g) => g.test(base(p)));
+    // Linux package and Flatpak names run words together ("libsuitesparseconfig7" holds "parsec"): there a
+    // product's name must start a word. (agent/security-tools)
+    const wordHits = (s: string) => d.match.some((m) => new RegExp(`(^|[^a-z0-9])${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(s));
     const installed = raw.programs
-      .filter((p) => hits(lower(p.DisplayName)))
+      .filter((p) => (/^(pkg|flatpak):/.test(String(p.UninstallString ?? '')) ? wordHits(lower(p.DisplayName)) : hits(lower(p.DisplayName))))
       .map((p) => {
         const un = String(p.UninstallString ?? '');
         const msi = /msiexec/i.test(un) ? (/\{[0-9A-Fa-f-]{36}\}/.exec(un)?.[0] ?? (/^\{[0-9A-Fa-f-]{36}\}$/.test(String(p.PSChildName ?? '')) ? String(p.PSChildName) : '')) : '';

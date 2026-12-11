@@ -29,6 +29,7 @@ import { winsuiteReal } from './winsuite-real';
 import { migrateReal } from './migrate-real';
 import { programsReal } from './programs-real';
 import { drivesReal } from './drives-real'; // drives-usb
+import { securityReal } from './security-real'; // agent/security-tools
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -562,5 +563,7 @@ async function main() {
   await drivesReal(root, { change: !!process.env.CI });
   // [bench-shop] Burn-in, memory test, job queue and health check-in, as far as a CI machine allows.
   await benchShopReal({ root, elevated: windowsElevated() });
+  // agent/security-tools: virus removal, sign-in help, network tools and the uninstaller (changes only on CI machines).
+  await securityReal({ root, elevated: windowsElevated(), change: !!process.env.CI });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

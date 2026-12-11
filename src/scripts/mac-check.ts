@@ -30,6 +30,7 @@ import { jobsReal } from './jobs-real';
 import { benchShopReal } from './benchshop-real'; // [bench-shop]
 import { migrateReal } from './migrate-real';
 import { infoReal } from './winsuite-real';
+import { securityReal } from './security-real'; // agent/security-tools
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -456,5 +457,7 @@ async function main() {
   await infoReal(path.join(__dirname, '..', '..'), 'darwin');
   // [bench-shop] Burn-in, memory test, job queue and health check-in, as far as a CI machine allows.
   await benchShopReal({ root: path.join(__dirname, '..', '..'), elevated: false });
+  // agent/security-tools: virus removal, sign-in help, network tools and the uninstaller.
+  await securityReal({ root: path.join(__dirname, '..', '..'), elevated: false, change: !!process.env.CI });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));
