@@ -32,6 +32,7 @@ import { registerPhone } from './phone';
 import { registerHistory } from './history';
 import { registerCheckIn } from './checkin';
 import { registerFeatures2 } from './features2';
+import { registerSecurity } from './security'; // agent/security-tools
 import { registerJob } from './job';
 import { registerCopyCheck } from './copycheck';
 import { registerUpdater } from './updater';
@@ -420,6 +421,8 @@ function registerIpc(): void {
   registerOffline({ engine, catalog, getWin: () => win });
   registerBatch5({ engine, getWin: () => win, portable });
   registerFeatures2({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' });
+  // agent/security-tools: virus removal, sign-in help, network tools, full uninstaller (src/main/security.ts).
+  registerSecurity({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician', noteToolRun: extras.noteToolRun });
   registerPrograms({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' }); // [migrate-apps]
   // The job behind a check-in (snapshots, hand-back checks, job report), Before and after, and Check a copy.
   registerJob({ catalog, logDir, tweakMgr, getWin: () => win, settings });

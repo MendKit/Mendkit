@@ -653,6 +653,18 @@
    "kind": "fs-delete",
    "lines": 2,
    "reason": "Deletes MendKit's own private temporary folder that held one Wi-Fi profile (with its password) or a certificate password for the moment the system's tool read it."
+  },
+  {
+   "file": "src/main/virus.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Virus removal, Abandon this job: deletes only MendKit's own record of the job (virus-job.json in its data folder). Nothing on the computer is touched."
+  },
+  {
+   "file": "src/main/virusprobe.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "ESET Online Scanner: a download that Windows does not show as validly signed by ESET is deleted at once, before it can be opened. Only the file MendKit just downloaded into its own temporary folder."
   }
  ],
  "handlers": {
@@ -693,7 +705,16 @@
     "programs-undo",
     "learn-start",
     "rules-delete",
-    "move-settings-apply"
+    "move-settings-apply",
+    "net-dns-set",
+    "net-dns-undo",
+    "signin-reset",
+    "signin-add-admin",
+    "signin-added-remove",
+    "virus-run",
+    "virus-adw-clean",
+    "virus-clam-quarantine",
+    "virus-offline-start"
    ]
   },
   "explicit": {
@@ -783,7 +804,15 @@
     "learn-stop",
     "move-report",
     "move-old-report",
-    "move-report-save"
+    "move-report-save",
+    "signin-authorise",
+    "virus-start",
+    "virus-skip",
+    "virus-abandon",
+    "virus-record",
+    "virus-finish-step",
+    "virus-summary",
+    "net-report"
    ]
   },
   "opens": {
@@ -835,7 +864,11 @@
     "debloat-open-store",
     "rules-export",
     "learn-pick-exe",
-    "move-settings-open"
+    "move-settings-open",
+    "net-open-location",
+    "net-router-open",
+    "signin-reset-disk",
+    "signin-open"
    ]
   },
   "reads": {
@@ -953,7 +986,20 @@
     "move-results",
     "move-bitlocker",
     "move-settings",
-    "move-undo-list"
+    "move-undo-list",
+    "net-overview",
+    "net-devices",
+    "net-cancel",
+    "net-wifi",
+    "net-dns-test",
+    "net-dns-undo-list",
+    "net-port-check",
+    "signin-info",
+    "signin-loss",
+    "signin-added-list",
+    "virus-plan",
+    "virus-mbam-read",
+    "virus-offline-result"
    ]
   }
  }

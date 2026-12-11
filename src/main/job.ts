@@ -159,7 +159,8 @@ export function registerJob(ctx: { catalog: Catalog; logDir: string; tweakMgr: T
         try {
           const s = JSON.parse(fs.readFileSync(path.join(ctx.logDir, f), 'utf8')) as RunSummary;
           if (!s || !Array.isArray(s.steps) || new Date(s.startedAt).getTime() < t) return [];
-          const lines = s.steps.filter((x) => ['problem', 'attention'].includes(x.friendly?.level)).map((x) => `${x.friendly.title}: ${x.friendly.message}`);
+          // agent/security-tools: steps named "record-..." (a virus job's before and after, an owner's confirmation) are always kept.
+          const lines = s.steps.filter((x) => ['problem', 'attention'].includes(x.friendly?.level) || /^record-/.test(x.command)).map((x) => `${x.friendly.title}: ${x.friendly.message}`);
           return [{ title: s.title, startedAt: s.startedAt, overall: s.overall, outcome: s.outcome, lines: [...new Set(lines)] }];
         } catch {
           return [];

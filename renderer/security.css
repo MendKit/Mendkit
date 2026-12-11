@@ -1,0 +1,8 @@
+/* agent/security-tools: Virus removal, Sign-in help and Network tools. */
+.vr-step { align-items: flex-start; }
+.vr-step .result-foot { margin-top: 10px; }
+.vr-step table { margin-top: 8px; }
+.vr-inline { margin: 10px 0 4px; }
+.vr-review { margin-top: 12px; }
+.net-meter { width: 120px; height: 10px; display: inline-block; vertical-align: middle; }
+.net-sec table td small.dim { word-break: break-all; }
