@@ -7,7 +7,8 @@
  *    (a top-up does not bring back what the customer deleted);
  *  - a file changed on the old computer replaces MendKit's own earlier copy only when that copy is exactly as
  *    MendKit left it (same SHA-256), so nobody's work is lost;
- *  - if the customer changed or removed that copy here, the new version is saved beside it ("(migrated)");
+ *  - if the customer changed that copy here, the new version is saved beside it ("(migrated)");
+ *  - if the customer deleted that copy here, it is not brought back, not even in its newer version;
  *  - a file that is new on the old computer arrives as usual.
  */
 import * as fs from 'fs';
@@ -122,6 +123,8 @@ export function topUpWords(t: TopUpSummary): string {
   if (t.added.length) parts.push(`${t.added.length} new ${t.added.length === 1 ? 'file' : 'files'} copied`);
   if (t.updated.length) parts.push(`${t.updated.length} ${t.updated.length === 1 ? 'file' : 'files'} brought up to date (not changed on this computer since the main move)`);
   if (t.keptBoth.length) parts.push(`${t.keptBoth.length} ${t.keptBoth.length === 1 ? 'file was' : 'files were'} changed on both computers, so the newer version from the old one is saved beside it as "(migrated)"`);
+  const gone = t.deletedHere?.length ?? 0;
+  if (gone) parts.push(`${gone} ${gone === 1 ? 'file' : 'files'} changed on the old computer ${gone === 1 ? 'was' : 'were'} left out, because ${gone === 1 ? 'it was' : 'they were'} deleted on this computer since the main move`);
   if (!parts.length) return `Nothing changed on the old computer since the main move (${t.unchanged.toLocaleString()} files checked).`;
   return `${parts.join('; ')}. ${t.unchanged.toLocaleString()} files had not changed.`;
 }

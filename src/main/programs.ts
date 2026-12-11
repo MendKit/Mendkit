@@ -14,7 +14,7 @@ import { OldProfile } from '../engine/olddrive';
 import { oldProgramsPlan } from '../engine/oldprograms';
 import { ItemSupplier, MoveContext } from './movehooks';
 import { homePathMap, rewritePath } from '../engine/pathmap';
-import { ChangeRecord, PathEnv, pathEnvFrom, readJournal, readUserRules, recordProblems, restoreSettings, ruleProblems, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, undoRecord, writeJournal, writeUserRules } from '../engine/appsettings';
+import { ChangeRecord, PathEnv, pathEnvFrom, readJournal, readUserRules, recordProblems, restoreSettings, ruleProblems, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, thisComputer, undoRecord, writeJournal, writeUserRules } from '../engine/appsettings';
 import { arrivalNote, classify, copiesHere, CopyCheck, Inventory, installPlanHere, liveProgramsPlan, loadProgramData, planReportSection, Program, PROGRAM_SLOTS, ProgramData, ProgramsPlan, readIncoming, readInventory, restorePlan, setProgramsContext, slotItem, writeStaging } from '../engine/programs';
 import { windowsRegistryIO, RegistryIO, runPsJson } from '../engine/registry';
 import { applyCopy, COPY_PLAN_SCRIPT, copyItems, copyRecordProblems, CopyPlan, copyRefusals, planFrom, planNames, undoChanges } from '../engine/copyacross';
@@ -42,7 +42,8 @@ const defs = () => path.join(app.getAppPath(), 'definitions');
 const files = {
   selection: () => path.join(userData(), 'programs-selection.json'),
   outgoing: () => path.join(userData(), 'programs-outgoing'),
-  incoming: () => path.join(userData(), 'programs-incoming'),
+  // One folder per computer: MendKit run from a USB stick must never offer one customer's programs on the next one's computer.
+  incoming: () => path.join(userData(), 'programs-incoming', crypto.createHash('sha256').update(thisComputer()).digest('hex').slice(0, 16)),
   journal: () => path.join(userData(), 'programs-undo.json'),
   undoDir: () => path.join(userData(), 'programs-undo'),
   userRules: () => path.join(userData(), 'appsettings.user.json'),
@@ -235,6 +236,14 @@ async function endLearn(keepTrace: boolean): Promise<void> {
   if (!s) return;
   if (s.timer) clearTimeout(s.timer);
   if (s.kind === 'etw') stopEtwNow();
+  // strace stops tracing and lets the program go on its own (Stop also closes the program, see learn-stop).
+  if (s.kind === 'strace' && s.child?.pid) {
+    try {
+      process.kill(s.child.pid, 'SIGTERM');
+    } catch {
+      /* already ended */
+    }
+  }
   try {
     s.watcher?.kill();
   } catch {

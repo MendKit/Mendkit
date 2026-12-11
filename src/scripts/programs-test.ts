@@ -572,7 +572,9 @@ async function endToEnd(data: ReturnType<typeof loadProgramData>, tmp: string): 
   must(staged.manifest.programs.filter((p) => typeof p.slot === 'number').length === 2 && staged.manifest.settings.length === 2, `manifest wrong: ${JSON.stringify(staged.manifest.settings.map((x) => x.ruleId))}`);
   const fzItem = staged.items.find((i) => i.id === line(/^FileZilla settings$/)!.id)!;
   must(fzItem.root.startsWith(path.join(tmp, 'outgoing')) && !/Pass|c2VjcmV0/.test(fs.readFileSync(path.join(fzItem.root, 'sitemanager.xml'), 'utf8')) && fs.existsSync(path.join(fzItem.root, 'layout.xml')), 'FileZilla\'s settings must travel from a cleaned copy, never the original with its passwords');
-  must(staged.items.find((i) => i.id === line(/^VLC.* settings$/)!.id)?.exclude?.includes('cookies.sqlite'), 'a cookie store in a settings folder must be left out');
+  // VLC's folder travels as a cleaned copy (vlcrc holds network passwords): the cookie store is not in it.
+  const vlcItem = staged.items.find((i) => i.id === line(/^VLC.* settings$/)!.id)!;
+  must(vlcItem.exclude?.includes('cookies.sqlite') || (vlcItem.root.startsWith(path.join(tmp, 'outgoing')) && !fs.existsSync(path.join(vlcItem.root, 'cookies.sqlite')) && fs.existsSync(path.join(vlcItem.root, 'vlcrc'))), 'a cookie store in a settings folder must be left out');
   must(fs.readFileSync(path.join(oldHome, '.config', 'filezilla', 'sitemanager.xml'), 'utf8').includes('c2VjcmV0'), 'the old computer must not be changed');
   // The report's ticks decide what goes: FileZilla itself is unticked here, its settings stay ticked.
   const want = new Set(sec.items.filter((i) => i.selected && i.id !== line(/^FileZilla 3\.66$/)!.id).map((i) => i.id));

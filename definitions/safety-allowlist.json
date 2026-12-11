@@ -268,8 +268,8 @@
   {
    "file": "src/engine/migrate.ts",
    "kind": "fs-delete",
-   "lines": 3,
-   "reason": "Removes only its own unfinished \".mendkit-part\" file: after a failed or dropped transfer, or when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first)."
+   "lines": 5,
+   "reason": "Removes only its own unfinished \".mendkit-part\" file (one this transfer created with \"wx\", never a name that was taken): after a failed or dropped transfer, when a sender sends far more than it announced, when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first), and the temporary name after the finished file was linked into place (settle)."
   },
   {
    "file": "src/engine/offline.ts",
@@ -640,8 +640,8 @@
   {
    "file": "src/engine/olddrive.ts",
    "kind": "fs-delete",
-   "lines": 2,
-   "reason": "Removes MendKit's own temporary copy of an old drive's registry file (made in the system temp folder so the old drive is never written to) after it was read or loaded and unloaded."
+   "lines": 1,
+   "reason": "Removes MendKit's own temporary copy of an old drive's registry file (made in the system temp folder so the old drive is never written to) after it was read or loaded and unloaded. One helper (dropDir) used on every path; a copy Windows still holds stays until the next start."
   },
   {
    "file": "src/engine/sysmove.ts",

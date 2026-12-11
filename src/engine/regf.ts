@@ -18,6 +18,8 @@ export interface HiveKey {
   name: string;
   values: Map<string, { name: string; value: RegValue }>;
   subkeys: () => HiveKey[];
+  /** Where the key is in the hive: the same key reached twice (a loop in a damaged hive) is read once. */
+  cell?: number;
 }
 
 export const REG_SZ = 1;
@@ -32,11 +34,26 @@ const HBIN_START = 4096;
 /** Limits so a damaged hive cannot make the reader loop or allocate without end. */
 const MAX_LIST = 200000;
 const MAX_DEPTH = 64;
+/** Cells one read may look at, and value bytes it may decode (a real NTUSER.DAT read needs far fewer). */
+const MAX_WORK = 3_000_000;
+const MAX_BYTES = 256 * 1024 * 1024;
+/** One value's data: larger values are left out (real settings values are far smaller). */
+const MAX_VALUE = 16 * 1024 * 1024;
 
 export class HiveError extends Error {}
+/** A read stopped at the reader's limits: a damaged or hostile hive. Never swallowed by the per-key recovery. */
+class HiveLimit extends HiveError {}
 
 export class Hive {
+  private work = 0;
+  private bytes = 0;
   private constructor(private readonly buf: Buffer) {}
+
+  /** Starts a new read: the work and memory limits count from here (dumpHive calls it). */
+  begin(): void {
+    this.work = 0;
+    this.bytes = 0;
+  }
 
   /** Reads a hive file. The file is opened read-only and closed straight away. */
   static open(file: string): Hive {
@@ -51,6 +68,7 @@ export class Hive {
 
   /** The cell's data at a hive offset, without its size field. */
   private cell(off: number): Buffer {
+    if (++this.work > MAX_WORK) throw new HiveLimit('The registry file is damaged (it loops, or lists far more than a real one)');
     const at = HBIN_START + off;
     if (off < 0 || at + 4 > this.buf.length) throw new HiveError('The registry file is damaged (bad cell offset)');
     const size = Math.abs(this.buf.readInt32LE(at));
@@ -65,7 +83,7 @@ export class Hive {
   private key(off: number, depth: number): HiveKey {
     if (depth > MAX_DEPTH) throw new HiveError('The registry file is damaged (keys nested too deeply)');
     const c = this.cell(off);
-    if (c.toString('ascii', 0, 2) !== 'nk') throw new HiveError('The registry file is damaged (expected a key)');
+    if (c.length < 76 || c.toString('ascii', 0, 2) !== 'nk') throw new HiveError('The registry file is damaged (expected a key)');
     const flags = c.readUInt16LE(2);
     const subCount = c.readUInt32LE(20);
     const subList = c.readUInt32LE(28);
@@ -81,7 +99,8 @@ export class Hive {
         try {
           const v = this.value(list.readUInt32LE(i * 4));
           values.set(v.name.toLowerCase(), v);
-        } catch {
+        } catch (err) {
+          if (err instanceof HiveLimit) throw err;
           /* one damaged value does not hide the others */
         }
       }
@@ -89,34 +108,49 @@ export class Hive {
     const subkeys = (): HiveKey[] => {
       if (!subCount || subList === 0xffffffff) return [];
       const out: HiveKey[] = [];
-      for (const o of this.listOffsets(subList, 0)) {
+      let offs: number[];
+      try {
+        offs = this.listOffsets(subList, 0, new Set());
+      } catch (err) {
+        if (err instanceof HiveLimit) throw err;
+        return []; // a damaged list: this key has no readable subkeys
+      }
+      // The same key listed twice (a damaged list) is read once.
+      for (const o of new Set(offs)) {
         try {
           out.push(this.key(o, depth + 1));
-        } catch {
+        } catch (err) {
+          if (err instanceof HiveLimit) throw err;
           /* skip a damaged subkey */
         }
       }
       return out;
     };
-    return { name, values, subkeys };
+    return { name, values, subkeys, cell: off };
   }
 
-  /** Offsets of subkeys from an lf, lh, li or ri list. */
-  private listOffsets(off: number, depth: number): number[] {
-    if (depth > 4) return [];
+  /** Offsets of subkeys from an lf, lh, li or ri list. An ri list that leads back to itself is followed once. */
+  private listOffsets(off: number, depth: number, seen: Set<number>): number[] {
+    if (depth > 4 || seen.has(off)) return [];
+    seen.add(off);
     const c = this.cell(off);
+    if (c.length < 4) throw new HiveError('The registry file is damaged (bad key list)');
     const sig = c.toString('ascii', 0, 2);
     const n = Math.min(c.readUInt16LE(2), MAX_LIST);
     const out: number[] = [];
     if (sig === 'lf' || sig === 'lh') for (let i = 0; i < n && 4 + i * 8 + 4 <= c.length; i++) out.push(c.readUInt32LE(4 + i * 8));
     else if (sig === 'li') for (let i = 0; i < n && 4 + i * 4 + 4 <= c.length; i++) out.push(c.readUInt32LE(4 + i * 4));
-    else if (sig === 'ri') for (let i = 0; i < n && 4 + i * 4 + 4 <= c.length; i++) out.push(...this.listOffsets(c.readUInt32LE(4 + i * 4), depth + 1));
-    return out;
+    else if (sig === 'ri') {
+      for (let i = 0; i < n && 4 + i * 4 + 4 <= c.length && out.length < MAX_LIST; i++) {
+        for (const o of this.listOffsets(c.readUInt32LE(4 + i * 4), depth + 1, seen)) out.push(o);
+      }
+    }
+    return out.length > MAX_LIST ? out.slice(0, MAX_LIST) : out;
   }
 
   private value(off: number): { name: string; value: RegValue } {
     const c = this.cell(off);
-    if (c.toString('ascii', 0, 2) !== 'vk') throw new HiveError('The registry file is damaged (expected a value)');
+    if (c.length < 20 || c.toString('ascii', 0, 2) !== 'vk') throw new HiveError('The registry file is damaged (expected a value)');
     const nameLen = c.readUInt16LE(2);
     const sizeRaw = c.readUInt32LE(4);
     const dataOff = c.readUInt32LE(8);
@@ -130,14 +164,16 @@ export class Hive {
     if (inline) data = c.subarray(8, 8 + Math.min(size, 4));
     else if (size === 0) data = Buffer.alloc(0);
     else {
+      // A value larger than any real setting is left out, and all values of one read share a memory limit.
+      if (size > MAX_VALUE) throw new HiveError('The registry file is damaged (a value is far too large)');
       const d = this.cell(dataOff);
       // Data larger than 16344 bytes is split over several cells behind a "db" record.
-      if (size > 16344 && d.toString('ascii', 0, 2) === 'db') {
+      if (size > 16344 && d.length >= 8 && d.toString('ascii', 0, 2) === 'db') {
         const count = d.readUInt16LE(2);
         const segs = this.cell(d.readUInt32LE(4));
         const parts: Buffer[] = [];
         let left = size;
-        for (let i = 0; i < count && left > 0; i++) {
+        for (let i = 0; i < count && left > 0 && (i + 1) * 4 <= segs.length; i++) {
           const s = this.cell(segs.readUInt32LE(i * 4));
           const take = Math.min(left, 16344, s.length);
           parts.push(s.subarray(0, take));
@@ -145,6 +181,7 @@ export class Hive {
         }
         data = Buffer.concat(parts);
       } else data = d.subarray(0, Math.min(size, d.length));
+      if ((this.bytes += data.length) > MAX_BYTES) throw new HiveLimit('The registry file is damaged (its values are far too large)');
     }
     return { name, value: decodeValue(type, data) };
   }
@@ -206,20 +243,36 @@ export interface HiveDump {
   keys: Record<string, { values: Record<string, { type: number; data: string | number | string[] }>; subkeys: string[] }>;
 }
 
-/** Reads the listed key paths (and the keys under each, to `depth` levels) into a HiveDump. */
+/**
+ * Reads the listed key paths (and the keys under each, to `depth` levels) into a HiveDump. A damaged or hostile
+ * hive (keys that list themselves, endless lists, huge values) ends in a HiveError within the reader's limits,
+ * never in a hang or an out-of-memory crash; any other fault inside the file is reported as a HiveError too.
+ */
 export function dumpHive(h: Hive, paths: string[], depth = 3): HiveDump {
   const out: HiveDump = { keys: {} };
+  // Each key is read once: in a real hive every key has one place, so a key reached again is a loop.
+  const visited = new Set<number>();
   const visit = (k: HiveKey, full: string, left: number) => {
+    if (k.cell !== undefined) {
+      if (visited.has(k.cell)) return;
+      visited.add(k.cell);
+    }
     const values: HiveDump['keys'][string]['values'] = {};
     for (const { name, value } of k.values.values()) values[name] = { type: value.type, data: Buffer.isBuffer(value.data) ? value.data.toString('base64') : value.data };
     const subs = k.subkeys();
     out.keys[full] = { values, subkeys: subs.map((s) => s.name) };
     if (left > 0) for (const s of subs) visit(s, `${full}\\${s.name}`, left - 1);
   };
-  const root = h.root();
-  for (const p of paths) {
-    const k = findKey(root, p);
-    if (k) visit(k, p, depth);
+  h.begin();
+  try {
+    const root = h.root();
+    for (const p of paths) {
+      const k = findKey(root, p);
+      if (k) visit(k, p, depth);
+    }
+  } catch (err) {
+    if (err instanceof HiveError) throw err;
+    throw new HiveError(`The registry file is damaged (${(err as Error).message})`);
   }
   return out;
 }
