@@ -85,7 +85,7 @@ function MkDump($k) {
   $key = MkOpen $k; if ($null -eq $key) { return }
   try {
     $vals = New-Object System.Collections.ArrayList
-    foreach ($n in $key.GetValueNames()) { if ($secretV.IsMatch($n)) { continue }; $v = MkGet $key $n; [void]$vals.Add(@{ n = $n; t = $v.t; d = $v.d }) }
+    foreach ($n in $key.GetValueNames()) { if ($secretV.IsMatch($n)) { continue }; if ($key.GetValueKind($n).ToString() -eq 'Unknown') { continue }; $v = MkGet $key $n; [void]$vals.Add(@{ n = $n; t = $v.t; d = $v.d }) }
     $script:count += $vals.Count; if ($script:count -gt 20000) { $script:cut = $true; return }
     [void]$dumps.Add(@{ key = $k; values = @($vals) })
     foreach ($s in $key.GetSubKeyNames()) { if (-not $secretK.IsMatch($s)) { MkDump "$k\$s" } }

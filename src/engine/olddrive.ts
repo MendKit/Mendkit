@@ -387,7 +387,7 @@ export function hiveLoadScript(copy: string, name: string, keys: string[], depth
     '    $vals = @{}',
     '    foreach ($v in $k.GetValueNames()) {',
     "      $kind = $k.GetValueKind($v); $d = $k.GetValue($v, $null, 'DoNotExpandEnvironmentNames')",
-    "      $t = switch ($kind) { 'String' {1} 'ExpandString' {2} 'Binary' {3} 'DWord' {4} 'MultiString' {7} 'QWord' {11} default {0} }",
+    "      $t = switch ($kind) { 'String' {1} 'ExpandString' {2} 'Binary' {3} 'DWord' {4} 'MultiString' {7} 'QWord' {11} 'None' {0} default {-1} }",
     '      if ($d -is [byte[]]) { $d = [Convert]::ToBase64String($d) }',
     '      $vals[$v] = @{ type = $t; data = $d }',
     '    }',
