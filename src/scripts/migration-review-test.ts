@@ -499,6 +499,10 @@ export async function migrationReviewPortable(): Promise<void> {
     await oddItemIds(tmp);
     accountsAndPaths();
     await copyAcrossFixes(tmp);
+    // Undo records name the computer by the system's own id (not the host name, which a Mac changes per network).
+    const me = thisComputer();
+    must(me === thisComputer() && me.endsWith(`|${os.homedir().toLowerCase()}`) && !me.startsWith(`${os.hostname().toLowerCase()}|`), `this computer's id was not read: ${me}`);
+    console.log('migration review: this computer is named by its own id for undo records OK');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -651,20 +652,28 @@ export function writeJournal(file: string, list: ChangeRecord[]): void {
   fs.renameSync(tmp, file);
 }
 
+let computerId: string | null = null;
+
 /**
  * This computer and account, for undo records. MendKit run from a USB stick (portable mode) keeps its data folder,
  * and so its undo records, on the stick: a record made on one customer's computer must never be acted on on the
- * next one (a program of the same version installed there would match a copy's files and keys). The host name and
- * home folder, and on Linux the system's own machine id.
+ * next one (a program of the same version installed there would match a copy's files and keys). The system's own
+ * id for the computer (Windows MachineGuid, the Mac's hardware UUID, Linux's machine-id), which does not change
+ * when the computer is renamed or a Mac joins another network, and the home folder; the host name only when the
+ * id cannot be read.
  */
 export function thisComputer(): string {
+  if (computerId) return computerId;
   let id = '';
   try {
-    id = fs.readFileSync('/etc/machine-id', 'utf8').trim();
+    if (process.platform === 'linux') id = fs.readFileSync('/etc/machine-id', 'utf8').trim();
+    else if (process.platform === 'win32') id = /MachineGuid\s+REG_SZ\s+(\S+)/i.exec(execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'), ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'], { encoding: 'utf8', windowsHide: true, timeout: 15000 }))?.[1] ?? '';
+    else if (process.platform === 'darwin') id = /"IOPlatformUUID" = "([^"]+)"/.exec(execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { encoding: 'utf8', timeout: 15000 }))?.[1] ?? '';
   } catch {
-    /* not Linux, or not readable */
+    /* not readable: the host name instead */
   }
-  return `${os.hostname()}|${os.homedir()}${id ? `|${id}` : ''}`.toLowerCase();
+  computerId = `${id || os.hostname()}|${os.homedir()}`.toLowerCase();
+  return computerId;
 }
 
 /** Adds or replaces one record, marked with the computer it was made on. */
