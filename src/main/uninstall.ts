@@ -11,7 +11,7 @@ import { ActionStep, Engine, toolCommand } from '../engine/runner';
 import { requireConfirmed } from '../engine/safety';
 import { Catalog, CommandDef, PackageManager, Platform, RunSummary } from '../engine/types';
 import { SECRET_KEY, SECRET_VALUE } from '../engine/appsettings';
-import { classifyLeftovers, expired, homeLeftovers, kindFor, Leftover, LeftoverFacts, linuxLeftoverCandidates, macLeftoverCandidates, moveAside, ownQuarantineDir, pathsToTest, perUserProblem, QItem, qRecordProblems, QRecord, QUARANTINE_DAYS, quarantineDirFor, quarantineJob, scriptOutcome, uninstallJob, UninstallEntry, winUninstallEntries, WIN_LEFTOVER_FACTS_SCRIPT, WIN_PUTBACK_SCRIPT, WIN_QUARANTINE_SCRIPT, WIN_UNINSTALL_LIST_SCRIPT } from '../engine/uninstall';
+import { classifyLeftovers, expired, homeLeftovers, kindFor, Leftover, LeftoverFacts, linuxLeftoverCandidates, macLeftoverCandidates, moveAside, ownQuarantineDir, pathsToTest, perUserProblem, QItem, qRecordProblems, QRecord, QUARANTINE_DAYS, quarantineDirFor, quarantineJob, runPsJob, scriptOutcome, uninstallJob, UninstallEntry, winUninstallEntries, WIN_LEFTOVER_FACTS_SCRIPT, WIN_PUTBACK_SCRIPT, WIN_QUARANTINE_SCRIPT, WIN_UNINSTALL_LIST_SCRIPT } from '../engine/uninstall';
 import { isElevated } from './system';
 
 /**
@@ -67,31 +67,6 @@ export async function readUninstallList(definitionsDir: string, manager: Package
       return { id: `${p.via}:${p.name}`, name: p.title, version: p.version, publisher: p.via === 'flatpak' ? 'Flatpak' : p.via === 'snap' ? 'Snap' : p.via, sizeBytes: sizes.get(p.name)?.size ?? null, installed: sizes.get(p.name)?.date ?? null, location: '', source: p.via === 'flatpak' ? 'flatpak' : p.via === 'snap' ? 'snap' : 'package', pkg: p.name, manager: p.via, shared: !!k && ['runtime', 'windows-part', 'update', 'updater'].includes(k.id), kind: k?.id ?? '' } as UninstallEntry;
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** Runs one of the fixed Windows scripts with its data in a job file; prints go to the log. */
-function runPsJob(script: string, job: object, write: (t: string) => void): Promise<string> {
-  const file = path.join(app.getPath('temp'), `mendkit-uninstall-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
-  fs.writeFileSync(file, JSON.stringify(job), 'utf8');
-  return new Promise((resolve) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64')], { windowsHide: true, env: { ...process.env, MENDKIT_JOB: file } });
-    let out = '';
-    const on = (b: Buffer) => {
-      out += b.toString('utf8');
-      write(b.toString('utf8'));
-    };
-    child.stdout.on('data', on);
-    child.stderr.on('data', on);
-    const done = () => {
-      fs.rmSync(file, { force: true });
-      resolve(out);
-    };
-    child.on('close', done);
-    child.on('error', (e) => {
-      out += e.message;
-      done();
-    });
-  });
 }
 
 export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; technician: () => boolean }): void {
@@ -239,7 +214,7 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
       if (platform === 'win32') {
         const startMenu: Record<string, string> = { StartMenu: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'), CommonStartMenu: path.join(programData(), 'Microsoft', 'Windows', 'Start Menu', 'Programs'), Desktop: app.getPath('desktop'), CommonDesktop: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop') };
         const job = quarantineJob(pick, { stamp, programData: programData(), userData: userData(), startMenu });
-        const out = scriptOutcome(await runPsJob(WIN_QUARANTINE_SCRIPT, { items: job }, write));
+        const out = scriptOutcome(await runPsJob(WIN_QUARANTINE_SCRIPT, { items: job }, write, app.getPath('temp')));
         for (const j of job) {
           if (!out.done.includes(j.n)) continue;
           rec.items.push({ kind: j.kind, label: j.label, from: j.from, to: j.to, value: j.value, service: j.service, task: j.task, rule: j.rule });
@@ -289,7 +264,7 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
       const left: QItem[] = [];
       if (platform === 'win32') {
         const job = r.items.map((i, n) => ({ ...i, n }));
-        const out = scriptOutcome(await runPsJob(WIN_PUTBACK_SCRIPT, { items: job }, write));
+        const out = scriptOutcome(await runPsJob(WIN_PUTBACK_SCRIPT, { items: job }, write, app.getPath('temp')));
         for (const j of job) if (!out.done.includes(j.n)) left.push(r.items[j.n]);
         for (const n of out.inTheWay) write(`Something is already at ${job[n].from}, so ${job[n].label} was left in the quarantine.\n`);
         if (out.restart) write('MK_PUTBACK_RESTART\n');

@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { CopyPlan, planNames } from './copyacross';
@@ -576,4 +577,29 @@ export function moveAside(from: string, to: string): void {
     fs.cpSync(from, to, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false, verbatimSymlinks: true });
     fs.rmSync(from, { recursive: true, force: true });
   }
+}
+
+/** Runs one of the fixed Windows scripts above with its data in a job file (never as script text); prints go to `write`. */
+export function runPsJob(script: string, job: object, write: (t: string) => void, tmpDir: string): Promise<string> {
+  const file = path.join(tmpDir, `mendkit-uninstall-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  fs.writeFileSync(file, JSON.stringify(job), 'utf8');
+  return new Promise((resolve) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64')], { windowsHide: true, env: { ...process.env, MENDKIT_JOB: file } });
+    let out = '';
+    const on = (b: Buffer) => {
+      out += b.toString('utf8');
+      write(b.toString('utf8'));
+    };
+    child.stdout.on('data', on);
+    child.stderr.on('data', on);
+    const done = () => {
+      fs.rmSync(file, { force: true });
+      resolve(out);
+    };
+    child.on('close', done);
+    child.on('error', (e) => {
+      out += e.message;
+      done();
+    });
+  });
 }

@@ -28,6 +28,7 @@ import { features2Real, sudoShell } from './features2-real';
 import { jobsReal } from './jobs-real';
 import { migrateReal } from './migrate-real';
 import { infoReal } from './winsuite-real';
+import { securityReal } from './security-real'; // agent/security-tools
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -450,5 +451,7 @@ async function main() {
   await jobsReal({ root: path.join(__dirname, '..', '..') });
   await migrateReal({ root: path.join(__dirname, '..', '..'), elevated: false, privileged: sudoShell('/usr/bin/sudo'), change: !!process.env.CI });
   await infoReal(path.join(__dirname, '..', '..'), 'darwin');
+  // agent/security-tools: virus removal, sign-in help, network tools and the uninstaller.
+  await securityReal({ root: path.join(__dirname, '..', '..'), elevated: false, change: !!process.env.CI });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

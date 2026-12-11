@@ -27,6 +27,7 @@ import { jobsReal } from './jobs-real';
 import { winsuiteReal } from './winsuite-real';
 import { migrateReal } from './migrate-real';
 import { programsReal } from './programs-real';
+import { securityReal } from './security-real'; // agent/security-tools
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -556,5 +557,7 @@ async function main() {
   await migrateReal({ root, elevated: windowsElevated(), change: !!process.env.CI });
   // Programs (Migrate): verdicts, registry, learn mode, copy across and settings restore. Changes only on CI machines.
   await programsReal(root, { change: !!process.env.CI });
+  // agent/security-tools: virus removal, sign-in help, network tools and the uninstaller (changes only on CI machines).
+  await securityReal({ root, elevated: windowsElevated(), change: !!process.env.CI });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

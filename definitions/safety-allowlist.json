@@ -676,7 +676,7 @@
   {
    "file": "src/engine/uninstall.ts",
    "kind": "uninstall",
-   "lines": 11,
+   "lines": 12,
    "reason": "Full uninstaller: the word appears in names (uninstall entries, quarantine folder names) and in the one built uninstall line, msiexec /x for the Windows Installer program the technician chose (its own removal screens). Runs only after the screen's question, which the main process requires; never reachable from app updates (tested)."
   },
   {
@@ -688,8 +688,8 @@
   {
    "file": "src/engine/uninstall.ts",
    "kind": "fs-delete",
-   "lines": 1,
-   "reason": "Mac and Linux quarantine across drives: after copying a leftover into the quarantine (refusing to replace anything), the original is removed so it is moved, not duplicated. Only ticked leftovers in the person's own folders."
+   "lines": 2,
+   "reason": "Mac and Linux quarantine across drives: after copying a leftover into the quarantine (refusing to replace anything), the original is removed so it is moved, not duplicated. Only ticked leftovers in the person's own folders. Also the job file MendKit itself wrote for its quarantine and put-back PowerShell scripts, deleted after the script ends."
   },
   {
    "file": "src/main/security.ts",
@@ -700,14 +700,14 @@
   {
    "file": "src/main/uninstall.ts",
    "kind": "uninstall",
-   "lines": 21,
+   "lines": 20,
    "reason": "Full uninstaller handlers: the word appears in handler names, file names and step ids. The uninstall itself runs the chosen program's own uninstaller (with the remote access audit's time limits, never as administrator for a per-account copy), only after the screen's question, which the main process requires."
   },
   {
    "file": "src/main/uninstall.ts",
    "kind": "fs-delete",
-   "lines": 2,
-   "reason": "The job file MendKit itself wrote for its PowerShell script is deleted after the script ends; and quarantine folders older than 30 days are deleted, only MendKit's own quarantine folders (checked by ownQuarantineDir) from records MendKit wrote (checked by qRecordProblems)."
+   "lines": 1,
+   "reason": "Quarantine folders older than 30 days are deleted, only MendKit's own quarantine folders (checked by ownQuarantineDir) from records MendKit wrote (checked by qRecordProblems)."
   }
  ],
  "handlers": {

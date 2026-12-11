@@ -14,7 +14,7 @@
  * Without --install (or CI=true) only the read-only parts run, so it is safe on a working computer.
  * Usage: node dist/scripts/linux-check.js [--install] [--flatpak]
  */
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -32,6 +32,7 @@ import { features2Real, sudoShell } from './features2-real';
 import { jobsReal } from './jobs-real';
 import { migrateReal } from './migrate-real';
 import { infoReal } from './winsuite-real';
+import { securityReal } from './security-real'; // agent/security-tools
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
 const isRoot = process.getuid?.() === 0;
@@ -228,5 +229,8 @@ async function main() {
   await jobsReal({ root: path.join(defs, '..') });
   await migrateReal({ root: path.join(defs, '..'), elevated: isRoot, privileged: sudoShell(), change: mayInstall });
   await infoReal(path.join(defs, '..'), 'linux');
+  // agent/security-tools: virus removal, sign-in help, network tools and the uninstaller (accounts made and removed on CI).
+  const sudoN = !isRoot && spawnSync('sudo', ['-n', 'true']).status === 0;
+  await securityReal({ root: path.join(defs, '..'), elevated: isRoot, change: mayInstall, asRoot: sudoN ? ['sudo', '-n'] : undefined });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));
