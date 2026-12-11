@@ -306,7 +306,7 @@ export function certImportCommand(platform: Platform, c: CertInfo, file: string)
 }
 
 /** Fonts as Windows lists them: from a Windows computer by their own names, from elsewhere by file name. */
-const winFonts = (b: SettingsBundle, fresh: FontInfo[]): FontInfo[] => (b.platform === 'win32' ? fresh : fresh.map((f) => ({ ...f, name: `${f.file.replace(/\.[^.]+$/, '')} (TrueType)` })));
+const winFonts = (b: SettingsBundle, fresh: FontInfo[]): FontInfo[] => (b.platform === 'win32' ? fresh : fresh.filter((f) => /\.(ttf|otf|ttc|otc)$/i.test(f.file)).map((f) => ({ ...f, name: `${f.file.replace(/\.[^.]+$/, '')} (TrueType)` })));
 
 /** What happens to every setting in the bundle on this computer, with the change to run for each that can move. */
 export function applyPlan(b: SettingsBundle, here: HereNow, opts: { settingsDir: string; fontsDir?: string; dockBackup?: string; picturesDir?: string }): ApplyEntry[] {

@@ -3552,6 +3552,21 @@ function renderMigrate(view) {
       pick('restore', 'Restore from a drive', 'Copies a MendKit backup from a drive onto this computer. Nothing already here is overwritten.')));
     view.append(el('h2', { textContent: 'From a computer that will not start' }), el('div', { className: 'cards' },
       pick('olddrive', 'Copy from an old drive', 'Take the drive out of the old computer and connect it to this one (a USB adapter or dock works), or open a backup image of it. MendKit finds the people on it and copies their files and settings here.')));
+    // Top up before hand-back: offered once a move has arrived on this computer.
+    const topBox = el('div');
+    view.append(topBox);
+    api.moveTopups().then((tops) => {
+      if (!tops.length || !topBox.isConnected) return;
+      const t = tops[0];
+      const b = el('button', { className: 'big', textContent: `Top up from ${t.name}` });
+      b.onclick = () => {
+        mig.role = 'receive';
+        mig.recv = null;
+        mig.recvOpts = { topUp: t.peer };
+        show('migrate');
+      };
+      topBox.append(el('h2', { textContent: 'Before hand-back' }), el('div', { className: 'cards' }, el('div', { className: 'card choice' }, el('p', { className: 'lead', textContent: `${t.name} moved ${t.files.toLocaleString()} files here on ${new Date(t.last).toLocaleString()}. If it was used since, a top-up copies only what is new or changed there, and never replaces what was changed here.` }), b)));
+    }, () => undefined);
     const apply = el('button', { className: 'big', textContent: 'Apply settings from the old computer' });
     apply.onclick = () => movePlus.applyScreen();
     view.append(el('h2', { textContent: 'Settings from the old computer' }), el('div', { className: 'cards' },

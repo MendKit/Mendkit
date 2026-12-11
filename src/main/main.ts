@@ -776,7 +776,8 @@ function registerIpc(): void {
       const now = started.toISOString();
       return { id: 'weekly-backup', title: 'Weekly backup', kind: 'migrate', startedAt: now, finishedAt: now, outcome: 'stopped', overall: 'attention', needsRestart: false, logFile: '', steps: [{ command: 'drive', name: 'Backup drive', status: 'failed', exitCode: null, seconds: 0, friendly: { level: 'attention', title: 'The backup drive is not connected', message: p ? `This week's backup was skipped because ${p.dir} could not be reached. Connect the drive, then use "Back up now" in Migrate.` : 'No backup drive has been chosen. Open Migrate to set one.' } }] };
     }
-    const handle = runBackup({ dir: p.dir, computer: os.hostname(), items: migrateItems(), apps: await exportApps().catch(() => null), onEvent: mig });
+    // The same items a backup made by hand offers (Outlook files, fonts, game saves too); settings need the person there.
+    const handle = runBackup({ dir: p.dir, computer: os.hostname(), items: (await core.sendItems('backup')).filter((i) => i.id !== SETTINGS_ITEM), apps: await exportApps().catch(() => null), onEvent: mig });
     job = handle;
     try {
       const s = saveMigration(await handle.done, started);

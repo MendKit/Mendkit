@@ -158,6 +158,7 @@ export async function migrateCoreTests(root: string): Promise<void> {
     await testTopUp(tmp);
     await testOlderPeers(tmp);
     await testSettingsOverLink(tmp);
+    testWiring(root);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -806,6 +807,19 @@ async function testSettingsOverLink(tmp: string): Promise<void> {
   d2.stop();
   must(acc.copied === 2 && seen?.accounts?.[0]?.name === 'Dad' && fs.readFileSync(path.join(family, 'Documents', 'From Mom', 'letter.txt'), 'utf8') === 'from mom' && fs.readFileSync(path.join(family, 'Documents', 'From Dad', 'letter.txt'), 'utf8') === 'from dad', 'two accounts sent in one move did not land in their own folders');
   console.log('migrate core: settings travel once over the encrypted link, with the Wi-Fi passwords, to a MendKit that knows them; two accounts in one move land in their own folders OK');
+}
+
+/** Every call the Migrate screens make exists in the preload bridge, and every channel it uses has a handler. */
+function testWiring(root: string): void {
+  const ui = ['app.js', 'moveplus.js'].map((f) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8')).join('\n');
+  const pre = fs.readFileSync(path.join(root, 'src', 'preload', 'preload.ts'), 'utf8');
+  const main = fs.readdirSync(path.join(root, 'src', 'main')).map((f) => fs.readFileSync(path.join(root, 'src', 'main', f), 'utf8')).join('\n');
+  const calls = new Set([...ui.matchAll(/api\.(move\w+|mig\w+|old\w+)\(/g)].map((m) => m[1]));
+  for (const c of calls) must(new RegExp(`\\b${c}: \\(`).test(pre), `the screen calls api.${c}, which the preload bridge does not offer`);
+  for (const m of pre.matchAll(/ipcRenderer\.invoke\('((?:move|mig|old)-[\w-]+)'/g)) must(main.includes(`ipcMain.handle('${m[1]}'`), `${m[1]} has no handler in the main process`);
+  // Wi-Fi passwords never reach the screen: the plan sent to it is built from named fields only.
+  const core = fs.readFileSync(path.join(root, 'src', 'main', 'movecore.ts'), 'utf8');
+  must(/const forScreen = \(e: ApplyEntry\) => \(\{ id: e\.id/.test(core) && /entries: entries\.map\(forScreen\)/.test(core), 'the settings plan is not filtered before it goes to the screen');
 }
 
 export async function migrateCoreAsyncExtras(): Promise<void> {
