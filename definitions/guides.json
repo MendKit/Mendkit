@@ -3352,7 +3352,7 @@
    {
     "heading": "What the rules cover",
     "steps": [
-     "Office (templates and Normal.dotm, custom dictionaries, AutoCorrect, the Quick Access Toolbar and ribbon, Excel's personal macro workbook), Notepad++, 7-Zip, VLC, Paint.NET, GIMP, Audacity, OBS Studio (scenes and profiles), PuTTY sessions, WinSCP, FileZilla, Windows Terminal, KeePass and KeePassXC (settings only), calibre, Sticky Notes, Remote Desktop's list of computers, PowerToys, Sublime Text, Git, HandBrake, Inkscape, Krita, Blender, Kodi, Zotero, slicers for 3D printing and more. Outlook moves with its own part of Migrate.",
+     "Office (templates and Normal.dotm, custom dictionaries, AutoCorrect, the Quick Access Toolbar and ribbon, Excel's personal macro workbook), Acrobat Reader, Notepad++, 7-Zip, VLC, Paint.NET, GIMP, Audacity, OBS Studio (scenes and profiles), PuTTY sessions, WinSCP, FileZilla, Windows Terminal, KeePass and KeePassXC (settings only), calibre, Sticky Notes, Remote Desktop's list of computers, PowerToys, Sublime Text, Git, HandBrake, Inkscape, Krita, Blender, Kodi, Zotero, slicers for 3D printing and more. Outlook moves with its own part of Migrate.",
      "Data, never replaced: iPhone and iPad backups, Steam and Epic games (large, so only when ticked), QuickBooks company files in the shared folder, the Zotero library. A file already on the new computer stays, and the arriving one is saved beside it as \"name (migrated)\".",
      "Some programs keep their settings in their account (Zoom, Spotify, Slack, Discord): the list says to sign in instead."
     ]
