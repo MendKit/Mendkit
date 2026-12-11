@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ChangeRecord, FileChange, mkdirRecorded, PathEnv, readJournal, recordProblems, saveRecord, SECRET_FILE, SECRET_KEY, SECRET_VALUE, sha256, undoRecord, writeJournal } from './appsettings';
+import { ChangeRecord, FileChange, mkdirRecorded, PathEnv, readJournal, recordProblems, saveRecord, SECRET_FILE, SECRET_KEY, SECRET_VALUE, sha256, thisComputer, undoRecord, writeJournal } from './appsettings';
 import { ItemSpec } from './migrate';
 import { PathMap, rewritePath } from './pathmap';
 import { ApplyOp, normKey, RegKeyDump, RegistryIO, RegType, UndoValue } from './registry';
@@ -85,7 +85,7 @@ function MkDump($k) {
   $key = MkOpen $k; if ($null -eq $key) { return }
   try {
     $vals = New-Object System.Collections.ArrayList
-    foreach ($n in $key.GetValueNames()) { if ($secretV.IsMatch($n)) { continue }; $v = MkGet $key $n; [void]$vals.Add(@{ n = $n; t = $v.t; d = $v.d }) }
+    foreach ($n in $key.GetValueNames()) { if ($secretV.IsMatch($n)) { continue }; if ($key.GetValueKind($n).ToString() -eq 'Unknown') { continue }; $v = MkGet $key $n; [void]$vals.Add(@{ n = $n; t = $v.t; d = $v.d }) }
     $script:count += $vals.Count; if ($script:count -gt 20000) { $script:cut = $true; return }
     [void]$dumps.Add(@{ key = $k; values = @($vals) })
     foreach ($s in $key.GetSubKeyNames()) { if (-not $secretK.IsMatch($s)) { MkDump "$k\$s" } }
@@ -231,7 +231,7 @@ export function copyItems(p: CopyPlan): { spec: ItemSpec; part: string }[] {
   };
   return [
     { spec: { id: '', label: `${p.name}: program folder`, root: p.folder, exclude: ex(p.folder) }, part: 'program' },
-    ...p.folders.map((f) => ({ spec: { id: '', label: `${p.name}: ${f.base === 'PROGRAMDATA' ? 'ProgramData' : 'AppData'}\\${f.name}`, root: f.path, exclude: [...ex(f.path), 'Cache', 'Logs', 'logs', 'Temp', 'CrashDumps'] }, part: `${f.base}|${f.name}` })),
+    ...p.folders.map((f) => ({ spec: { id: '', label: `${p.name}: ${f.base === 'PROGRAMDATA' ? 'ProgramData' : 'AppData'}\\${f.name}`, root: f.path, exclude: [...ex(f.path), 'Cache', 'Logs', 'logs', 'Temp', 'CrashDumps'], skip: SECRET_FILE }, part: `${f.base}|${f.name}` })),
   ];
 }
 
@@ -286,6 +286,18 @@ export function copyRegistryOps(p: CopyPlan, map: PathMap): { ops: ApplyOp[]; ap
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * A scheduled task's XML set to be registered switched off: the task's own <Enabled> (in <Settings>, never a
+ * trigger's) is set to false, or added when the task has none (Windows takes a missing one as on). Registered
+ * this way, a task with a registration trigger does not run the moment it is created.
+ */
+export function taskSwitchedOff(xml: string): string {
+  const m = /<Settings>([\s\S]*?)<\/Settings>/.exec(xml);
+  if (!m) return /<Settings\s*\/>/.test(xml) ? xml.replace(/<Settings\s*\/>/, () => '<Settings><Enabled>false</Enabled></Settings>') : xml.replace(/<\/Task>\s*$/, () => '<Settings><Enabled>false</Enabled></Settings></Task>');
+  const inner = /<Enabled>\s*(true|false)\s*<\/Enabled>/.test(m[1]) ? m[1].replace(/<Enabled>\s*(true|false)\s*<\/Enabled>/, () => '<Enabled>false</Enabled>') : `<Enabled>false</Enabled>${m[1]}`;
+  return xml.slice(0, m.index) + `<Settings>${inner}</Settings>` + xml.slice(m.index + m[0].length);
+}
+
 /** Shortcuts, scheduled tasks and firewall rules for the new computer, with paths rewritten. Tasks needing a password are left out. */
 export function copyExtras(p: CopyPlan, map: PathMap): { shortcuts: Shortcut[]; tasks: { name: string; xml: string }[]; firewall: CopyPlan['firewall']; skipped: string[] } {
   const rw = (s: string) => (s ? rewritePath(s, map).replace(new RegExp(escapeRe(p.folder), 'gi'), () => rewritePath(p.folder, map)) : s);
@@ -293,7 +305,7 @@ export function copyExtras(p: CopyPlan, map: PathMap): { shortcuts: Shortcut[]; 
   const tasks = p.tasks.filter((t) => {
     if (t.needsPassword) skipped.push(`The scheduled task "${t.name}" runs with a saved password, which is never moved: create it again by hand if it is wanted.`);
     return !t.needsPassword;
-  }).map((t) => ({ name: t.name, xml: t.xml.replace(new RegExp(escapeRe(p.folder), 'gi'), () => rewritePath(p.folder, map)).replace(/<UserId>[^<]*<\/UserId>/g, '').replace(/<Enabled>true<\/Enabled>(?=[\s\S]*<\/Settings>)/, '<Enabled>false</Enabled>') }));
+  }).map((t) => ({ name: t.name, xml: taskSwitchedOff(t.xml.replace(new RegExp(escapeRe(p.folder), 'gi'), () => rewritePath(p.folder, map)).replace(/<UserId>[^<]*<\/UserId>/g, '')) }));
   const shortcuts = p.shortcuts.filter((s) => /\.lnk$/i.test(s.rel) && !s.rel.split(/[\\/]/).some((x) => x === '..' || !x)).map((s) => ({ ...s, target: rw(s.target), workdir: rw(s.workdir), icon: rw(s.icon), args: rw(s.args) }));
   const firewall = p.firewall.map((f) => ({ ...f, program: rw(f.program) }));
   return { shortcuts, tasks, firewall, skipped };
@@ -543,7 +555,7 @@ export async function applyCopy(o: { plan: CopyPlan; staged: { part: string; dir
   const ops = copyRegistryOps(plan, map);
   const present = await o.reg.exists(plan.topKeys);
   if (present.length) return { ok: false, note: `${plan.name} already has settings in the registry here (${present[0]}), so the copy was refused. Nothing was changed.`, tested: false };
-  const rec: ChangeRecord = { id: o.recordId, kind: 'copy', when: new Date().toISOString(), title: `${plan.name} (copied across)`, platform: 'win32', files: [], dirs: [], values: [], keys: [], extras: [], status: 'in-progress', folder: t.folder, publisher: plan.publisher };
+  const rec: ChangeRecord = { id: o.recordId, kind: 'copy', when: new Date().toISOString(), title: `${plan.name} (copied across)`, platform: 'win32', files: [], dirs: [], values: [], keys: [], extras: [], status: 'in-progress', folder: t.folder, publisher: plan.publisher, computer: thisComputer() };
   const save = () => writeJournal(o.journal, [...readJournal(o.journal).filter((x) => x.id !== rec.id), rec]);
   const placed = placeFiles(t, rec, o.journal, write);
   const r = await o.reg.apply(ops.ops);
@@ -553,10 +565,22 @@ export async function applyCopy(o: { plan: CopyPlan; staged: { part: string; dir
     return { ok: false, note: `The registry part could not be written (${r.results.find((x) => x.done === 'failed')?.err ?? 'refused'}), so the copied files were removed again. Nothing is left behind.`, tested: false };
   }
   rec.keys = r.createdKeys.filter((k) => copyKeyDeletable(k));
-  rec.values = valuesOutsideCreated(r.results, ops.ops, r.createdKeys);
+  // Values written inside a created key that an undo may not remove whole (a shared key such as Classes\CLSID that
+  // was missing here) are recorded one by one, so the undo still takes each of them back.
+  rec.values = valuesOutsideCreated(r.results, ops.ops, rec.keys);
+  for (const k of r.createdKeys.filter((x) => !rec.keys.includes(x))) write(`The registry key ${k} was made for this copy and is left (empty) by an undo; the values in it are taken back.\n`);
   save();
-  const a = await o.reg.apply(ops.approved);
-  rec.values.push(...valuesOutsideCreated(a.results, ops.approved, []));
+  // A startup entry is switched off only where this copy added it: a same-named entry that was already here (and
+  // so was kept) is never touched.
+  const approved = ops.approved.filter((a) => r.results.some((x) => x.done === 'wrote' && x.n === a.n && STARTUP_APPROVED[(normKey(x.key) ?? '').toLowerCase()] === a.key));
+  const a = await o.reg.apply(approved);
+  if (a.rolledBack) {
+    // The entries could not be switched off: they are taken out again rather than left to start at the next sign-in.
+    const runs = rec.values.filter((v) => STARTUP_APPROVED[(normKey(v.key) ?? '').toLowerCase()]);
+    if (runs.length) await o.reg.undo(runs, []);
+    rec.values = rec.values.filter((v) => !runs.includes(v));
+    write(`The startup entries could not be switched off (${a.results.find((x) => x.done === 'failed')?.err ?? 'refused'}), so they were not added.\n`);
+  } else rec.values.push(...valuesOutsideCreated(a.results, approved, []));
   save();
   const ex = copyExtras(plan, map);
   const made = await o.runPs<{ made: NonNullable<ChangeRecord['extras']> | NonNullable<ChangeRecord['extras']>[number]; notes: string[] | string }>(COPY_EXTRAS_SCRIPT, { shortcuts: ex.shortcuts, tasks: ex.tasks, firewall: ex.firewall }).catch((err) => ({ made: [], notes: [String((err as Error).message ?? err)] }));
