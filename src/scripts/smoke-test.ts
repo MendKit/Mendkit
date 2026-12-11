@@ -34,6 +34,7 @@ import { drivesUsbTests } from './drives-usb-test'; // drives-usb
 import { programsTests } from './programs-test';
 import { migrationReviewTests } from './migration-review-test';
 import { regfFuzzTests } from './regf-fuzz-test';
+import { pairingTests } from './pairing-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -999,6 +1000,7 @@ async function main(): Promise<void> {
   await migrationReviewTests(path.join(__dirname, '..', '..'));
   await drivesUsbTests(path.join(__dirname, '..', '..')); // drives-usb
   await benchShopTests(path.join(__dirname, '..', '..')); // [bench-shop]
+  await pairingTests();
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

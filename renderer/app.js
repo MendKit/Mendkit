@@ -3548,14 +3548,54 @@ async function renderReceive(view) {
   const addr = movePlus.addressText(r);
   await movePlus.receiveOptions(view);
   if (state.screen !== 'migrate' || mig.role !== 'receive') return;
+  const restart = async (allowOlder) => {
+    await api.migStop();
+    mig.recv = null;
+    mig.recvOpts = { ...(mig.recvOpts || {}), allowOlder: allowOlder || undefined };
+    show('migrate');
+  };
+  // The code works for one pairing only: it changes after every try (right or wrong) and after 10 minutes.
+  mig.codeEl = el('div', { className: 'code', textContent: `${r.code.slice(0, 3)} ${r.code.slice(3)}` });
+  const fresh = el('button', { className: 'ghost', textContent: 'New code' });
+  fresh.onclick = () => restart(r.allowOlder);
+  if (r.allowOlder) {
+    const stopOlder = el('button', { className: 'ghost', textContent: 'Stop accepting an older MendKit' });
+    stopOlder.onclick = () => restart(false);
+    view.append(el('div', { className: 'notice' }, el('span', {},
+      el('strong', { textContent: 'Accepting an older MendKit (0.20 or earlier). ' }),
+      'Its pairing is weaker: someone on this network who gets the old computer to connect to them instead could work out the code. From such a computer only files move: settings, Wi-Fi passwords and certificates stay behind. An old computer with MendKit 0.21 or later still pairs the strong way.'), stopOlder));
+  }
+  // Filled when a computer with an older MendKit tries to connect and is refused.
+  mig.olderBox = el('div');
+  mig.olderBox.onAccept = () => restart(true);
   view.append(
     el('div', { className: 'hero code-hero' },
       el('div', {}, el('strong', { textContent: 'Type this code on the old computer' }),
-        el('p', { textContent: `On the old computer open MendKit, choose Migrate, then Send, pick "${r.name}" and type the code. If this computer is not listed there, type this address instead: ${addr}` })),
-      el('div', { className: 'code', textContent: `${r.code.slice(0, 3)} ${r.code.slice(3)}` })),
+        el('p', { textContent: `On the old computer open MendKit, choose Migrate, then Send, pick "${r.name}" and type the code. If this computer is not listed there, type this address instead: ${addr}. The code works once: it changes after every try and every 10 minutes.` })),
+      mig.codeEl),
+    el('div', { className: 'toolbar' }, fresh),
+    mig.olderBox,
     el('p', { className: 'lead note', textContent: 'If Windows asks, allow MendKit on private networks. Both computers must be on the same network, or joined by a cable: an Ethernet cable straight between them, or a USB-C or Thunderbolt cable (Thunderbolt networking) is fastest.' }),
     mig.status);
   migStatus(r.topUp ? 'Waiting for the old computer to send again (top up)...' : 'Waiting for the old computer...');
+}
+
+/** Receive screen: an older MendKit was refused. Accepting it is a choice made after reading what it means. */
+function migOlderRefused(message) {
+  const box = mig.olderBox;
+  if (!box || !box.isConnected || box.childNodes.length) return;
+  const accept = el('button', { className: 'ghost', textContent: 'Accept an older MendKit' });
+  accept.onclick = () => confirmFirst(accept, {
+    title: 'Accept an old computer with MendKit 0.20 or earlier?',
+    lines: [
+      'Its pairing is weaker. Someone on this network who gets the old computer to connect to them instead can try every code on their own equipment and may find it within minutes.',
+      'Only files move from it. Settings, Wi-Fi passwords and certificates stay behind, nothing is sent for other accounts, and a top-up does not replace earlier copies.',
+      'Better: update MendKit on the old computer, then send again.',
+    ],
+    undo: 'Choose "Stop accepting an older MendKit", or Start over.',
+    yes: 'Yes, accept the older MendKit',
+  }, () => box.onAccept());
+  box.append(el('div', { className: 'notice' }, el('span', { textContent: message }), accept));
 }
 
 function addAppsButton() {
@@ -4025,6 +4065,11 @@ async function renderSend(view) {
   view.append(el('h2', { textContent: '3. The code shown on the new computer' }));
   const code = el('input', { type: 'text', placeholder: '6 digits', className: 'text code-in', maxLength: 7, inputMode: 'numeric' });
   const go = el('button', { className: 'big run', textContent: 'Start moving' });
+  // Only offered after the new computer did not answer MendKit's pairing, and never ticked for the technician.
+  const older = el('input', { type: 'checkbox' });
+  mig.olderOffer = el('div', { className: 'notice', hidden: true }, el('span', {},
+    el('label', { className: 'mv-opt' }, older, el('strong', { textContent: ' The new computer has an older MendKit (0.20 or earlier).' })),
+    el('p', { textContent: 'Its pairing is weaker: someone on this network who gets this computer to connect to them instead could work out the code. Only files are sent then: settings, Wi-Fi passwords, certificates and other people\'s accounts stay behind. Better: update MendKit on the new computer.' })));
   go.onclick = () => {
     let host = manual.value.trim() || chosen;
     let port = 47601;
@@ -4044,6 +4089,7 @@ async function renderSend(view) {
     } catch (err) {
       return migStatus(err.message);
     }
+    if (older.checked && !mig.olderOffer.hidden) opts.olderPeer = true;
     migStatus('Connecting...');
     run(async () => {
       const summary = await api.migSend(host, port, digits, ids, list.apps(), opts);
@@ -4053,7 +4099,7 @@ async function renderSend(view) {
       movePlus.afterResults(summary);
     }, api.migCancel).then(() => mig.status && mig.status.isConnected && (mig.status.textContent = $('#runStatus').textContent));
   };
-  view.append(el('div', { className: 'toolbar' }, code, go), mig.status);
+  view.append(el('div', { className: 'toolbar' }, code, go), mig.olderOffer, mig.status);
   syncButtons();
 }
 
@@ -4068,8 +4114,18 @@ api.onMigrate((e) => {
     migStatus(`${fmtSize(e.bytesDone)} of ${fmtSize(e.totalBytes)}, ${e.filesDone.toLocaleString()} of ${e.totalFiles.toLocaleString()} files${movePlus.progressText(e)}${e.current ? ` - ${e.current}` : ''}`);
   } else if (e.phase === 'speed') migStatus(`Measured ${Math.max(1, Math.round(e.bytesPerSecond / 1e6))} MB/s, ${e.parallel} files at a time. Starting...`);
   else if (e.phase === 'older-peer') migSafeStatus(e.message);
-  else if (e.phase === 'error') migStatus(e.message);
-  else if (e.phase === 'locked') migStatus('Too many wrong codes. Choose Start over to get a new code.');
+  else if (e.phase === 'code') {
+    // The one-time code changed (a pairing attempt used it, or it expired): show the new one.
+    if (mig.recv) mig.recv.code = e.code;
+    if (mig.codeEl && mig.codeEl.isConnected) mig.codeEl.textContent = `${e.code.slice(0, 3)} ${e.code.slice(3)}`;
+    if (e.why === 'expired' && mig.role === 'receive') migStatus('The code was not used for 10 minutes, so it changed. Type the new one on the old computer.');
+  } else if (e.phase === 'older-refused') {
+    migStatus(e.message);
+    migOlderRefused(e.message);
+  } else if (e.phase === 'pairing-unanswered') {
+    if (mig.olderOffer && mig.olderOffer.isConnected) mig.olderOffer.hidden = false;
+  } else if (e.phase === 'error') migStatus(e.message);
+  else if (e.phase === 'locked') migStatus('Five wrong codes were entered, so this computer stopped listening. Choose New code to start again.');
   else if (e.phase === 'done') {
     setProgress(1);
     migStatus('Finished.');

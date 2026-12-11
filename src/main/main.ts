@@ -554,17 +554,20 @@ function registerIpc(): void {
     stopFind = null;
   };
 
-  ipcMain.handle('mig-receive', async (_e, opts?: { topUp?: string; account?: string }) => {
+  ipcMain.handle('mig-receive', async (_e, opts?: { topUp?: string; account?: string; allowOlder?: boolean }) => {
     stopMigration();
     fs.rmSync(appsFile, { force: true });
     const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
     let started = new Date();
     const topUp = typeof opts?.topUp === 'string' ? opts.topUp : null;
     const account = typeof opts?.account === 'string' && core.localAccounts().some((a) => a.home === opts.account) ? opts.account : null;
+    // The technician chose "Accept an older MendKit" after reading that its pairing is weaker: only files then.
+    const allowLegacy = opts?.allowOlder === true;
     dest = await startDestination({
       name: os.hostname(),
       roots,
       appsFile,
+      allowLegacy,
       ...core.destinationOptions({ topUp, account }),
       onEvent: (e: MigrateEvent) => {
         if (e.phase === 'paired') started = new Date();
@@ -573,7 +576,7 @@ function registerIpc(): void {
         } else mig(e);
       },
     });
-    return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses(), direct: addressesForDisplay(), topUp };
+    return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses(), direct: addressesForDisplay(), topUp, allowOlder: allowLegacy };
   });
   ipcMain.handle('mig-stop', () => stopMigration());
   ipcMain.handle('mig-find', () => {
@@ -583,13 +586,16 @@ function registerIpc(): void {
   ipcMain.handle('mig-scan', async () => ({ items: await scanItems(await core.sendItems('send')), canApps: process.platform !== 'linux' || catalog.manager !== null || hasFlatpak }));
   /** An address typed or found: a name, IPv4, or IPv6 (a direct cable's fe80::...%interface). */
   const goodHost = (h: string) => /^[A-Za-z0-9.\-]{1,253}$/.test(h) || /^[0-9A-Fa-f:]{2,45}(%[A-Za-z0-9_.\-]{1,32})?$/.test(h);
-  ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[] }) => {
+  ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[]; olderPeer?: boolean }) => {
     if (!goodHost(String(host))) throw new Error('That does not look like a computer address');
     if (!/^\d{6}$/.test(String(code))) throw new Error('The code is six digits');
     const p = Number(port);
     if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error('Bad port');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
-    const parts = [...want].filter((i) => i.startsWith('set-'));
+    // The technician said the new computer has MendKit 0.20 or earlier: its pairing is weaker, so settings
+    // (Wi-Fi passwords, certificates) are not even read, and the engine sends only the 0.20 items.
+    const olderPeer = opts?.olderPeer === true;
+    const parts = olderPeer ? [] : [...want].filter((i) => i.startsWith('set-'));
     const pfx = typeof opts?.pfxPassword === 'string' && opts.pfxPassword.length >= 8 ? opts.pfxPassword : null;
     source?.cancel();
     // The ticked settings are read now, with the Wi-Fi passwords: they travel only over this encrypted link.
@@ -606,7 +612,7 @@ function registerIpc(): void {
       const started = new Date();
       let sentItems: ScannedItem[] = [];
       const notes: string[] = [];
-      const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, info: { ...core.info(), ...(accounts.length ? { accounts } : {}) }, settings: cap?.bundle ?? null, onEvent: (e) => {
+      const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, info: { ...core.info(), ...(accounts.length ? { accounts } : {}) }, settings: cap?.bundle ?? null, legacyPeer: olderPeer, onEvent: (e) => {
         if (e.phase === 'manifest') sentItems = e.items;
         if (e.phase === 'older-peer') notes.push(e.message);
         if (e.phase !== 'done') mig(e);

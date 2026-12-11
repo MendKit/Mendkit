@@ -173,13 +173,17 @@ G('mk-migrate',GR,'Migrate: moving to a new computer over the network','Copying 
   'Works between any two of Windows, macOS and Linux. Folders land in the matching place.',
   'Nothing on the new computer is overwritten. A different file with the same name is kept beside it as "name (migrated)".']),
  sec('On the new computer',[
-  S('Install and open MendKit. Click Migrate, then Receive on this computer.', see='A six-digit code in large numbers and "Waiting for the old computer".'),
+  S('Install and open MendKit. Click Migrate, then Receive on this computer.', see='A six-digit code in large numbers and "Waiting for the old computer".', tip='The code works once. It changes after every try, right or wrong, and after 10 minutes, so always type the one shown now. After five wrong codes this computer stops listening: click New code.'),
   S('If Windows asks whether to allow MendKit on networks, tick Private networks and click Allow.', warn='Both computers must be on the same network (the same Wi-Fi or router). Guest Wi-Fi often blocks this.')],'steps'),
  sec('On the old computer',[
   S('Open MendKit, click Migrate, then Send from this computer.', see='1. What to move: each folder with its size. 2. The new computer: a list of computers found on the network.'),
   S('Tick what to move. Leave Downloads unticked if it is mostly old installers.'),
   S('Click the new computer in the list.', tip='If it is not listed after a minute, check both are on the same network and that Receive is open on the new one.'),
-  S('Type the six-digit code shown on the new computer and click Start.', see='Progress on both computers. Large photo and video collections can take hours over Wi-Fi; a network cable is much faster.')],'steps'),
+  S('Type the six-digit code shown on the new computer and click Start.', see='Progress on both computers. Large photo and video collections can take hours over Wi-Fi; a network cable is much faster.', tip='If it says the code did not match, the new computer already shows a new code: type that one. If the move stops part-way, start it again with the new code; what arrived is not copied twice.')],'steps'),
+ sec('If one computer has an older MendKit (0.20 or earlier)',[
+  'MendKit 0.21 pairs the two computers with the code in a way that gives someone listening on the network nothing to work with. MendKit 0.20 paired a weaker way: someone on the same network who gets the old computer to connect to them instead could work out the code in minutes. So MendKit never uses the older pairing by itself.',
+  S('Best: update MendKit on the older computer, then start again.'),
+  S('If you cannot: on the old computer, after it says the new computer did not answer, tick "The new computer has an older MendKit". Or on the new computer, after it says an older MendKit tried to connect, click Accept an older MendKit and confirm.', warn='Then only files move: Wi-Fi networks and their passwords, certificates, printers and the other settings stay behind, and so do other people\'s accounts. Choose the other computer by its address or a cable straight between them.')],'steps'),
  sec('Afterwards, on the new computer',[
   S('Read the results. They list what was copied and any files that could not be read. Compare with the plan shows each report item as Moved, Partly moved or Not moved.'),
   S('Click Apply settings from the old computer to add the Wi-Fi networks, printers and the rest.',tip='See "Applying the settings from the old computer".'),

@@ -26,10 +26,11 @@ jobs:
         run: ./.github/scripts/test-launcher.ps1
       - name: Regression tests for fixed defects (backup, restore, migration, clean-up, erase)
         run: node dist/scripts/bug-hunt-tests.js
-      - name: Migration review regressions on NTFS (transfer, top-up, names in flight, accounts, copy across) and the hive reader
+      - name: Migration review regressions on NTFS (transfer, top-up, names in flight, accounts, copy across), the hive reader and the pairing
         run: |
           node dist/scripts/migration-review-test.js --portable
           node dist/scripts/regf-fuzz-test.js
+          node dist/scripts/pairing-test.js
       - name: Failures are explained in plain words (codes, phrases and the runner)
         run: node dist/scripts/failures-test.js
       - name: Before and after, hand-back checks and Check a copy (names, locked files, a pulled drive) on Windows
@@ -75,10 +76,11 @@ jobs:
       - run: node dist/scripts/distro-check.js
       - name: Regression tests for fixed defects, with the Mac's own /bin/sh as the root shell
         run: node dist/scripts/bug-hunt-tests.js
-      - name: Migration review regressions on APFS (transfer, top-up, names in flight, accounts, copy across) and the hive reader
+      - name: Migration review regressions on APFS (transfer, top-up, names in flight, accounts, copy across), the hive reader and the pairing
         run: |
           node dist/scripts/migration-review-test.js --portable
           node dist/scripts/regf-fuzz-test.js
+          node dist/scripts/pairing-test.js
       - name: Before and after, hand-back checks and Check a copy (names, locked files, a pulled drive) on a Mac
         run: node dist/scripts/jobs-test.js
       - run: brew install testdisk

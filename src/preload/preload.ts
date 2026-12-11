@@ -180,11 +180,11 @@ contextBridge.exposeInMainWorld('mendkit', {
   tweaksExport: (ids: string[]) => ipcRenderer.invoke('tweaks-export', ids),
   tweaksImport: () => ipcRenderer.invoke('tweaks-import'),
   restartExplorer: () => ipcRenderer.invoke('restart-explorer'),
-  migReceive: (opts?: { topUp?: string; account?: string }) => ipcRenderer.invoke('mig-receive', opts),
+  migReceive: (opts?: { topUp?: string; account?: string; allowOlder?: boolean }) => ipcRenderer.invoke('mig-receive', opts),
   migStop: () => ipcRenderer.invoke('mig-stop'),
   migFind: () => ipcRenderer.invoke('mig-find'),
   migScan: () => ipcRenderer.invoke('mig-scan'),
-  migSend: (host: string, port: number, code: string, ids: string[], apps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[] }) => ipcRenderer.invoke('mig-send', host, port, code, ids, apps, opts),
+  migSend: (host: string, port: number, code: string, ids: string[], apps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[]; olderPeer?: boolean }) => ipcRenderer.invoke('mig-send', host, port, code, ids, apps, opts),
   migPickBackup: () => ipcRenderer.invoke('mig-pick-backup'),
   migBackup: (ids: string[], apps: boolean, opts?: { wifiKeysOnDrive?: boolean; pfxPassword?: string }) => ipcRenderer.invoke('mig-backup', ids, apps, opts),
   // Migrate: the pre-move report, settings from the old computer, accounts, top-up (src/main/movecore.ts).
