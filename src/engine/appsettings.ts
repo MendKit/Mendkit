@@ -629,7 +629,7 @@ export function saveRecord(file: string, rec: ChangeRecord): void {
  * a copied program's own places). The journal is in the user's own folder, so a changed record must not be
  * able to make an undo write or delete anywhere else.
  */
-export function recordProblems(rec: ChangeRecord, undoDir: string, e: PathEnv, allowPath: (p: string) => boolean = (p) => targetAllowed(p, e)): string[] {
+export function recordProblems(rec: ChangeRecord, undoDir: string, e: PathEnv, allowPath: (p: string) => boolean = (p) => targetAllowed(p, e), allowDir: (p: string) => boolean = allowPath): string[] {
   const out: string[] = [];
   const P = e.platform === 'win32' ? path.win32 : path.posix;
   const inUndo = (p: string) => P.resolve(p).toLowerCase().startsWith(P.resolve(undoDir).toLowerCase() + P.sep);
@@ -638,7 +638,7 @@ export function recordProblems(rec: ChangeRecord, undoDir: string, e: PathEnv, a
     if (f.action === 'replaced' && (!f.backup || !inUndo(f.backup))) out.push(`the backup of ${f.path} is not in MendKit's undo folder`);
     if (!/^[0-9a-f]{64}$/.test(String(f.sha256))) out.push(`${f.path} has no fingerprint`);
   }
-  for (const d of rec.dirs ?? []) if (!allowPath(d)) out.push(`${d} is not a place MendKit restores to`);
+  for (const d of rec.dirs ?? []) if (!allowDir(d)) out.push(`${d} is not a place MendKit restores to`);
   for (const v of rec.values ?? []) {
     const k = normKey(v.key);
     if (!k || !/^(HKCU\\Software\\|HKLM\\SOFTWARE\\)/i.test(k)) out.push(`${v.key} is not a key MendKit restores to`);

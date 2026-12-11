@@ -38,6 +38,8 @@ export interface ProgramKind {
   verdict: Verdict;
   names: string[];
   publishers?: string[];
+  /** The systems this kind is about. Default: all. */
+  on?: Platform[];
   why: string;
   before?: string;
   after?: string;
@@ -67,6 +69,7 @@ export function loadProgramKinds(definitionsDir: string): ProgramKind[] {
   for (const k of d.kinds) {
     if (!k.id || !['skip', 'manual'].includes(k.verdict) || !Array.isArray(k.names) || !k.why) throw new Error(`Bad program kind ${JSON.stringify(k).slice(0, 80)}`);
     for (const r of [...k.names, ...(k.publishers ?? [])]) new RegExp(r, 'i');
+    if (k.on && (!Array.isArray(k.on) || k.on.some((x) => !['win32', 'darwin', 'linux'].includes(x)))) throw new Error(`Program kind ${k.id}: "on" lists win32, darwin or linux`);
   }
   return d.kinds;
 }
@@ -317,8 +320,8 @@ export function installFolder(e: Pick<WinEntry, 'location' | 'icon' | 'uninstall
   return '';
 }
 
-function kindOf(name: string, publisher: string, kinds: ProgramKind[]): ProgramKind | undefined {
-  return kinds.find((k) => k.names.some((n) => re(n).test(name)) || (k.publishers ?? []).some((p) => publisher && re(p).test(publisher)));
+function kindOf(name: string, publisher: string, kinds: ProgramKind[], on: Platform): ProgramKind | undefined {
+  return kinds.find((k) => (!k.on || k.on.includes(on)) && k.names.some((n) => re(n).test(name)) || (k.publishers ?? []).some((p) => publisher && re(p).test(publisher)));
 }
 
 function remoteOf(name: string, remote: RemoteToolDef[]): RemoteToolDef | undefined {
@@ -465,12 +468,16 @@ export function classifyWindows(inv: Inventory, data: ProgramData, o: ClassifyOp
 
 /** A readable title for a Store package name: "SpotifyAB.SpotifyMusic" becomes "Spotify Music". */
 export function storeTitle(name: string): string {
-  const last = name.split('.').pop() ?? name;
-  return last.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^Microsoft /, '');
+  const parts = name.split('.');
+  const words = (s: string) => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^Microsoft /, '');
+  const last = parts.pop() ?? name;
+  // Microsoft.MicrosoftEdge.Stable, Microsoft.Winget.Source: the last part only says which edition.
+  if (parts.length > 1 && /^(Stable|Beta|Dev|Canary|Preview|Source|Insider)$/i.test(last)) return `${words(parts[parts.length - 1])} (${last})`;
+  return words(last);
 }
 
 function decideWindows(e: WinEntry, base: Omit<Program, 'verdict' | 'kind' | 'why'>, exact: WingetRow | undefined, app: AppDef | undefined, loc: string, services: ServiceEntry[], data: ProgramData): Program {
-  const kind = kindOf(e.name, e.publisher, data.kinds);
+  const kind = kindOf(e.name, e.publisher, data.kinds, 'win32');
   if (kind?.verdict === 'skip') return { ...base, verdict: 'skip', kind: kind.id, why: kind.why };
   if (kind) return { ...base, verdict: 'manual', kind: kind.id, why: kind.why, before: kind.before, after: kind.after };
   const remote = remoteOf(e.name, data.remote);
@@ -502,9 +509,10 @@ export function classifyMac(inv: Inventory, data: ProgramData, o: ClassifyOption
     const base = { id: `mac:${a.path}`, name: a.name, version: a.version, publisher: '', rules: rulesFor({ name: a.name, app: app?.id, platform: 'darwin', bundlePath: a.path }, data.rules), app: app?.id, location: a.path, technical: `${a.path}${a.bundle ? `; ${a.bundle}` : ''}` };
     const cask = app?.brew?.startsWith('cask:') && casks.has(app.brew.slice(5)) ? app.brew : undefined;
     let p: Program;
-    const kind = kindOf(a.name, '', data.kinds);
+    const kind = kindOf(a.name, '', data.kinds, 'darwin');
     const lic = matchLicense(a.name, data.licenses);
-    if (/^com\.apple\./.test(a.bundle) && !a.store) p = { ...base, verdict: 'skip', kind: 'mac-part', why: 'Comes with macOS, so it is already on the new Mac.' };
+    if (/^com\.apple\./.test(a.bundle) && !a.store && macBuiltIn(a.path, a.bundle)) p = { ...base, verdict: 'skip', kind: 'mac-part', why: 'Comes with macOS, so it is already on the new Mac.' };
+    else if (/^com\.apple\./.test(a.bundle) && !a.store) p = { ...base, verdict: 'manual', kind: 'store', why: 'An Apple app that macOS does not include: it installs again from the App Store, or from Apple\'s developer site for Xcode.', after: /xcode/i.test(a.bundle) ? 'Install Xcode from the App Store or developer.apple.com, signed in with the same Apple Account.' : 'Open the App Store, sign in with the same Apple Account, and download it from your purchases.' };
     else if (kind?.verdict === 'skip') p = { ...base, verdict: 'skip', kind: kind.id, why: kind.why };
     else if (kind) p = { ...base, verdict: 'manual', kind: kind.id, why: kind.why, before: kind.before, after: kind.after };
     else if (lic) p = { ...base, license: lic.id, verdict: 'manual', kind: 'licence', why: `${lic.name} is licensed to the old Mac, so it must be signed out or deactivated there first.`, before: lic.before.join(' '), after: lic.after.join(' ') };
@@ -518,6 +526,36 @@ export function classifyMac(inv: Inventory, data: ProgramData, o: ClassifyOption
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Programs whose .deb or .rpm comes from the maker's own software source, not the distribution's: a new
+ *  computer does not have that source, so the package name alone would not install. Arch's own repositories carry
+ *  several of these, so pacman is not included. */
+export const VENDOR_PACKAGES: { re: RegExp; app?: string; maker: string }[] = [
+  { re: /^google-chrome-(stable|beta|unstable)$/, app: 'chrome', maker: 'Google' },
+  { re: /^microsoft-edge-(stable|beta|dev)$/, app: 'edge', maker: 'Microsoft' },
+  { re: /^brave-browser(-beta|-nightly)?$/, app: 'brave', maker: 'Brave' },
+  { re: /^code(-insiders)?$/, app: 'vscode', maker: 'Microsoft' },
+  { re: /^signal-desktop(-beta)?$/, app: 'signal', maker: 'Signal' },
+  { re: /^slack-desktop$/, app: 'slack', maker: 'Slack' },
+  { re: /^discord$/, app: 'discord', maker: 'Discord' },
+  { re: /^zoom$/, app: 'zoom', maker: 'Zoom' },
+  { re: /^spotify-client$/, app: 'spotify', maker: 'Spotify' },
+  { re: /^vivaldi-(stable|snapshot)$/, app: 'vivaldi', maker: 'Vivaldi' },
+  { re: /^opera-(stable|beta|developer)$/, app: 'opera', maker: 'Opera' },
+  { re: /^sublime-text$/, app: 'sublime', maker: 'Sublime HQ' },
+  { re: /^onlyoffice-desktopeditors$/, app: 'onlyoffice', maker: 'ONLYOFFICE' },
+  { re: /^rustdesk$/, app: 'rustdesk', maker: 'RustDesk' },
+  { re: /^teamviewer$/, maker: 'TeamViewer' },
+  { re: /^anydesk$/, maker: 'AnyDesk' },
+  { re: /^1password$/, maker: '1Password' },
+  { re: /^skypeforlinux$/, maker: 'Microsoft' },
+];
+
+/** Apple's own apps that come with macOS: everything in /System, and Safari (kept in /Applications). Xcode, Pages,
+ *  GarageBand and the like come from the App Store or Apple's developer site instead. */
+export function macBuiltIn(appPath: string, bundle: string): boolean {
+  return appPath.startsWith('/System/') || bundle === 'com.apple.Safari';
+}
+
 /** Verdicts for a Linux computer's desktop programs. */
 export function classifyLinux(inv: Inventory, data: ProgramData, o: ClassifyOptions = {}): Program[] {
   const l = inv.linux!;
@@ -527,16 +565,19 @@ export function classifyLinux(inv: Inventory, data: ProgramData, o: ClassifyOpti
     // Snaps are known by MendKit's app id or name (spotify, vlc); packages by their name for that manager, and the
     // parts of a suite (libreoffice-calc, libreoffice-writer) by the suite's package, listed once.
     const named = (a: AppDef) => (a as any)[p.via] as string | undefined;
-    const app = data.apps.find((a) => (p.via === 'flatpak' ? a.flatpak === p.name : p.via === 'snap' ? a.id === p.name || a.name.toLowerCase() === p.name : named(a) === p.name || (!!named(a) && p.name.startsWith(`${named(a)}-`))));
-    if (app && p.via !== 'flatpak' && p.via !== 'snap' && named(app) !== p.name) {
+    const vendor = ['apt', 'dnf', 'zypper'].includes(p.via) ? VENDOR_PACKAGES.find((v) => v.re.test(p.name)) : undefined;
+    const app = (vendor?.app ? data.apps.find((a) => a.id === vendor.app) : undefined) ?? data.apps.find((a) => (p.via === 'flatpak' ? a.flatpak === p.name : p.via === 'snap' ? a.id === p.name || a.name.toLowerCase() === p.name : named(a) === p.name || (!!named(a) && p.name.startsWith(`${named(a)}-`))));
+    if (app && !vendor && p.via !== 'flatpak' && p.via !== 'snap' && named(app) !== p.name) {
       if (out.some((o) => o.app === app.id)) continue;
       p = { ...p, name: named(app)!, title: app.name };
     }
     const base = { id: `linux:${p.via}:${p.name}`, name: p.title || p.name, version: p.version, publisher: '', rules: rulesFor({ name: p.name, app: app?.id, platform: 'linux', pkg: p.name }, data.rules), app: app?.id, technical: `${p.via} ${p.name}` };
-    const kind = kindOf(p.title || p.name, '', data.kinds);
+    const kind = kindOf(p.title || p.name, '', data.kinds, 'linux');
     let v: Program;
     if (kind?.verdict === 'skip') v = { ...base, verdict: 'skip', kind: kind.id, why: kind.why };
     else if (kind) v = { ...base, verdict: 'manual', kind: kind.id, why: kind.why, before: kind.before, after: kind.after };
+    else if (vendor && app?.flatpak) v = { ...base, verdict: 'reinstall', kind: 'installer', install: { manager: 'flatpak', pkg: app.flatpak, how: 'table' }, why: `Installed from ${vendor.maker}'s own software source, which a new computer does not have, so MendKit installs the Flathub version (${app.flatpak}).`, before: app.before ?? DEFAULT_TEXT.reinstallBefore, after: app.after };
+    else if (vendor) v = { ...base, verdict: 'manual', kind: 'vendor', why: `Installed from ${vendor.maker}'s own software source, which a new computer does not have.`, after: `Download it from ${vendor.maker}'s website: its package adds that source, so later updates come with the system's.` };
     else if (p.via === 'snap') v = { ...base, verdict: 'reinstall', kind: 'installer', install: app?.flatpak ? { manager: 'flatpak', pkg: app.flatpak, how: 'table' } : undefined, why: app?.flatpak ? `A Snap: MendKit installs the Flatpak of ${app.name} instead (${app.flatpak}).` : 'A Snap.', after: app?.flatpak ? app.after : `Install it on the new computer with: sudo snap install ${p.name}` };
     else v = { ...base, verdict: 'reinstall', kind: 'installer', install: { manager: p.via as PackageManager, pkg: p.name, how: 'package' }, why: p.via === 'flatpak' ? `Installed from Flathub (${p.name}); it installs again from there.` : `Installed with ${p.via} (${p.name}); it installs again from the distribution's software.`, before: app?.before ?? DEFAULT_TEXT.reinstallBefore, after: app?.after };
     if (v.verdict === 'reinstall' && !v.install) v = { ...v, verdict: 'manual' };

@@ -16,6 +16,7 @@ import { execFileSync, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { pathEnvFrom, readJournal, restoreSettings, SECRET_KEY, SECRET_VALUE, undoRecord } from '../engine/appsettings';
 import { applyCopy, COPY_EXTRAS_SCRIPT, COPY_EXTRAS_UNDO_SCRIPT, COPY_PLAN_SCRIPT, copyRecordProblems, copyRefusals, planFrom, planNames, TEST_START_SCRIPT, undoChanges } from '../engine/copyacross';
 import { changedFiles, etwRead, etwStart, etwStopArgs, parseStrace, PROCESS_WATCH_SCRIPT, snapshot, straceArgs, summarizeLearn, TRACE_READ_SCRIPT, WATCHDOG_SCRIPT, watchRoots } from '../engine/learn';
@@ -115,10 +116,11 @@ async function windows(defs: string, change: boolean): Promise<void> {
   ];
   try {
     const mem = new MemoryRegistry();
+    mem.keys.set('hkcu\\software', { name: 'HKCU\\Software', values: new Map() });
     const a1 = await windowsRegistryIO.apply(ops);
     const m1 = await mem.apply(ops);
     must(JSON.stringify(a1.results.map((x) => x.done)) === JSON.stringify(m1.results.map((x) => x.done)) && a1.createdKeys.join() === m1.createdKeys.join() && !a1.rolledBack, `apply differs: ${JSON.stringify(a1)} vs ${JSON.stringify(m1)}`);
-    const norm = (d: { key: string; values: { n: string; t: string; d: unknown }[] }[]) => JSON.stringify(d.map((k) => ({ key: k.key.toLowerCase(), values: [...k.values].sort((x, y) => x.n.localeCompare(y.n)) })).sort((x, y) => x.key.localeCompare(y.key)));
+    const norm = (d: { key: string; values: { n: string; t: string; d: unknown }[] }[]) => JSON.stringify(d.map((k) => ({ key: k.key.toLowerCase(), values: [...k.values].map((v) => ({ n: v.n, t: v.t, d: v.d })).sort((x, y) => x.n.localeCompare(y.n)) })).sort((x, y) => x.key.localeCompare(y.key)));
     const real = await windowsRegistryIO.read({ keys: [key] });
     const fake = await mem.read({ keys: [key] });
     must(norm(real.dumps) === norm(fake.dumps), `read back differs:\n  real ${norm(real.dumps)}\n  mem  ${norm(fake.dumps)}`);
@@ -172,10 +174,9 @@ async function windows(defs: string, change: boolean): Promise<void> {
     const facts = await etwRead(dir, [child.pid!], runPsJson);
     const lines = fs.existsSync(path.join(dir, 'events.jsonl')) ? fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').split('\n') : [];
     say(`${facts.events} events (read by ${facts.mode}), ${facts.registry.length} keys, ${facts.files.length} files`);
-    // A sample of the real trace, for the recorded test file (only the test program's own keys and files).
-    for (const l of lines.filter((x) => /TinyApp|MendKit Tiny|"drives"|"done"/.test(x)).slice(0, 40)) console.log(`    TRACE ${l}`);
-    for (const l of lines.filter((x) => /"v":"r"/.test(x)).slice(0, 8)) console.log(`    TRACE-R ${l}`);
-    for (const l of lines.filter((x) => /"v":"f"/.test(x)).slice(0, 8)) console.log(`    TRACE-F ${l}`);
+    // The whole real trace of the test program (only the fields learn mode keeps), compressed on one line, for
+    // test/fixtures/learn-trace-windows-real.jsonl.gz.
+    say(`TRACE-GZ ${zlib.gzipSync(lines.join('\n')).toString('base64')}`);
     const env = pathEnvFrom('win32', os.homedir(), process.env);
     const res = summarizeLearn(facts, { platform: 'win32', env, name: 'TinyApp', publisher: 'MendKit Tiny', installDir: oldDir });
     for (const p of res.places) say(`${p.wrote ? 'wrote' : 'read '} ${p.place}${p.named ? ' (its name)' : ''}${p.savable ? '' : ' (not savable)'}`);
@@ -191,15 +192,25 @@ async function windows(defs: string, change: boolean): Promise<void> {
     fs.mkdirSync(dir2);
     await etwStart(dir2, run);
     const enc = Buffer.from(`$ProgressPreference='SilentlyContinue';${WATCHDOG_SCRIPT}`, 'utf16le').toString('base64');
-    const dog = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc], { detached: true, stdio: 'ignore', env: { ...process.env, MK_WAIT: '3', MK_DIR: dir2 } });
+    // As MendKit starts it (detached, hidden), with its output kept in a file for this check.
+    const dogLog = path.join(tmp, `watchdog-${Date.now()}.txt`);
+    const fd = fs.openSync(dogLog, 'w');
+    const dog = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', enc], { windowsHide: true, detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, MK_WAIT: '3', MK_DIR: dir2 } });
+    dog.on('error', (e) => fail(`the watchdog could not start: ${e.message}`));
     dog.unref();
+    fs.closeSync(fd);
     let stopped = false;
     for (let i = 0; i < 30 && !stopped; i++) {
       await sleep(2000);
       stopped = (await run('logman.exe', ['query', 'MendKit-Learn', '-ets'])).code !== 0 && !fs.existsSync(dir2);
     }
-    must(stopped, 'the watchdog did not stop the trace and delete its folder');
-    if (stopped) say('stopped and deleted by itself');
+    if (!stopped) {
+      const q = await run('logman.exe', ['query', 'MendKit-Learn', '-ets']);
+      fail(`the watchdog did not stop the trace and delete its folder: session ${q.code === 0 ? 'still running' : 'stopped'}, folder ${fs.existsSync(dir2) ? `still there (${fs.readdirSync(dir2).join(', ')})` : 'gone'}; its output: ${fs.existsSync(dogLog) ? fs.readFileSync(dogLog, 'utf8').trim() || '(none)' : '(no file)'}`);
+      await run('logman.exe', etwStopArgs());
+      fs.rmSync(dir2, { recursive: true, force: true });
+    } else say('stopped and deleted by itself');
+    fs.rmSync(dogLog, { force: true });
 
     section('copy across: plan, refuse a program with a service, copy a tiny program into a scratch folder, test-start, undo');
     const uninst = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MendKitTinyApp';

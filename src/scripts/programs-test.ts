@@ -11,7 +11,7 @@ import { fromWinget, loadApps } from '../engine/apps';
 import {
   ChangeRecord, compatible, DEFAULT_EXCLUDE, expandTemplate, KNOWN_STORES, loadSettingsRules, locPaths, matchName, PathEnv, planCollection, readJournal, readRuleRegistry, recordProblems, resolveTemplate, restoreSettings, rewriteValue, ruleProblems, SANITIZERS, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, targetAllowed, targetFromTemplate, templateProblems, undoRecord,
 } from '../engine/appsettings';
-import { copyExtras, copyItems, copyKeyDeletable, CopyPlan, copyRecordProblems, copyRefusals, copyRegistryOps, copyTargets, placeFiles, planFrom, planNames, testVerdict, valuesOutsideCreated } from '../engine/copyacross';
+import { copyExtras, copyItems, copyKeyDeletable, copyParentAllowed, CopyPlan, copyRecordProblems, copyRefusals, copyRegistryOps, copyTargets, placeFiles, planFrom, planNames, testVerdict, valuesOutsideCreated } from '../engine/copyacross';
 import { changedFiles, dosPath, etwStartArgs, kernelKey, parseEtwLines, parseStrace, providersFile, ruleFromLearn, snapshot, straceArgs, summarizeLearn } from '../engine/learn';
 import { decodeKeyAt, describeOfficeKeys, licenseProblems, loadLicenses, matchLicense, parseOspp } from '../engine/licenses';
 import { runBackup, runRestore } from '../engine/backup';
@@ -115,10 +115,14 @@ function verdicts(data: ReturnType<typeof loadProgramData>, fixtures: string): v
     { name: 'NordVPN', path: '/Applications/NordVPN.app', bundle: 'com.nordvpn.macos', version: '8', store: false, extension: false },
     { name: 'SnapClean', path: '/Applications/SnapClean.app', bundle: 'com.x.snap', version: '1', store: false, extension: true },
     { name: 'VLC', path: '/Applications/VLC.app', bundle: 'org.videolan.vlc', version: '3.0.21', store: false, extension: false },
+    { name: 'Xcode', path: '/Applications/Xcode.app', bundle: 'com.apple.dt.Xcode', version: '26.6', store: false, extension: false },
+    { name: 'Microsoft Edge', path: '/Applications/Microsoft Edge.app', bundle: 'com.microsoft.edgemac', version: '158.0', store: false, extension: false },
+    { name: 'Calculator', path: '/System/Applications/Calculator.app', bundle: 'com.apple.calculator', version: '11.0', store: false, extension: false },
   ], casks: [{ name: 'firefox', version: '133.0' }], formulae: [] } };
   const mp = classifyMac(macInv, data);
   const mv = (n: string) => mp.find((x) => x.name === n)!;
   must(mv('Firefox').install?.how === 'exact' && mv('VLC').install?.how === 'table' && mv('Safari').verdict === 'skip' && mv('Pages').verdict === 'manual' && mv('NordVPN').verdict === 'manual' && mv('SnapClean').kind === 'driver', `Mac verdicts wrong: ${mp.map((p) => `${p.name}=${p.verdict}/${p.kind}`).join(', ')}`);
+  must(mv('Calculator').verdict === 'skip' && mv('Xcode').verdict === 'manual' && mv('Microsoft Edge').verdict === 'reinstall', `Apple apps outside macOS and Windows parts on a Mac judged wrong: ${['Calculator', 'Xcode', 'Microsoft Edge'].map((n) => `${n}=${mv(n).verdict}`).join(', ')}`);
   must(mv('VLC').rules.includes('vlc'), 'Mac apps must link to their settings rules');
   const toWin = classifyMac(macInv, data, { target: 'win32' });
   must(toWin.find((x) => x.name === 'Pages')?.install?.pkg === 'TheDocumentFoundation.LibreOffice', 'Mac to Windows: Pages must offer LibreOffice');
@@ -127,10 +131,15 @@ function verdicts(data: ReturnType<typeof loadProgramData>, fixtures: string): v
     { name: 'org.gimp.GIMP', title: 'GNU Image Manipulation Program', version: '2.10.38', via: 'flatpak' },
     { name: 'rhythmbox', title: 'Rhythmbox', version: '3.4', via: 'apt' },
     { name: 'spotify', title: 'spotify', version: '1.2', via: 'snap' },
+    { name: 'google-chrome-stable', title: 'Google Chrome', version: '158.0', via: 'apt' },
+    { name: 'microsoft-edge-stable', title: 'Microsoft Edge', version: '158.0', via: 'apt' },
+    { name: 'anydesk', title: 'AnyDesk', version: '6.3', via: 'apt' },
   ] } };
   const lp = classifyLinux(linInv, data, { targetManager: 'dnf' });
   must(lp.find((p) => p.name === 'VLC media player')?.install?.manager === 'dnf' && lp.find((p) => p.name === 'GNU Image Manipulation Program')?.install?.manager === 'flatpak', 'Linux to another distribution must use the new manager or Flatpak');
   must(lp.find((p) => p.name === 'spotify')?.install?.pkg === 'com.spotify.Client', 'a Snap MendKit knows must install its Flatpak');
+  const lv = (n: string) => lp.find((p) => p.name === n);
+  must(lv('Google Chrome')?.install?.pkg === 'com.google.Chrome' && lv('Microsoft Edge')?.install?.pkg === 'com.microsoft.Edge' && lv('AnyDesk')?.verdict === 'manual' && !lv('AnyDesk')?.install, `packages from a maker's own source must not be reinstalled by name: ${['Google Chrome', 'Microsoft Edge', 'AnyDesk'].map((n) => `${n}=${lv(n)?.verdict}/${lv(n)?.install?.pkg}`).join(', ')}`);
   const lw = classifyLinux(linInv, data, { target: 'win32' });
   must(lw.find((p) => p.name === 'Rhythmbox')?.replacement?.name === 'Music player', 'Linux to Windows: Rhythmbox must suggest a replacement');
   console.log(`programs: ${progs.length} sample Windows programs and Store apps sorted (reinstall, copy, manual, skip), plus Mac, Linux and between systems OK`);
@@ -138,6 +147,7 @@ function verdicts(data: ReturnType<typeof loadProgramData>, fixtures: string): v
 
 function appsAndWinget(defs: string, fixtures: string, data: ReturnType<typeof loadProgramData>): void {
   const apps = loadApps(defs);
+  must(storeTitle('Microsoft.MicrosoftEdge.Stable') === 'Edge (Stable)' && storeTitle('Microsoft.WindowsCalculator') === 'Windows Calculator' && storeTitle('Microsoft.Winget.Source') === 'Winget (Source)', 'Store package names must read as titles');
   must(apps.length >= 100, `the app table should cover well beyond 31 apps (has ${apps.length})`);
   const seen = new Map<string, string>();
   for (const a of apps) {
@@ -409,6 +419,7 @@ async function copyAcross(tmp: string): Promise<void> {
   // On this Linux test machine the copy's paths are not Windows paths, so only the key checks are looked at here.
   const keyProblems = (r: ChangeRecord) => copyRecordProblems(r, path.join(tmp, 'undo'), cenv).filter((x) => /key/.test(x));
   must(!keyProblems(rec).length, `a real copy record was refused: ${keyProblems(rec)}`);
+  must(copyParentAllowed('C:\\Program Files\\Tiny Co', 'C:\\Program Files\\Tiny Co\\TinyApp') && copyParentAllowed('D:\\Apps', 'D:\\Apps\\TinyApp') && !copyParentAllowed('C:\\Program Files', 'C:\\Program Files\\TinyApp') && !copyParentAllowed('C:\\Users', 'C:\\Users\\ann\\TinyApp') && !copyParentAllowed('C:\\', 'C:\\TinyApp') && !copyParentAllowed('C:\\Other', 'C:\\Program Files\\TinyApp'), 'only folders on the way to the program folder, below Windows\' own top folders, may be recorded as made by a copy');
   must(keyProblems({ ...rec, keys: ['HKLM\\SOFTWARE\\Other Vendor'] }).length && keyProblems({ ...rec, keys: ['HKLM\\SOFTWARE\\Microsoft'] }).length && copyRecordProblems({ ...rec, extras: [{ kind: 'firewall', name: 'Core Networking - DNS' }] }, path.join(tmp, 'undo'), cenv).some((x) => /firewall/.test(x)), 'a changed copy record must be refused');
   fs.writeFileSync(path.join(target, 'TinyApp.log'), 'written by the test-start');
   const u = await undoRecord(rec, reg, { write: () => undefined });

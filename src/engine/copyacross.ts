@@ -460,6 +460,18 @@ export function copyPathAllowed(p: string, env: PathEnv, folder: string): boolea
   return under(folder) || under(env.home) || under(env.programData) || under(env.public);
 }
 
+/**
+ * A folder a copy made on the way to the program's folder (C:\Program Files\Maker for C:\Program Files\Maker\App).
+ * Only folders the copy itself created are recorded, and an undo only removes them when they are empty; drive roots
+ * and Windows' own top folders are never accepted.
+ */
+export function copyParentAllowed(d: string, folder: string): boolean {
+  const low = path.win32.resolve(d).toLowerCase().replace(/\\+$/, '');
+  const f = path.win32.resolve(folder).toLowerCase();
+  if (!f.startsWith(low + '\\')) return false;
+  return !/^[a-z]:$/.test(low) && !/^[a-z]:\\(windows|program files|program files \(x86\)|programdata|users)$/.test(low) && !/^[a-z]:\\windows\\/.test(low);
+}
+
 const PROTECTED_VENDOR = /^(microsoft|classes|policies|wow6432node|clients|registeredapplications|intel|nvidia|amd|google|mozilla|apple inc\.|oracle|adobe|odbc|khronos)$/i;
 const PROTECTED_CLASS = /^(clsid|\*|directory|folder|drive|allfilesystemobjects|applications|interface|typelib|appid|wow6432node|local settings|systemfileassociations|mime|protocols|component categories|record|installer)$/i;
 
@@ -495,7 +507,7 @@ export function copyKeyDeletable(key: string): boolean {
  */
 export function copyRecordProblems(r: ChangeRecord, undoDir: string, env: PathEnv): string[] {
   const folder = r.folder ?? '';
-  const out = recordProblems({ ...r, kind: 'copy', keys: [] }, undoDir, env, (x) => copyPathAllowed(x, env, folder));
+  const out = recordProblems({ ...r, kind: 'copy', keys: [] }, undoDir, env, (x) => copyPathAllowed(x, env, folder), (x) => copyPathAllowed(x, env, folder) || copyParentAllowed(x, folder));
   if (!folder || /^[a-z]:\\(windows|program files( \(x86\))?|programdata|users)?\\?$/i.test(folder) || /^[a-z]:\\windows\\/i.test(folder)) out.push(`${folder || 'The program folder'} is not a folder a copy could have made`);
   const { names, makers } = planNames(r.title.replace(/ \(copied across\)$/, ''), r.publisher ?? '');
   for (const k of r.keys ?? []) {

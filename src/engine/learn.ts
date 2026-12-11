@@ -52,8 +52,14 @@ export const etwStopArgs = (): string[] => ['stop', LEARN_SESSION, '-ets'];
 export const WATCHDOG_SCRIPT = String.raw`
 Start-Sleep -Seconds ([int]$env:MK_WAIT)
 & logman.exe stop MendKit-Learn -ets 2>&1 | Out-Null
-Start-Sleep -Seconds 5
-if ($env:MK_DIR -and (Split-Path -Leaf $env:MK_DIR) -like 'learn-*') { Remove-Item -LiteralPath $env:MK_DIR -Recurse -Force -ErrorAction SilentlyContinue }
+'stopped: ' + $LASTEXITCODE
+if ($env:MK_DIR -and (Split-Path -Leaf $env:MK_DIR) -like 'learn-*') {
+  for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $env:MK_DIR); $i++) {
+    Start-Sleep -Seconds 2
+    try { Remove-Item -LiteralPath $env:MK_DIR -Recurse -Force -ErrorAction Stop } catch { 'not deleted yet: ' + $_.Exception.Message }
+  }
+}
+'done'
 `;
 
 /**

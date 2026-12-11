@@ -542,6 +542,14 @@
     "winget": "Microsoft.WindowsTerminal"
   },
   {
+    "id": "powershell",
+    "name": "PowerShell 7",
+    "winget": "Microsoft.PowerShell",
+    "arp": [
+      "^PowerShell 7"
+    ]
+  },
+  {
     "id": "putty",
     "name": "PuTTY",
     "winget": "PuTTY.PuTTY",
@@ -879,7 +887,6 @@
     "id": "darktable",
     "name": "darktable",
     "winget": "darktable.darktable",
-    "brew": "cask:darktable",
     "macApp": "darktable.app",
     "apt": "darktable",
     "dnf": "darktable",
@@ -909,7 +916,6 @@
     "id": "digikam",
     "name": "digiKam",
     "winget": "KDE.digiKam",
-    "brew": "cask:digikam",
     "apt": "digikam",
     "dnf": "digikam",
     "pacman": "digikam",
@@ -953,7 +959,6 @@
     "id": "openscad",
     "name": "OpenSCAD",
     "winget": "OpenSCAD.OpenSCAD",
-    "brew": "cask:openscad",
     "macApp": "OpenSCAD.app",
     "apt": "openscad",
     "dnf": "openscad",
@@ -1001,7 +1006,6 @@
     "id": "librecad",
     "name": "LibreCAD",
     "winget": "LibreCAD.LibreCAD",
-    "brew": "cask:librecad",
     "macApp": "LibreCAD.app",
     "apt": "librecad",
     "dnf": "librecad",
@@ -1214,7 +1218,6 @@
     "id": "flameshot",
     "name": "Flameshot",
     "winget": "Flameshot.Flameshot",
-    "brew": "cask:flameshot",
     "macApp": "flameshot.app",
     "apt": "flameshot",
     "dnf": "flameshot",

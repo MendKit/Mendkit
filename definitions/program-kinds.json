@@ -22,7 +22,8 @@
   {
    "id": "windows-part",
    "verdict": "skip",
-   "names": ["^Microsoft Edge$", "^Microsoft OneDrive$", "^Microsoft Update Health", "^Windows Feature Experience Pack", "^Microsoft (Clipchamp|Teams \\(work or school\\)|To Do|Sticky Notes|Photos|Paint|Snipping Tool|Store|Calculator)$", "^Windows (Terminal|Notepad|Media Player|Security)$", "^PowerShell 7", "^Microsoft PowerShell$", "^Windows PowerShell", "^Microsoft Windows Desktop Runtime", "^Remote Desktop Connection$"],
+   "on": ["win32"],
+   "names": ["^Microsoft Edge$", "^Microsoft OneDrive$", "^Microsoft Update Health", "^Windows Feature Experience Pack", "^Microsoft (Clipchamp|Teams \\(work or school\\)|To Do|Sticky Notes|Photos|Paint|Snipping Tool|Store|Calculator)$", "^Windows (Terminal|Notepad|Media Player|Security)$", "^Windows PowerShell", "^Microsoft Windows Desktop Runtime", "^Remote Desktop Connection$"],
    "why": "Part of Windows, already on the new computer. Its settings move separately where MendKit has a rule for them."
   },
   {
