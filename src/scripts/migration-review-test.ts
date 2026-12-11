@@ -485,8 +485,27 @@ export async function migrationReviewTests(root: string): Promise<void> {
   }
 }
 
+/**
+ * The tests that depend on the file system and nothing else, for the Windows and Mac CI jobs (NTFS and APFS:
+ * letter case, Unicode forms, hard links): the transfer, the top-up, names in flight, item ids, accounts and paths,
+ * copy across.
+ */
+export async function migrationReviewPortable(): Promise<void> {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-review-'));
+  try {
+    await topUpDeletedHere(tmp);
+    await lengthChecked(tmp);
+    await settleRace(tmp);
+    await oddItemIds(tmp);
+    accountsAndPaths();
+    await copyAcrossFixes(tmp);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 if (require.main === module) {
-  migrationReviewTests(path.join(__dirname, '..', '..')).catch((err) => {
+  (process.argv.includes('--portable') ? migrationReviewPortable() : migrationReviewTests(path.join(__dirname, '..', '..'))).catch((err) => {
     console.error(err);
     process.exit(1);
   });
