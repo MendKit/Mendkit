@@ -42,7 +42,7 @@ export async function guardHeavy(job: string, diskIds: (string | null)[]): Promi
 export async function guardCommands(defs: Pick<CommandDef, 'exec' | 'args'>[]): Promise<void> {
   const job = defs.map((d) => heavyOnDrive(d)).find(Boolean);
   if (!job) return;
-  await guardHeavy(job, [await systemDiskId(scriptsDir()).catch(() => null)]);
+  await guardHeavy(job, [await systemDiskId(scriptsDir(), 60 * 1000).catch(() => null)]);
 }
 
 /** For a job on a folder or drive letter: the drive that holds it. */

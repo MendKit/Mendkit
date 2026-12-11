@@ -212,7 +212,17 @@ export function registerWinUsb(ctx: { engine: Engine; getWin: () => BrowserWindo
       const d = await diskOfPath(p).catch(() => null);
       if (d) keep.add(d);
     }
-    const list = disks.filter((d) => d.removable && !d.system && !keep.has(d.id) && d.size >= 7.5e9 && d.size <= 2.2e12);
+    // A drive that holds a Windows installation, people's folders or a MendKit backup is never an install stick.
+    const holdsData = (d: DiskFacts) => d.parts.some((p) => {
+      const root = process.platform === 'win32' ? (p.mount ? `${p.mount}\\` : '') : p.mount;
+      if (!root) return false;
+      try {
+        return fs.existsSync(path.join(root, 'Windows', 'System32')) || fs.existsSync(path.join(root, 'Users')) || fs.existsSync(path.join(root, 'home')) || fs.readdirSync(root).some((n) => /^MendKit-Backup/i.test(n));
+      } catch {
+        return false;
+      }
+    });
+    const list = disks.filter((d) => d.removable && !d.system && !keep.has(d.id) && d.size >= 7.5e9 && d.size <= 2.2e12 && !holdsData(d));
     shown = new Map(list.map((d) => [d.id, diskFingerprint(d)]));
     return list;
   };

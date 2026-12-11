@@ -56,7 +56,7 @@ export async function readHealth(scripts: string, force = false): Promise<DiskHe
   if (!force && healthCache && Date.now() - healthCache.at < 10 * 60 * 1000) return healthCache.list;
   let list: DiskHealth[] = [];
   if (process.platform === 'win32') {
-    list = fromWindowsDisks((await windowsDisksJson(scripts)).trim());
+    list = fromWindowsDisks((await windowsDisksJson(scripts, force ? 0 : 60 * 1000)).trim());
   } else {
     const smartctl = onPathPosix('smartctl');
     const root = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -77,17 +77,26 @@ export async function readHealth(scripts: string, force = false): Promise<DiskHe
 
 export function forgetHealth(): void {
   healthCache = null;
+  winDisks = null;
 }
 
-async function windowsDisksJson(scripts: string): Promise<string> {
+let winDisks: { at: number; text: string } | null = null;
+/**
+ * The Windows disk script's output. Only the failing-drive guard accepts a reading up to a minute old; every list
+ * the screens show, and every check before writing to a drive, reads the disks afresh.
+ */
+async function windowsDisksJson(scripts: string, maxAgeMs = 0): Promise<string> {
   if (process.env.MENDKIT_TEST_WIN_DISKS) return process.env.MENDKIT_TEST_WIN_DISKS;
-  return (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(scripts, 'windows-disks.ps1')], 90000)).out;
+  if (maxAgeMs > 0 && winDisks && Date.now() - winDisks.at < maxAgeMs) return winDisks.text;
+  const text = (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(scripts, 'windows-disks.ps1')], 90000)).out;
+  winDisks = { at: Date.now(), text };
+  return text;
 }
 
 /** Every physical drive, with its partitions and health. */
-export async function listDisks(scripts: string): Promise<DiskFacts[]> {
+export async function listDisks(scripts: string, maxAgeMs = 0): Promise<DiskFacts[]> {
   if (process.platform === 'win32') {
-    const text = (await windowsDisksJson(scripts)).trim();
+    const text = (await windowsDisksJson(scripts, maxAgeMs)).trim();
     const health = fromWindowsDisks(text);
     healthCache = { at: Date.now(), list: health };
     return windowsDisks(text, health);
@@ -143,10 +152,10 @@ export async function linuxDiskOf(dev: string): Promise<string> {
   return disk ?? linuxParentDisk(dev);
 }
 
-/** The drive the system runs from. */
-export async function systemDiskId(scripts: string): Promise<string | null> {
+/** The drive the system runs from. maxAgeMs: how old a Windows reading may be (the failing-drive guard only). */
+export async function systemDiskId(scripts: string, maxAgeMs = 0): Promise<string | null> {
   if (process.platform === 'win32') {
-    const d = (await listDisks(scripts)).find((x) => x.system);
+    const d = (await listDisks(scripts, maxAgeMs)).find((x) => x.system);
     return d ? d.id : null;
   }
   return diskOfPath('/');
