@@ -444,7 +444,7 @@ export async function readOldHive(file: string, keys: string[], opts: { workDir:
   try {
     copy = copyHive(file, dir);
   } catch (err) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    dropDir(dir);
     return { dump: null, unloaded: true, problem: `The registry file on the old drive could not be read (${(err as NodeJS.ErrnoException).code ?? (err as Error).message}).` };
   }
   try {
@@ -483,7 +483,16 @@ export async function readOldHive(file: string, keys: string[], opts: { workDir:
     return { dump, unloaded, ...(unloaded ? {} : { problem: 'Windows did not let go of the copy of the old registry. MendKit unloads it the next time it starts; the old drive itself was not changed.' }), ...(!dump ? { problem: 'The old computer\'s registry could not be read. Files still copy; the settings listed in it (printers, mapped drives, Outlook accounts) do not.' } : {}) };
   } finally {
     // The copy is MendKit's own; a copy still loaded cannot be deleted and is left for the next start.
+    dropDir(dir);
+  }
+}
+
+/** Removes MendKit's own hive copy folder. Windows refuses while the copy is still loaded: then it stays, and the answer (with its note) still comes back. */
+function dropDir(dir: string): void {
+  try {
     fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* still loaded: unloaded and removed at the next start */
   }
 }
 

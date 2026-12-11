@@ -235,6 +235,14 @@ async function endLearn(keepTrace: boolean): Promise<void> {
   if (!s) return;
   if (s.timer) clearTimeout(s.timer);
   if (s.kind === 'etw') stopEtwNow();
+  // strace stops tracing and lets the program go on its own (Stop also closes the program, see learn-stop).
+  if (s.kind === 'strace' && s.child?.pid) {
+    try {
+      process.kill(s.child.pid, 'SIGTERM');
+    } catch {
+      /* already ended */
+    }
+  }
   try {
     s.watcher?.kill();
   } catch {

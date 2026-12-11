@@ -32,7 +32,11 @@ export interface AccountPlan {
 export const USER_FOLDERS = new Set(['desktop', 'documents', 'pictures', 'music', 'videos', 'downloads']);
 
 const winName = (s: string) => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(0, 60) || 'Old account';
-const normHome = (h: string) => h.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+/** A home folder as a key: Windows names ignore letter case; a Mac's or Linux computer's may not ("ann" and "Ann" are two people there). */
+const normHome = (h: string, platform?: Platform) => {
+  const k = h.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  return platform === 'win32' ? k.toLowerCase() : k;
+};
 
 /**
  * Works out where each old account's things go. One old account into one new account: straight into its
@@ -41,29 +45,39 @@ const normHome = (h: string) => h.replace(/[\\/]+$/, '').replace(/\\/g, '/').toL
  * (one browser profile per account), with a note saying so.
  */
 export function planAccounts(maps: AccountMapping[]): AccountPlan[] {
+  const fromKey = (m: AccountMapping) => normHome(m.from.home, m.from.platform);
+  const toKey = (m: AccountMapping) => normHome(m.to.home, m.to.platform);
   const byTarget = new Map<string, AccountMapping[]>();
   for (const m of maps) {
-    const k = normHome(m.to.home);
+    const k = toKey(m);
     byTarget.set(k, [...(byTarget.get(k) ?? []), m]);
   }
   const seenFrom = new Set<string>();
+  // "From <name>" folders already given out in each new account, compared the way any drive compares names
+  // (letter case ignored), so two people's files never share one: "ann" and "Ann", or "a:b" and "a_b".
+  const used = new Map<string, Set<string>>();
   const out: AccountPlan[] = [];
   for (const m of maps) {
-    const fk = normHome(m.from.home);
+    const fk = fromKey(m);
     if (seenFrom.has(fk)) continue; // the same old account mapped twice: the first mapping wins
     seenFrom.add(fk);
-    const group = byTarget.get(normHome(m.to.home))!.filter((g, i, a) => a.findIndex((x) => normHome(x.from.home) === normHome(g.from.home)) === i);
+    const group = byTarget.get(toKey(m))!.filter((g, i, a) => a.findIndex((x) => fromKey(x) === fromKey(g)) === i);
     if (group.length === 1) {
       out.push({ from: m.from, to: m.to, subfolder: null, settings: true });
       continue;
     }
-    const first = normHome(group[0].from.home) === fk;
+    const first = fromKey(group[0]) === fk;
+    const taken = used.get(toKey(m)) ?? new Set<string>();
+    used.set(toKey(m), taken);
+    let sub = `From ${winName(m.from.name)}`;
+    for (let n = 2; taken.has(sub.toLowerCase()); n++) sub = `From ${winName(m.from.name)} (${n})`;
+    taken.add(sub.toLowerCase());
     out.push({
       from: m.from,
       to: m.to,
-      subfolder: `From ${winName(m.from.name)}`,
+      subfolder: sub,
       settings: first,
-      note: first ? `${group.length} old accounts go into ${m.to.name}: each one's files are kept in a "From <name>" folder, and the app settings come from ${m.from.name}.` : `${m.from.name}'s files go into "From ${winName(m.from.name)}" folders in ${m.to.name}'s account. ${m.from.name}'s app settings (browser profile and the rest) are left out, because ${m.to.name} already takes ${group[0].from.name}'s.`,
+      note: first ? `${group.length} old accounts go into ${m.to.name}: each one's files are kept in a "From <name>" folder, and the app settings come from ${m.from.name}.` : `${m.from.name}'s files go into "${sub}" folders in ${m.to.name}'s account. ${m.from.name}'s app settings (browser profile and the rest) are left out, because ${m.to.name} already takes ${group[0].from.name}'s.`,
     });
   }
   return out;
@@ -101,26 +115,32 @@ export function rewritePaths(text: string, fromHome: string, toHome: string, pla
   if (!from || !to || from === to) return { text, count: 0 };
   // What may follow the folder's name: a separator, a quote, the end of the value. Never a letter, digit, ".", "-" or "_".
   const after = '(?=[\\\\/"\'<>\\s;,|)\\]}&]|$)';
-  const forms: [string, string][] = [];
+  // In the escaped form a separator is two backslashes: "C:\\Users\\Ann\u00e9" is the folder Anné, not Ann.
+  const afterEscaped = '(?=\\\\\\\\|\\\\"|[/"\'<>\\s;,|)\\]}&]|$)';
+  const forms: [string, string, string][] = [];
   if (win) {
     const fb = from.replace(/\//g, '\\');
     const tb = to.replace(/\//g, '\\');
-    forms.push([fb.replace(/\\/g, '\\\\'), tb.replace(/\\/g, '\\\\')]); // escaped: C:\\Users\\Ann
-    forms.push([fb, tb]); // C:\Users\Ann
-    forms.push([fb.replace(/\\/g, '/'), tb.replace(/\\/g, '/')]); // C:/Users/Ann and file:///C:/Users/Ann
+    forms.push([fb.replace(/\\/g, '\\\\'), tb.replace(/\\/g, '\\\\'), afterEscaped]); // escaped: C:\\Users\\Ann
+    forms.push([fb, tb, after]); // C:\Users\Ann
+    forms.push([fb.replace(/\\/g, '/'), tb.replace(/\\/g, '/'), after]); // C:/Users/Ann and file:///C:/Users/Ann
     const enc = (p: string) => p.replace(/\\/g, '/').split('/').map((s) => encodeURIComponent(s).replace(/%3A/gi, ':')).join('/');
-    if (enc(fb) !== fb.replace(/\\/g, '/')) forms.push([enc(fb), enc(tb)]);
+    if (enc(fb) !== fb.replace(/\\/g, '/')) forms.push([enc(fb), enc(tb), after]);
   } else {
-    forms.push([from, to]);
+    forms.push([from, to, after]);
     const enc = (p: string) => p.split('/').map(encodeURIComponent).join('/');
-    if (enc(from) !== from) forms.push([enc(from), enc(to)]);
+    if (enc(from) !== from) forms.push([enc(from), enc(to), after]);
   }
+  // What may come before the folder's name. Windows: anything but a letter, digit, "_" or "." (a drive letter
+  // cannot follow a folder name, D:\Backup\C:\Users\Ann is not Ann's folder). Mac and Linux: only the start of a
+  // value (a quote, "=", a bracket, a space, the start of the text) or "file://", so /mnt/Sauvegardé/home/ann,
+  // /srv/-/home/ann and nas:/home/ann (another computer's folder) are left alone.
+  const before = win ? '(?<![A-Za-z0-9_.])' : '(?<=^|[\\s"\'=,;(\\[{<>|]|file://)';
   let count = 0;
   let out = text;
   // Longest form first, so the escaped form is not half-replaced by the plain one.
-  for (const [f, t] of forms.sort((a, b) => b[0].length - a[0].length)) {
-    // Not preceded by a letter or digit either (D:\Backup\C:\Users\Ann is not Ann's folder).
-    const re = new RegExp(`(?<![A-Za-z0-9_.])${reEsc(f)}${after}`, win ? 'gi' : 'g');
+  for (const [f, t, a] of forms.sort((x, y) => y[0].length - x[0].length)) {
+    const re = new RegExp(`${before}${reEsc(f)}${a}`, win ? 'gi' : 'gm');
     out = out.replace(re, () => {
       count++;
       return t;

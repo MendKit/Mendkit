@@ -39,6 +39,20 @@ export const KNOWN_STORES: Record<Platform, string[]> = {
   linux: ['~/.local/share/keyrings', '~/.ssh', '~/.gnupg', '~/.config/google-chrome', '~/.mozilla/firefox', '~/.password-store'],
 };
 
+/**
+ * Places that start programs by themselves (at sign-in, with every shell, through Explorer or COM) and policy
+ * keys. No rule may restore into one: a rule file shared by someone else, or a rule that arrived from another
+ * computer, must not be able to plant something that runs on the new computer. Checked for MendKit's own rules,
+ * the technician's, imported ones and those that come with a move.
+ */
+export const AUTOSTART_KEY = /\\(Classes|Policies)(\\|$)|\\Microsoft\\Windows\\CurrentVersion\\(Run|RunOnce|RunOnceEx|RunServices|RunServicesOnce|Policies|ShellServiceObjectDelayLoad|Explorer\\(StartupApproved|Shell Folders|User Shell Folders|ShellExecuteHooks|Browser Helper Objects))(\\|$)|\\Microsoft\\Windows NT\\CurrentVersion\\(Winlogon|Image File Execution Options|Windows|SilentProcessExit|AppCompatFlags)(\\|$)|\\Microsoft\\(Command Processor|Active Setup)(\\|$)/i;
+const SHELL_START = '\\.(bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin|xprofile|xinitrc|xsessionrc|pam_environment)';
+export const AUTOSTART_PATH: Record<Platform, RegExp> = {
+  win32: /\\Start Menu\\Programs\\Startup(\\|$)/i,
+  darwin: new RegExp(`^~/(Library/(LaunchAgents|LaunchDaemons|StartupItems)|${SHELL_START}|\\.config/fish)(/|$)`),
+  linux: new RegExp(`^~/(\\.config/(autostart|systemd|environment\\.d|fish)|${SHELL_START})(/|$)`),
+};
+
 /** Caches, logs and lock files: left out of every settings folder. */
 export const DEFAULT_EXCLUDE = ['Cache', 'Caches', 'cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'DawnCache', 'GrShaderCache', 'Crashpad', 'CrashDumps', 'crashes', 'Crash Reports', 'logs', 'Logs', '*.log', '*.lock', 'lock', '.lock', 'parent.lock', 'lockfile', '*.tmp', 'Temp', 'tmp', 'thumbnails', 'Thumbnails', '*.dmp'];
 
@@ -161,6 +175,7 @@ export function ruleProblems(r: SettingsRule): string[] {
     else if (!/^(HKCU\\Software\\|HKLM\\SOFTWARE\\)/i.test(k)) out.push(`${at}, ${g.id}: settings keys must be under HKCU\\Software or HKLM\\SOFTWARE`);
     else if (/^(HKCU\\Software|HKLM\\SOFTWARE)(\\(WOW6432Node|Microsoft|Classes|Policies))?$/i.test(k)) out.push(`${at}, ${g.id}: "${g.key}" is too wide; name the program's own key`);
     if (k && k.split('\\').some((s) => SECRET_KEY.test(s))) out.push(`${at}, ${g.id}: "${g.key}" looks like a password or licence store`);
+    if (k && AUTOSTART_KEY.test(k)) out.push(`${at}, ${g.id}: "${g.key}" is a place that starts programs by itself or holds policies`);
     for (const s of [...(g.skipKeys ?? []), ...(g.skipValues ?? [])]) {
       try {
         new RegExp(s, 'i');
@@ -187,7 +202,10 @@ export function templateProblems(t: string, p: Platform): string[] {
   }
   const segs = t.split(/[\\/]/);
   if (segs.some((s) => s === '..' || s === '.')) out.push(`"${t}" must not contain . or ..`);
-  if (segs.length < 2 || (segs.length === 2 && segs[1] === '*')) out.push(`"${t}" is too wide; name the program's own folder`);
+  // A pattern in place of the program's own folder (%APPDATA%\*, ~/.config/*) would take every program's settings.
+  const wideAt = p === 'win32' ? 1 : segs[1] === '.local' && segs[2] === 'share' ? 3 : segs[1] === 'Library' && /^(Application Support|Preferences|Containers|Group Containers)$/.test(segs[2] ?? '') ? 3 : segs[1] === '.config' || segs[1] === 'Library' ? 2 : 1;
+  if (segs.length < 2 || (segs.length === 2 && segs[1] === '*') || (segs[wideAt] ?? '').includes('*')) out.push(`"${t}" is too wide; name the program's own folder`);
+  if (AUTOSTART_PATH[p].test(t)) out.push(`"${t}" is a place that starts programs by itself`);
   if (segs.slice(1).some((s) => SECRET_FILE.test(s) && !s.includes('*'))) out.push(`"${t}" looks like a password, key or sign-in store`);
   const low = t.toLowerCase().replace(/\//g, '\\');
   for (const store of KNOWN_STORES[p]) {
@@ -418,6 +436,18 @@ export const SANITIZERS: Record<string, (text: string) => string> = {
         return !m || !SECRET_VALUE.test(m[1]);
       })
       .join(''),
+  /**
+   * XML settings files (Kodi's guisettings.xml, advancedsettings.xml, sources.xml): the text of every element whose
+   * name, or whose id, name or key attribute, looks like a password or token is emptied (<pass>x</pass>,
+   * <setting id="services.webserverpassword">x</setting>), such attributes are emptied (password="x"), and a
+   * user name and password written into an address (smb://ann:secret@nas/Movies) are taken out of it.
+   */
+  'xml-secrets': (t) =>
+    t
+      .replace(/(<([A-Za-z_][\w:.-]*)\b[^>]*?\b(?:id|name|key)\s*=\s*"([^"]*)"[^>]*>)([^<]*)(<\/\2>)/g, (m, open: string, _tag: string, attr: string, _v: string, close: string) => (SECRET_VALUE.test(attr) ? `${open}${close}` : m))
+      .replace(/(<([A-Za-z_][\w:.-]*)\b[^>]*>)([^<]*)(<\/\2>)/g, (m, open: string, tag: string, _v: string, close: string) => (SECRET_VALUE.test(tag) ? `${open}${close}` : m))
+      .replace(/(\s([A-Za-z_][\w:.-]*)\s*=\s*)"([^"]*)"/g, (m, pre: string, name: string) => (SECRET_VALUE.test(name) ? `${pre}""` : m))
+      .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@<>"']*:[^\s/@<>"']*@/gi, '$1'),
   /** JSON files: every property whose name looks like a password, token or licence code is removed. */
   'json-secrets': (t) => {
     const clean = (v: unknown): unknown => {

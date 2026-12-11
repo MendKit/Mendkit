@@ -265,7 +265,8 @@ export function defaultAppCommand(mime: string, id: string): CommandDef {
 /** Windows: registers fonts that arrived in this account's fonts folder (HKCU), only names not already there. */
 export function windowsFontsCommand(fonts: FontInfo[], dir: string): CommandDef {
   // Each pair is added with a leading comma, so one font is not flattened into two strings.
-  const lines = fonts.map((f) => `$fonts += ,@(${psq(f.name)}, ${psq(path.win32.join(dir, f.file))})`);
+  // Only a file name from the bundle, joined to this account's fonts folder: never a path elsewhere.
+  const lines = fonts.map((f) => `$fonts += ,@(${psq(f.name)}, ${psq(path.win32.join(dir, path.win32.basename(String(f.file))))})`);
   const script = [
     "$ErrorActionPreference = 'Continue'",
     "$k = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'",
@@ -312,7 +313,13 @@ const winFonts = (b: SettingsBundle, fresh: FontInfo[]): FontInfo[] => (b.platfo
 export function applyPlan(b: SettingsBundle, here: HereNow, opts: { settingsDir: string; fontsDir?: string; dockBackup?: string; picturesDir?: string }): ApplyEntry[] {
   const out: ApplyEntry[] = [];
   const t = here.platform;
-  const inDir = (rel: string) => path.join(opts.settingsDir, ...rel.split('/'));
+  // A file named in the bundle, inside the settings folder that came with it. The bundle is data from another
+  // computer or a drive: a name that leads out of that folder ("../../x") is treated as missing.
+  const root = path.resolve(opts.settingsDir);
+  const inDir = (rel: string): string | null => {
+    const p = path.resolve(root, ...String(rel ?? '').split(/[\\/]/));
+    return p.startsWith(root + path.sep) ? p : null;
+  };
   // Wi-Fi
   const haveWifi = new Set(here.wifi.map((n) => n.toLowerCase()));
   b.wifi.forEach((w, i) => {
@@ -339,10 +346,10 @@ export function applyPlan(b: SettingsBundle, here: HereNow, opts: { settingsDir:
     out.push(e);
   });
   // Printers
-  const printbrm = t === 'win32' && b.platform === 'win32' && !!b.printbrm && (!b.arch || !here.arch || b.arch === here.arch);
+  const printbrm = t === 'win32' && b.platform === 'win32' && !!b.printbrm && !!inDir(b.printbrm) && (!b.arch || !here.arch || b.arch === here.arch);
   const plans = printerPlans(b.printers, t, { have: here.printers, drivers: here.printerDrivers, printbrm });
   if (printbrm && plans.some((p) => p.how === 'printbrm')) {
-    out.push({ id: 'printers-printbrm', section: 'printers', name: `Printers from the old computer (${plans.filter((p) => p.how === 'printbrm').length})`, verdict: 'move', detail: `Put back with their drivers and ports by Windows' own printer migration: ${plans.filter((p) => p.how === 'printbrm').map((p) => p.printer.name).join(', ')}. A printer already here keeps its own settings.`, safety: APPLY_SAFETY.printers, command: printbrmRestoreCommand(inDir(b.printbrm!)) });
+    out.push({ id: 'printers-printbrm', section: 'printers', name: `Printers from the old computer (${plans.filter((p) => p.how === 'printbrm').length})`, verdict: 'move', detail: `Put back with their drivers and ports by Windows' own printer migration: ${plans.filter((p) => p.how === 'printbrm').map((p) => p.printer.name).join(', ')}. A printer already here keeps its own settings.`, safety: APPLY_SAFETY.printers, command: printbrmRestoreCommand(inDir(b.printbrm!)!) });
   }
   plans.forEach((p, i) => {
     if (p.how === 'printbrm') return;
@@ -384,11 +391,12 @@ export function applyPlan(b: SettingsBundle, here: HereNow, opts: { settingsDir:
   });
   // Desktop
   const wp = b.desktop.wallpaper;
-  if (wp) {
+  const wpFile = wp ? inDir(wp.file) : null;
+  if (wp && wpFile) {
     const linuxOk = t !== 'linux' || here.linuxDesktop === 'gnome' || here.linuxDesktop === 'cinnamon';
     out.push(linuxOk
-      ? { id: 'wallpaper', section: 'desktop', name: 'Wallpaper', verdict: 'move', detail: `The picture "${wp.name}" is copied into Pictures, Wallpaper from old computer, and set as the wallpaper.`, safety: APPLY_SAFETY.wallpaper, action: { kind: 'wallpaper', file: inDir(wp.file) } }
-      : { id: 'wallpaper', section: 'desktop', name: 'Wallpaper', verdict: 'manual', detail: 'The picture is copied into Pictures, Wallpaper from old computer. This desktop sets wallpapers from its own settings.', action: { kind: 'wallpaper', file: inDir(wp.file) }, after: 'Right-click the desktop, choose the wallpaper setting and pick the picture from Pictures, Wallpaper from old computer.' });
+      ? { id: 'wallpaper', section: 'desktop', name: 'Wallpaper', verdict: 'move', detail: `The picture "${wp.name}" is copied into Pictures, Wallpaper from old computer, and set as the wallpaper.`, safety: APPLY_SAFETY.wallpaper, action: { kind: 'wallpaper', file: wpFile } }
+      : { id: 'wallpaper', section: 'desktop', name: 'Wallpaper', verdict: 'manual', detail: 'The picture is copied into Pictures, Wallpaper from old computer. This desktop sets wallpapers from its own settings.', action: { kind: 'wallpaper', file: wpFile }, after: 'Right-click the desktop, choose the wallpaper setting and pick the picture from Pictures, Wallpaper from old computer.' });
   }
   if (t === 'darwin' && b.platform === 'darwin' && b.desktop.dockApps?.length && opts.dockBackup) {
     const haveApps = new Set((here.macApps ?? []).map((a) => a.replace(/\/$/, '').toLowerCase()));
@@ -435,12 +443,13 @@ export function applyPlan(b: SettingsBundle, here: HereNow, opts: { settingsDir:
     const name = `Certificate: ${c.subject}`;
     if (haveCerts.has(c.thumb.toUpperCase())) return out.push({ id, section: 'certs', name, verdict: 'skip', detail: 'This certificate is already here.' });
     if (new Date(c.expires).getTime() < Date.now()) return out.push({ id, section: 'certs', name, verdict: 'skip', detail: `This certificate ran out on ${c.expires.slice(0, 10)}, so it is not added.` });
-    if (!c.file) return out.push({ id, section: 'certs', name, verdict: 'manual', detail: c.hasKey && !c.exportable ? 'Its private key was marked "not exportable" when it was installed, so the system will not hand it over.' : 'It could not be read on the old computer.', after: `Ask ${c.issuer} for the certificate again, or export it on the old computer from the certificate manager.` });
+    const certFile = c.file ? inDir(c.file) : null;
+    if (!certFile) return out.push({ id, section: 'certs', name, verdict: 'manual', detail: c.hasKey && !c.exportable ? 'Its private key was marked "not exportable" when it was installed, so the system will not hand it over.' : 'It could not be read on the old computer.', after: `Ask ${c.issuer} for the certificate again, or export it on the old computer from the certificate manager.` });
     if (c.withKey) {
       if (t === 'darwin') return out.push({ id, section: 'certs', name, verdict: 'manual', detail: 'The certificate and its private key arrive as a .pfx file protected by the password chosen on the old computer.', after: 'Double-click the .pfx file in Documents, Certificates from old computer. Keychain Access opens and asks for that password.' });
-      return out.push({ id, section: 'certs', name, verdict: 'move', detail: 'Added with its private key, using the password chosen on the old computer.', safety: APPLY_SAFETY.certs, action: { kind: 'pfx-import', cert: { ...c, file: inDir(c.file) } }, undo: { kind: 'cert', platform: t, thumb: c.thumb } });
+      return out.push({ id, section: 'certs', name, verdict: 'move', detail: 'Added with its private key, using the password chosen on the old computer.', safety: APPLY_SAFETY.certs, action: { kind: 'pfx-import', cert: { ...c, file: certFile } }, undo: { kind: 'cert', platform: t, thumb: c.thumb } });
     }
-    const command = certImportCommand(t, c, inDir(c.file));
+    const command = certImportCommand(t, c, certFile);
     if (!command) return out.push({ id, section: 'certs', name, verdict: 'manual', detail: 'This certificate cannot be added automatically.', after: 'Import it from Documents, Certificates from old computer.' });
     out.push({ id, section: 'certs', name, verdict: 'move', detail: 'Added without a private key (the key stays on the old computer).', safety: APPLY_SAFETY.certs, command, undo: { kind: 'cert', platform: t, thumb: c.thumb } });
   });

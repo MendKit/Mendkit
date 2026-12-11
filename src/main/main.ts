@@ -490,7 +490,7 @@ function registerIpc(): void {
     }
     if (m.topUp) {
       steps.push(step('topup', 'Top up', 'info', core.topUpWords(m.topUp)));
-      lines.push('', 'Top up:', ...m.topUp.added.map((f) => `  NEW      ${f}`), ...m.topUp.updated.map((f) => `  UPDATED  ${f}`), ...m.topUp.keptBoth.map((f) => `  BESIDE   ${f} (changed on both computers)`), `  ${m.topUp.unchanged} unchanged`);
+      lines.push('', 'Top up:', ...m.topUp.added.map((f) => `  NEW      ${f}`), ...m.topUp.updated.map((f) => `  UPDATED  ${f}`), ...m.topUp.keptBoth.map((f) => `  BESIDE   ${f} (changed on both computers)`), ...(m.topUp.deletedHere ?? []).map((f) => `  LEFT OUT ${f} (deleted on this computer, not brought back)`), `  ${m.topUp.unchanged} unchanged`);
     }
     if (m.skippedItems?.length) steps.push(step('left-out', 'Left out', 'attention', `${m.skippedItems.map((x) => x.label).join(', ')}: ${m.skippedItems[0].reason}`));
     if (m.speed && m.role !== 'destination') steps.push(step('speed', 'Speed', 'info', `${Math.max(1, Math.round(m.speed / 1e6))} MB/s${m.parallel && m.parallel > 1 ? `, ${m.parallel} files at a time` : ''}.`));

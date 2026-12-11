@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { AppDef, loadApps } from './apps';
 import { cells } from './appupdates';
-import { CollectUnit, compatible, expandTemplate, FileLoc, linuxVariant, loadSettingsRules, locPaths, matchName, PathEnv, pathEnvFrom, planCollection, readRuleRegistry, RestoreUnit, sanitizeCopy, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, targetAllowed, targetFromTemplate } from './appsettings';
+import { CollectUnit, compatible, expandTemplate, FileLoc, linuxVariant, loadSettingsRules, locPaths, matchName, PathEnv, pathEnvFrom, planCollection, readRuleRegistry, RestoreUnit, ruleProblems, sanitizeCopy, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, targetAllowed, targetFromTemplate } from './appsettings';
 import { LicenseDef, loadLicenses, matchLicense } from './licenses';
 import { ItemSpec } from './migrate';
 import { ReportItem, ReportSection, SectionProvider, Verdict } from './premove';
@@ -1027,7 +1027,7 @@ export interface ProgramsManifest {
 }
 
 /** Copies a folder into staging, leaving out what the unit leaves out and cleaning the files that need it. */
-function stageUnit(u: CollectUnit, dest: string, win: boolean): boolean {
+export function stageUnit(u: CollectUnit, dest: string, win: boolean): boolean {
   const limit = 200 * 1024 * 1024;
   let total = 0;
   const skip = new Set(u.exclude.map((x) => (win ? x.toLowerCase() : x)));
@@ -1119,7 +1119,9 @@ export function writeStaging(plan: ProgramsPlan, staging: string): { items: Item
         }
         items.push({ id, label: `${s.row.name} (cleaned)`, root: dir(s.n), ...(file ? { only: [file] } : {}) });
       } else if (u.isFile) items.push({ id, label: s.row.name, root: path.dirname(u.path), only: [file!] });
-      else items.push({ id, label: s.row.name, root: u.path, exclude: u.exclude, ...(u.only ? { only: u.only } : {}) });
+      // Names that look like a password or sign-in store are checked again as the files are sent: the size scan stops
+      // counting in a very large folder, and a file may appear between the report and the move.
+      else items.push({ id, label: s.row.name, root: u.path, exclude: u.exclude, skip: SECRET_FILE, ...(u.only ? { only: u.only } : {}) });
       entryFor(s.ruleId!).units.push({ slot: s.n, locId: u.locId, label: u.label, kind: u.kind === 'data' ? 'data' : 'settings', template: u.template, parts: u.parts, isFile: u.isFile, ...(file ? { file } : {}), crossSystem: !!loc?.crossSystem });
     } else if (s.kind === 'copy' && s.copy) items.push({ ...s.copy.spec, id });
   }
@@ -1284,7 +1286,16 @@ export function restorePlan(inc: Incoming, here: Inventory, env: PathEnv, local:
   const m = inc.manifest;
   const out: RestorePlanItem[] = [];
   for (const s of m.settings) {
-    const r = local.find((x) => x.id === s.ruleId) ?? s.rule;
+    // This computer's own rule when it has one. A rule only the old computer had (the technician's own) is checked
+    // here like an imported one first: the list that arrived is data from another computer, so a rule in it that
+    // reaches a password store or a place that starts programs by itself is not used.
+    const local1 = local.find((x) => x.id === s.ruleId);
+    const bad = local1 ? [] : ruleProblems(s.rule);
+    if (bad.length) {
+      out.push({ ruleId: s.ruleId, name: String(s.name ?? s.ruleId), oldVersion: s.version, newVersion: '', units: [], registry: [], closeFirst: [], status: 'no-place', why: `The settings rule that came with it is not one MendKit accepts (${bad[0]}), so nothing is put back.`, ticked: false });
+      continue;
+    }
+    const r = local1 ?? s.rule;
     const det = detectRule(r, here);
     const units: RestoreUnit[] = [];
     let noPlace = '';

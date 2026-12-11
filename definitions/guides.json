@@ -2970,6 +2970,7 @@
      "Changed on the old computer, and not touched on the new one since the main move: the copy on the new computer is brought up to date. MendKit checks its copy is exactly as it left it (by SHA-256) just before replacing it.",
      "Changed on both: the customer's version on the new computer is kept, and the old computer's version is saved beside it as \"name (migrated)\".",
      "Not changed on the old computer: skipped, even if it was deleted on the new computer since (a top-up does not bring back what the customer deleted).",
+     "Deleted on the new computer since the main move, and changed on the old one: also left out, and listed, so it is not brought back in its newer version either. Copy it by hand if the customer wants it after all.",
      "The record of the main move is kept in MendKit's data folder on the new computer; the top-up needs MendKit newer than 0.20 on both computers."
     ]
    }
