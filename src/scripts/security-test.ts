@@ -242,6 +242,8 @@ async function signinTests(): Promise<void> {
   }
   assert(refused, 'a Linux user name with shell text was accepted');
   assert(/IFS= read -r pw/.test(S.linuxAddAdminScript('spareadmin', 'Spare', 'sudo')) && !/hunter/.test(S.linuxAddAdminScript('spareadmin', 'Spare', 'sudo')) && /-G sudo/.test(S.linuxAddAdminScript('spareadmin', 'Spare', 'sudo')), 'Linux admin script');
+  // Add-LocalGroupMember takes the account itself: a SecurityIdentifier object cannot be bound to -Member (seen on CI).
+  assert(/Add-LocalGroupMember -SID 'S-1-5-32-544' -Member \$u -/.test(S.WIN_ADD_ADMIN_SCRIPT('x', 'y')) && !/ConvertTo-SecureString/.test(S.WIN_ADD_ADMIN_SCRIPT('x', 'y') + S.WIN_RESET_SCRIPT('S-1-5-21-1-2-3-1001')), 'the add-administrator or reset script would fail on Windows');
   assert(S.WIN_ADD_ADMIN_SCRIPT('Spare Admin', 'Spare').includes("-SID 'S-1-5-32-544'") && S.WIN_ADD_ADMIN_SCRIPT('x', 'y').includes('[Console]::In.ReadLine()'), 'Windows admin script uses the group SID and standard input');
   // The added-administrator record and its undo: only a record MendKit could have written is used.
   const rec = S.addedAdminRecord('win32', 'Spare Admin', 'ADMIN_ADDED S-1-5-21-1-2-3-1009\r\n', now)!;
