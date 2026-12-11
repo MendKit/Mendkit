@@ -1,6 +1,7 @@
 import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { thisComputer } from './appsettings';
 import { CopyPlan, planNames } from './copyacross';
 import { installFolder, ProgramKind } from './programs';
 import { Platform } from './types';
@@ -234,6 +235,20 @@ export function classifyLeftovers(o: { program: { name: string; publisher: strin
   const otherNames = new Map<string, string>();
   for (const x of others) for (const n of planNames(x.name, x.publisher).names) if (!otherNames.has(n)) otherNames.set(n, x.name);
   const own = planNames(o.program.name, o.program.publisher);
+  // The maker's own names (its full name and first word), whatever the program is called. A folder or key named
+  // after the maker can hold every product of theirs (Adobe, Contoso): it is never ticked, and says so when another
+  // of their products is still installed. Only a program named exactly after its maker (Zoom) may have it ticked.
+  const makerWords = (publisher: string) => {
+    const pub = publisher.replace(/,?\s+(inc|ltd|llc|gmbh|corp(oration)?|co|limited|software|team)\.?$/i, '').trim();
+    return [pub, pub.split(/\s+/)[0] ?? ''].map(norm).filter((x) => x.length >= 3);
+  };
+  const ownMakers = new Set(makerWords(o.program.publisher));
+  const sameMaker = (seg: string): string | null => {
+    const n = norm(seg);
+    const other = others.find((x) => makerWords(x.publisher).includes(n) || planNames(x.name, x.publisher).names.includes(n));
+    return other ? `${other.name}, by the same maker, is still installed and may keep its settings there` : null;
+  };
+  const makerLevel = (seg: string) => ownMakers.has(norm(seg)) && norm(seg) !== own.names[0];
   const sharedBy = (p: string): string | null => {
     const prog = others.find((x) => x.location && (inside(x.location, p) || inside(p, x.location)));
     if (prog) return `${prog.name} is installed there too`;
@@ -257,8 +272,9 @@ export function classifyLeftovers(o: { program: { name: string; publisher: strin
   for (const f of plan.folders) {
     if (!there(f.path)) continue;
     const common = commonFolder(f.path);
-    const shared = sharedBy(f.path) ?? sharedName(path.win32.basename(f.path));
-    const makerOnly = own.makers.includes(norm(path.win32.basename(f.path))) && !own.names.includes(norm(path.win32.basename(f.path)));
+    const base = path.win32.basename(f.path);
+    const shared = sharedBy(f.path) ?? sharedName(base) ?? (ownMakers.has(norm(base)) ? sameMaker(base) : null);
+    const makerOnly = makerLevel(base);
     add({ group: 'Its own folders', kind: 'folder', label: `${f.base === 'PROGRAMDATA' ? 'ProgramData' : f.base === 'APPDATA' ? 'AppData\\Roaming' : 'AppData\\Local'}\\${f.name}`, detail: `${f.files} file(s), ${Math.round(f.bytes / 1048576)} MB`, path: f.path, bytes: f.bytes, removable: !common, ticked: !common && !shared && !makerOnly, why: common ? 'A shared folder: never removed.' : shared ? `Left unticked: ${shared}.` : makerOnly ? 'Named after the maker, not the program: other programs by the same maker may use it.' : 'Settings and data it kept for itself. It may hold the owner\'s own work (saved files, game saves): check before removing.' });
   }
   const unKey = /\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\/i;
@@ -268,10 +284,11 @@ export function classifyLeftovers(o: { program: { name: string; publisher: strin
     const seg = k.split('\\').pop() ?? '';
     const pointsElsewhere = others.find((x) => x.location && (dump ? JSON.stringify(dump.values).toLowerCase().includes(low(x.location).replace(/\\/g, '\\\\')) : false));
     const isMakerKey = /^HK(LM|CU)\\SOFTWARE(\\WOW6432Node)?\\[^\\]+(\\[^\\]+)?$/i.test(k);
-    const shared = pointsElsewhere ? `it points at ${pointsElsewhere.name}, still installed` : isMakerKey ? sharedName(seg) : null;
+    const shared = pointsElsewhere ? `it points at ${pointsElsewhere.name}, still installed` : isMakerKey ? (sharedName(seg) ?? (ownMakers.has(norm(seg)) ? sameMaker(seg) : null)) : null;
+    const makerOnly = isMakerKey && makerLevel(seg);
     const where = /\\App Paths\\/i.test(k) ? 'App Paths' : /\\CLSID\\/i.test(k) ? 'COM class' : /\\shellex\\/i.test(k) ? 'Explorer menu handler' : /\\Classes\\Applications\\/i.test(k) ? 'Open with entry' : /\\Classes\\/i.test(k) ? 'File type' : 'Settings key';
-    const tick = !shared && (isMakerKey || !folderThere);
-    add({ group: 'Registry', kind: 'regkey', label: k, detail: `${where}${dump ? `, ${dump.values.length} value(s)` : ''}`, key: k, removable: true, ticked: tick, why: shared ? `Left unticked: ${shared}.` : tick ? (isMakerKey ? 'Its own settings key, named after it.' : 'Points into its old folder, which is gone.') : 'Points into its folder, which is still there: remove the folder first, or leave it.' });
+    const tick = !shared && !makerOnly && (isMakerKey || !folderThere);
+    add({ group: 'Registry', kind: 'regkey', label: k, detail: `${where}${dump ? `, ${dump.values.length} value(s)` : ''}`, key: k, removable: true, ticked: tick, why: shared ? `Left unticked: ${shared}.` : makerOnly ? 'Named after the maker, not the program: other programs by the same maker may keep their settings in it.' : tick ? (isMakerKey ? 'Its own settings key, named after it.' : 'Points into its old folder, which is gone.') : 'Points into its folder, which is still there: remove the folder first, or leave it.' });
   }
   for (const r of plan.runs) {
     const exe = exeOf(r.d);
@@ -371,6 +388,8 @@ export interface QRecord {
   /** The quarantine folders this record owns (one per drive on Windows). */
   dirs: string[];
   items: QItem[];
+  /** The computer it was made on (MendKit run from a USB stick keeps its records with it). */
+  computer?: string;
 }
 
 /**
@@ -402,6 +421,7 @@ export function ownQuarantineDir(d: string, platform: Platform, userData: string
 export function qRecordProblems(r: QRecord, platform: Platform, userData: string, programData: string): string[] {
   const out: string[] = [];
   if (!r || r.platform !== platform || !Array.isArray(r.items) || !Array.isArray(r.dirs) || !r.dirs.length) return ['it is incomplete or from another kind of computer'];
+  if (r.computer && r.computer !== thisComputer()) return ['it was made on another computer (MendKit run from a USB stick keeps its records with it), so it is not used here'];
   if (r.dirs.some((d) => !ownQuarantineDir(d, platform, userData, programData))) out.push('it names a folder that is not a MendKit quarantine');
   const inDirs = (p?: string) => !!p && r.dirs.some((d) => inside(p, d) && !/(^|[\\/])\.\.([\\/]|$)/.test(p));
   for (const i of r.items) {
@@ -448,6 +468,11 @@ foreach ($it in $job.items) {
       & reg.exe delete $it.from /f | Out-Null
       if ($LASTEXITCODE -ne 0) { throw 'it could not be deleted' }
     } elseif ($it.kind -eq 'regvalue') {
+      # Only the value the scan saw: a same-named value that now holds something else (another program's) is left.
+      $rk = Get-Item -LiteralPath ('Registry::' + $it.value.key) -ErrorAction SilentlyContinue
+      if ($null -eq $rk -or @($rk.GetValueNames()) -notcontains $it.value.name) { "GONE $($it.n)"; continue }
+      $now = $rk.GetValue($it.value.name, $null, 'DoNotExpandEnvironmentNames')
+      if ($now -is [string] -and $now -cne [string]$it.value.d) { "FAILED $($it.n) it changed after the scan (another program may use the same name now), so it was left"; continue }
       Remove-ItemProperty -LiteralPath ('Registry::' + $it.value.key) -Name $it.value.name
     } elseif ($it.kind -eq 'service') {
       New-Item -ItemType Directory -Force -Path (Split-Path -Parent $it.to) | Out-Null
@@ -471,6 +496,9 @@ foreach ($it in $job.items) {
 /** Windows: puts a quarantine record's items back, never over anything that has appeared in their place. */
 export const WIN_PUTBACK_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+# reg.exe prints its success line on standard error, which Windows PowerShell turns into an error under Stop: the
+# exit code decides.
+function MkImport($file) { $ErrorActionPreference = 'Continue'; & reg.exe import $file 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { throw 'reg import failed' } }
 $job = Get-Content -LiteralPath $env:MENDKIT_JOB -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($it in $job.items) {
   try {
@@ -481,12 +509,10 @@ foreach ($it in $job.items) {
       Move-Item -LiteralPath $it.to -Destination $it.from
     } elseif ($it.kind -eq 'regkey') {
       if (Test-Path -LiteralPath ('Registry::' + $it.from)) { "IN_THE_WAY $($it.n)"; continue }
-      & reg.exe import $it.to 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw 'reg import failed' }
+      MkImport $it.to
     } elseif ($it.kind -eq 'service') {
       if (Test-Path -LiteralPath ('Registry::HKLM\SYSTEM\CurrentControlSet\Services\' + $it.service)) { "IN_THE_WAY $($it.n)"; continue }
-      & reg.exe import $it.to 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw 'reg import failed' }
+      MkImport $it.to
       "RESTART_NEEDED $($it.n)"
     } elseif ($it.kind -eq 'regvalue') {
       $k = 'Registry::' + $it.value.key

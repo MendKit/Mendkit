@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { thisComputer } from '../engine/appsettings';
 import { CopyPlan, planFrom } from '../engine/copyacross';
 import { loadProgramKinds } from '../engine/programs';
 import { toolCommand } from '../engine/runner';
@@ -91,6 +92,24 @@ export async function uninstallTests(root: string): Promise<void> {
   assert(!withDll.find((i) => i.label === 'D:\\Apps\\Contoso Accounts')!.ticked && /SharedDLLs/.test(withDll.find((i) => i.label === 'D:\\Apps\\Contoso Accounts')!.why), 'a folder with a shared DLL was ticked');
   const nested = U.classifyLeftovers({ program: { name: acc.name, publisher: acc.publisher, folder: acc.location }, plan, facts, others: [...others, { name: 'Contoso Plugin', publisher: 'Contoso Ltd', location: 'D:\\Apps\\Contoso Accounts\\plugins' }] });
   assert(!nested.find((i) => i.label === 'D:\\Apps\\Contoso Accounts')!.ticked, 'a folder another installed program lives in was ticked');
+
+  // The maker's own key and folder hold every product of theirs: never ticked, and named when another product of
+  // theirs is still installed (as the migration review found for the copy undo). The program named exactly after its
+  // maker (Zoom) may have its own key ticked when nothing else by them is installed.
+  const makerCase = (name: string, publisher: string, keys: string[], folders: { base: 'APPDATA' | 'LOCALAPPDATA' | 'PROGRAMDATA'; name: string; path: string }[], othersHere: { name: string; publisher: string; location: string }[]) =>
+    U.classifyLeftovers({ program: { name, publisher, folder: '' }, plan: planFrom({ name, folder: '', topKeys: keys, folders: folders.map((f) => ({ ...f, bytes: 1, files: 1 })) }), facts: { exists: folders.map((f) => f.path.toLowerCase()), sharedDlls: [], pointing: [] }, others: othersHere });
+  const reader = makerCase('Adobe Acrobat Reader DC', 'Adobe Inc.', ['HKCU\\Software\\Adobe', 'HKLM\\SOFTWARE\\Adobe\\Adobe Acrobat Reader DC'], [{ base: 'APPDATA', name: 'Adobe', path: 'C:\\Users\\Ann\\AppData\\Roaming\\Adobe' }], [{ name: 'Creative Cloud', publisher: 'Adobe Inc.', location: 'C:\\Program Files\\Adobe\\Adobe Creative Cloud' }]);
+  const rk = reader.find((i) => i.label === 'HKCU\\Software\\Adobe')!;
+  const rf = reader.find((i) => i.label === 'AppData\\Roaming\\Adobe')!;
+  assert(!rk.ticked && /Creative Cloud, by the same maker/.test(rk.why), `the maker's whole key was ticked while another of their products is installed: ${rk.why}`);
+  assert(!rf.ticked && /Creative Cloud/.test(rf.why), `the maker's folder was ticked while another of their products is installed: ${rf.why}`);
+  assert(reader.find((i) => i.label === 'HKLM\\SOFTWARE\\Adobe\\Adobe Acrobat Reader DC')!.ticked, 'the product\'s own key under the maker was not ticked');
+  const alone = makerCase('Zebra Notes', 'Zebra Labs', ['HKCU\\Software\\Zebra', 'HKCU\\Software\\Zebra Labs'], [], []);
+  assert(alone.every((i) => !i.ticked && /Named after the maker/.test(i.why)), `a maker-named key was ticked: ${JSON.stringify(alone.map((i) => [i.label, i.ticked]))}`);
+  const zoom = makerCase('Zoom', 'Zoom Video Communications, Inc.', ['HKCU\\Software\\Zoom'], [], []);
+  assert(zoom[0].ticked, `a program named after its maker lost its own key: ${zoom[0].why}`);
+  const zoomShared = makerCase('Zoom', 'Zoom Video Communications, Inc.', ['HKCU\\Software\\Zoom'], [], [{ name: 'Zoom Outlook Plugin', publisher: 'Zoom Video Communications, Inc.', location: '' }]);
+  assert(!zoomShared[0].ticked && /Zoom Outlook Plugin/.test(zoomShared[0].why), 'a maker key was ticked while another product of theirs is installed');
   assert(U.commonFolder('C:\\Program Files') && U.commonFolder('C:\\Program Files (x86)\\Common Files') && U.commonFolder('C:\\Users\\Ann\\AppData\\Roaming') && U.commonFolder('C:\\') && !U.commonFolder('C:\\Program Files\\Contoso'), 'common folders');
   const commonPlan = U.classifyLeftovers({ program: { name: 'X', publisher: '', folder: 'C:\\Program Files' }, plan: planFrom({ folder: 'C:\\Program Files' }), facts: { exists: ['c:\\program files'], sharedDlls: [], pointing: [] }, others: [] });
   assert(commonPlan.length === 1 && !commonPlan[0].removable && !commonPlan[0].ticked, 'Program Files itself offered for removal');
@@ -123,6 +142,12 @@ export async function uninstallTests(root: string): Promise<void> {
     return U.qRecordProblems(c, 'win32', '', 'C:\\ProgramData').length > 0;
   };
   assert(tamper((c) => (c.dirs = ['C:\\Windows'])) && tamper((c) => (c.items[0].to = 'C:\\Windows\\System32\\x')) && tamper((c) => c.items.push({ kind: 'regkey', label: 'x', from: 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip', to: `${dirs[0]}\\x.reg` })) && tamper((c) => c.items.push({ kind: 'task', label: 'x', from: '\\Microsoft\\Windows\\Defrag', task: { name: '\\Microsoft\\Windows\\Defrag' }, to: `${dirs[0]}\\t.xml` })) && tamper((c) => (c.platform = 'linux')) && tamper((c) => c.items.push({ kind: 'folder', label: 'x', from: 'C:\\x', to: `${dirs[0]}\\..\\..\\x` })), 'a tampered record was accepted');
+  // Records stay with their computer: one made on another (MendKit from a USB stick) is never acted on here.
+  assert(U.qRecordProblems({ ...rec, computer: thisComputer() }, 'win32', '', 'C:\\ProgramData').length === 0 && /another computer/.test(U.qRecordProblems({ ...rec, computer: 'other-machine-id|c:\\users\\bob' }, 'win32', '', 'C:\\ProgramData').join()), 'a quarantine record from another computer was accepted');
+  // A removed value must still hold what the scan saw (a same-named entry of another program is left), and Put back
+  // judges reg import by its exit code (it reports success on standard error).
+  assert(/GetValue\(\$it\.value\.name[^\n]*\n[^\n]*-cne \[string\]\$it\.value\.d/.test(U.WIN_QUARANTINE_SCRIPT), 'a startup value is removed without checking it is still the one the scan saw');
+  assert(/function MkImport[^\n]*ErrorActionPreference = 'Continue'[^\n]*LASTEXITCODE/.test(U.WIN_PUTBACK_SCRIPT) && !/& reg\.exe import \$it\.to/.test(U.WIN_PUTBACK_SCRIPT), 'reg import is judged by its standard error');
   assert(U.expired(rec, new Date('2027-01-10T00:00:00Z')) && !U.expired(rec, new Date('2026-12-20T00:00:00Z')), '30 days');
   assert(U.ownQuarantineDir('C:\\ProgramData\\MendKit\\Quarantine\\uninstall-2026-12-10T10-00-00-000Z', 'win32', '', 'C:\\ProgramData') && U.ownQuarantineDir('E:\\MendKit Quarantine\\uninstall-2026-12-10T10-00-00-000Z', 'win32', '', 'C:\\ProgramData') && !U.ownQuarantineDir('C:\\ProgramData\\MendKit\\Quarantine', 'win32', '', 'C:\\ProgramData') && !U.ownQuarantineDir('C:\\Users', 'win32', '', 'C:\\ProgramData'), 'own quarantine folders');
   const so = U.scriptOutcome('DONE 0\r\nFAILED 1 Access is denied.\r\nIN_THE_WAY 2\r\nRESTART_NEEDED 3\r\nDONE 3\r\n');

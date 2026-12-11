@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { exePatterns, findLoosePrograms, loadRemoteTools, matchScan, RawScan, RemoteFinding, RemoteToolDef, removalPlan, runRemoteAct, UNINSTALL_NOTES } from '../engine/remote';
+import { thisComputer } from '../engine/appsettings'; // agent/security-tools
 import { ActionStep, Engine } from '../engine/runner';
 import { CommandDef } from '../engine/types';
 import { isElevated } from './system';
@@ -39,6 +40,8 @@ interface Quarantined {
   from: string;
   to: string;
   when: string;
+  /** agent/security-tools: the computer it was quarantined on, when known; never put back on another one. */
+  computer?: string;
 }
 
 async function scanWindows(patterns: string[]): Promise<RawScan> {
@@ -226,10 +229,12 @@ export function registerRemoteAudit(engine: Engine): void {
     return engine.runSteps('remote-access-removal', 'Remove remote access programs', 'recipe', steps, { elevated: isElevated() });
   };
 
-  ipcMain.handle('quarantine-list', () => quarantined().filter((q) => fs.existsSync(q.to)));
+  // agent/security-tools: an entry tagged with another computer (MendKit from a USB stick) is not offered here.
+  const here = (q: Quarantined) => !q.computer || q.computer === thisComputer();
+  ipcMain.handle('quarantine-list', () => quarantined().filter((q) => here(q) && fs.existsSync(q.to)));
   ipcMain.handle('quarantine-restore', (_e, id: string) => {
     const list = quarantined();
-    const q = list.find((x) => x.id === String(id));
+    const q = list.find((x) => x.id === String(id) && here(x));
     if (!q) throw new Error('That file is not in the quarantine list');
     // Never over a file that has appeared in its place since it was quarantined (a plain move would replace it on Mac and Linux).
     if (fs.existsSync(q.from)) throw new Error(`Something new is already at ${q.from}. Move or rename it, then put this file back.`);

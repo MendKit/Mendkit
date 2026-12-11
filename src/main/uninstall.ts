@@ -10,7 +10,7 @@ import { runRemoteAct } from '../engine/remote';
 import { ActionStep, Engine, toolCommand } from '../engine/runner';
 import { requireConfirmed } from '../engine/safety';
 import { Catalog, CommandDef, PackageManager, Platform, RunSummary } from '../engine/types';
-import { SECRET_KEY, SECRET_VALUE } from '../engine/appsettings';
+import { SECRET_KEY, SECRET_VALUE, thisComputer } from '../engine/appsettings';
 import { classifyLeftovers, expired, homeLeftovers, kindFor, Leftover, LeftoverFacts, linuxLeftoverCandidates, macLeftoverCandidates, moveAside, ownQuarantineDir, pathsToTest, perUserProblem, QItem, qRecordProblems, QRecord, QUARANTINE_DAYS, quarantineDirFor, quarantineJob, runPsJob, scriptOutcome, uninstallJob, UninstallEntry, winUninstallEntries, WIN_LEFTOVER_FACTS_SCRIPT, WIN_PUTBACK_SCRIPT, WIN_QUARANTINE_SCRIPT, WIN_UNINSTALL_LIST_SCRIPT } from '../engine/uninstall';
 import { isElevated } from './system';
 
@@ -208,7 +208,7 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
     const name = before.get(leftovers.id)?.entry.name ?? 'a program';
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const now = new Date();
-    const rec: QRecord = { id: stamp, when: now.toISOString(), expires: new Date(now.getTime() + QUARANTINE_DAYS * 86400000).toISOString(), platform, program: name, dirs: [], items: [] };
+    const rec: QRecord = { id: stamp, when: now.toISOString(), expires: new Date(now.getTime() + QUARANTINE_DAYS * 86400000).toISOString(), platform, program: name, dirs: [], items: [], computer: thisComputer() };
     const step: ActionStep = { id: 'uninstall-quarantine', name: `Move ${pick.length} leftover(s) of ${name} to the quarantine`, admin: platform === 'win32', ok: `The leftovers are in the quarantine for ${QUARANTINE_DAYS} days. The Undo Center can put them back.`, problem: 'Some leftovers could not be moved. The log names them.', action: async (write) => {
       let failed = 0;
       if (platform === 'win32') {

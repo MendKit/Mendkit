@@ -1,8 +1,10 @@
 import { app, BrowserWindow, ipcMain, net, shell } from 'electron';
 import { spawn } from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { thisComputer } from '../engine/appsettings';
 import { onPath } from '../engine/catalog';
 import { ActionStep, Engine } from '../engine/runner';
 import { requireConfirmed, SAFETY_NET } from '../engine/safety';
@@ -25,7 +27,8 @@ import { defenderHistory, downloadEset, findAdwcleaner, look, malwarebytesProgra
 export function registerVirus(ctx: { engine: Engine; catalog: Catalog; getWin: () => BrowserWindow | null; technician: () => boolean; noteToolRun: (s: RunSummary) => void }): void {
   const { engine, catalog } = ctx;
   const platform = process.platform as Platform;
-  const jobFile = () => path.join(app.getPath('userData'), 'virus-job.json');
+  // One job per computer: MendKit from a USB stick must never carry one customer's job onto the next computer.
+  const jobFile = () => path.join(app.getPath('userData'), `virus-job-${crypto.createHash('sha256').update(thisComputer()).digest('hex').slice(0, 16)}.json`);
   const quarantineFile = () => path.join(app.getPath('userData'), 'quarantine.json');
   const read = (): VirusJob | null => {
     try {
@@ -290,7 +293,7 @@ export function registerVirus(ctx: { engine: Engine; catalog: Catalog; getWin: (
     const moved = new Map<string, string>();
     const step: ActionStep = { id: 'virus-clam-quarantine', name: `Quarantine ${pick.length} file(s)`, admin: false, ok: 'The files are in MendKit\'s quarantine. The Undo Center can put each one back.', problem: 'Some files could not be moved. The log names them.', action: async (write) => {
       fs.mkdirSync(dir, { recursive: true });
-      const list: { id: string; tool: string; from: string; to: string; when: string }[] = [];
+      const list: { id: string; tool: string; from: string; to: string; when: string; computer: string }[] = [];
       let failed = 0;
       for (const [i, f] of pick.entries()) {
         const to = path.join(dir, `${i}-${path.basename(f.where)}.quarantined`);
@@ -299,7 +302,7 @@ export function registerVirus(ctx: { engine: Engine; catalog: Catalog; getWin: (
           fs.renameSync(f.where, to);
           fs.chmodSync(to, 0o600);
           moved.set(f.where, to);
-          list.push({ id: `${stamp}-${path.basename(to)}`, tool: `ClamAV: ${f.name}`, from: f.where, to, when: new Date().toISOString() });
+          list.push({ id: `${stamp}-${path.basename(to)}`, tool: `ClamAV: ${f.name}`, from: f.where, to, when: new Date().toISOString(), computer: thisComputer() });
           write(`Quarantined ${f.where}\n`);
         } catch (e) {
           failed++;

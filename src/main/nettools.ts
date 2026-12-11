@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ChannelReport, Device, DnsAdvice, DnsChange, dnsAdvice, dnsChangeProblems, dnsSetCommand, dnsUndoCommand, DnsTiming, loadOui, localNets, PORT_NAMES, portCheckProblem, PUBLIC_DNS, routerUrl, tcpProbe, WifiNet } from '../engine/nettools';
+import { thisComputer } from '../engine/appsettings';
 import { requireConfirmed } from '../engine/safety';
 import { Engine } from '../engine/runner';
 import { Platform, RunSummary } from '../engine/types';
@@ -91,7 +92,7 @@ export function registerNetTools(ctx: { engine: Engine; getWin: () => BrowserWin
     const t = await readDnsTarget();
     if (!t.target) throw new Error(t.why || 'MendKit cannot change the DNS servers on this computer.');
     const cmd = dnsSetCommand(t.target, prov.servers);
-    const rec: DnsChange = { id: new Date().toISOString().replace(/[:.]/g, '-'), when: new Date().toISOString(), platform, title: `DNS set to ${prov.name} (${prov.servers.join(', ')}) on ${t.describe.split(':')[0]}`, target: t.target, set: prov.servers };
+    const rec: DnsChange = { id: new Date().toISOString().replace(/[:.]/g, '-'), when: new Date().toISOString(), platform, title: `DNS set to ${prov.name} (${prov.servers.join(', ')}) on ${t.describe.split(':')[0]}`, target: t.target, set: prov.servers, computer: thisComputer() };
     const summary = await engine.runSteps('net-dns-set', `Set DNS to ${prov.name}`, 'command', [cmd], { elevated: isElevated() });
     if (summary.steps[0]?.status === 'ok') writeJournal([...readJournal(), rec]);
     return summary;

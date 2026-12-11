@@ -176,19 +176,41 @@ async function defenderEicar(): Promise<void> {
   const since = new Date(Date.now() - 2000).toISOString();
   try {
     for (const x of lifted) ps(`Remove-MpPreference -ExclusionPath '${x.replace(/'/g, "''")}'`);
-    if (lifted.length) say(`Defender exclusion lifted for the test: ${lifted.join(', ')}`);
+    if (lifted.length) {
+      // Defender takes a moment to drop an exclusion: wait until it no longer lists it.
+      for (let i = 0; i < 15; i++) {
+        const now = ps(`@((Get-MpPreference).ExclusionPath) -join '|'`).stdout.trim().split('|').map((x) => x.trim().toLowerCase());
+        if (!lifted.some((x) => now.includes(x.toLowerCase()))) break;
+        await sleep(1000);
+      }
+      say(`Defender exclusion lifted for the test: ${lifted.join(', ')}`);
+    }
     try {
-      fs.writeFileSync(file, EICAR());
+      fs.writeFileSync(file, EICAR(), { encoding: 'latin1' });
     } catch {
       /* real-time protection took it as it was written: also a detection */
     }
     const r = spawnSync(mp, ['-Scan', '-ScanType', '3', '-File', dir], { encoding: 'utf8', timeout: 300000 });
-    let found: V.Finding | undefined;
-    for (let i = 0; i < 30 && !found; i++) {
-      found = (await defenderHistory(since)).findings.find((f) => /EICAR/i.test(f.name));
-      if (!found) await sleep(2000);
+    const poll = async (tries: number) => {
+      for (let i = 0; i < tries; i++) {
+        const f = (await defenderHistory(since)).findings.find((x) => /EICAR/i.test(x.name));
+        if (f) return f;
+        await sleep(2000);
+      }
+      return undefined;
+    };
+    let found = await poll(15);
+    if (!found) {
+      // The same scan through Defender's PowerShell module, as the app's full scan step would see it.
+      ps(`Start-MpScan -ScanType CustomScan -ScanPath '${dir}'`);
+      found = await poll(15);
     }
-    if (!found) return fail(`Defender's history has no EICAR detection after the scan (exit ${r.status}): ${(r.stdout || '').slice(-300)}`);
+    if (!found) {
+      const st = ps(`$s = Get-MpComputerStatus; "mode=$($s.AMRunningMode) av=$($s.AntivirusEnabled) rtp=$($s.RealTimeProtectionEnabled) sig=$($s.AntivirusSignatureVersion) engine=$($s.AMEngineVersion)"; 'excl=' + (@((Get-MpPreference).ExclusionPath) -join '|'); 'file=' + (Test-Path -LiteralPath '${file}')`).stdout.trim().replace(/\r?\n/g, '; ');
+      // A Defender in passive mode (another antivirus or a management policy in charge) scans without acting.
+      if (!/mode=Normal/i.test(st)) return say(`SKIP EICAR: Defender is not the active antivirus here (${st})`);
+      return fail(`Defender's history has no EICAR detection after the scan (exit ${r.status}; ${st}): ${(r.stdout || '').slice(-200)}`);
+    }
     say(`Defender found ${found.name} at ${found.where}: ${found.outcome}`);
     if (!['quarantined', 'removed', 'cleaned', 'blocked'].includes(found.outcome)) fail(`EICAR was ${found.outcome}, not quarantined`);
     if (fs.existsSync(file)) fail('the EICAR test file is still there after Defender dealt with it');
@@ -243,10 +265,11 @@ async function signin(o: SecurityRealOptions): Promise<void> {
     const second = pw();
     const check = (password: string) => S.stdinRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = [Console]::In.ReadLine(); Add-Type -AssemblyName System.DirectoryServices.AccountManagement; $c = New-Object System.DirectoryServices.AccountManagement.PrincipalContext('Machine'); $c.ValidateCredentials('${name}', $p)`], `${password}\n`);
     try {
-      const made = await S.stdinRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = [Console]::In.ReadLine(); New-LocalUser -Name '${name}' -Password (ConvertTo-SecureString $p -AsPlainText -Force) | Out-Null; 'CREATED'`], `${first}\n`);
-      if (!/CREATED/.test(made.out)) return fail(`the throwaway account could not be made: ${made.out}`);
-      const acc = (await readAccounts()).accounts.find((a) => a.name === name);
-      if (!acc || acc.source !== 'local' || acc.current) return fail(`the throwaway account was not listed as a local account: ${JSON.stringify(acc)}`);
+      const made = await S.stdinRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; $p = [Console]::In.ReadLine(); if (-not $p) { 'NO_STDIN'; exit 2 }; try { New-LocalUser -Name '${name}' -Password (ConvertTo-SecureString $p -AsPlainText -Force) | Out-Null; 'CREATED' } catch { 'FAILED: ' + $_.Exception.Message; exit 1 }`], `${first}\n`);
+      if (!/CREATED/.test(made.out)) return fail(`the throwaway account could not be made (exit ${made.code}): ${made.out.split(first).join('***')}`);
+      const listed = await readAccounts();
+      const acc = listed.accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
+      if (!acc || acc.source !== 'local' || acc.current) return fail(`the throwaway account was not listed as a local account: ${JSON.stringify(acc)}; listed: ${listed.accounts.map((a) => `${a.name} [${a.source}]`).join(', ') || listed.problem}`);
       const why = S.resetRefusal(acc, { platform, elevated: true, canAsk: false, auth: auth(acc), now });
       if (why) return fail(`the reset was refused: ${why}`);
       const log: string[] = [];
@@ -260,7 +283,8 @@ async function signin(o: SecurityRealOptions): Promise<void> {
       const add = await S.stdinRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', S.WIN_ADD_ADMIN_SCRIPT(spare, 'CI spare')], `${pw()}\n`);
       const rec = S.addedAdminRecord(platform, spare, add.out);
       if (!rec) return fail(`the safety-net administrator was not added: ${add.out}`);
-      const isAdmin = ps(`@(Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { [string]$_.SID -eq '${rec.key}' }).Count`).stdout.trim();
+      // Get-LocalGroupMember stops at a member it cannot name; the group's own member list is the fallback.
+      const isAdmin = ps(`$sid = '${rec.key}'; try { @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object { [string]$_.SID -eq $sid }).Count } catch { $g = (New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([Security.Principal.NTAccount]).Value.Split('\\')[-1]; @(([ADSI]"WinNT://./$g,group").psbase.Invoke('Members') | Where-Object { (New-Object Security.Principal.SecurityIdentifier($_.GetType().InvokeMember('objectSid', 'GetProperty', $null, $_, $null), 0)).Value -eq $sid }).Count }`).stdout.trim();
       if (isAdmin !== '1') fail('the safety-net account is not an administrator');
       const rm = S.removeAddedAdminCommand(rec);
       const gone = spawnSync(rm[0], rm.slice(1), { encoding: 'utf8' });
@@ -276,6 +300,7 @@ async function signin(o: SecurityRealOptions): Promise<void> {
     const name = `mkci${crypto.randomBytes(3).toString('hex')}`;
     const spare = `mkspare${crypto.randomBytes(2).toString('hex')}`;
     const hash = () => (root(['getent', 'shadow', name]).stdout.split(':')[1] ?? '').trim();
+    let spareHome = '';
     try {
       if (root(['useradd', '-m', '-s', '/bin/sh', name]).status !== 0) return fail('the throwaway account could not be made');
       root(['chpasswd'], `${name}:${pw()}\n`);
@@ -292,6 +317,7 @@ async function signin(o: SecurityRealOptions): Promise<void> {
       const add = await S.stdinRunner(asRoot[0] ?? '/bin/sh', [...asRoot.slice(1), ...(asRoot.length ? ['/bin/sh'] : []), '-c', S.linuxAddAdminScript(spare, 'CI spare', group)], `${pw()}\n`);
       const rec = S.addedAdminRecord(platform, spare, add.out);
       if (!rec) return fail(`the safety-net administrator was not added: ${add.out}`);
+      spareHome = root(['getent', 'passwd', spare]).stdout.split(':')[5]?.trim() ?? '';
       if (!root(['id', '-nG', spare]).stdout.split(/\s+/).includes(group)) fail(`the safety-net account is not in ${group}`);
       const rm = S.removeAddedAdminCommand(rec);
       const gone = root(rm);
@@ -300,6 +326,8 @@ async function signin(o: SecurityRealOptions): Promise<void> {
     } finally {
       root(['userdel', '-r', name]);
       root(['userdel', '-r', spare]);
+      // Removing an added administrator keeps its home folder (by design); the check's own throwaway one goes too.
+      if (new RegExp(`^/[^\\s]*/${spare}$`).test(spareHome)) root(['rm', '-rf', '--', spareHome]);
     }
   }
 }
@@ -357,6 +385,17 @@ New-Item -ItemType Directory -Force "$env:APPDATA\\Zebrafinch Test App" | Out-Nu
     for (const [n, w] of want.entries()) if (!items.some((i) => w(i) && i.ticked)) fail(`leftover ${n} was not found and ticked`);
     const startMenu = { StartMenu: path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'), CommonStartMenu: path.join(programData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), Desktop: path.join(os.homedir(), 'Desktop'), CommonDesktop: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop') };
     const job = U.quarantineJob(items.filter((i) => i.ticked), { stamp, programData, userData: tmp, startMenu });
+    // A same-named startup entry that now starts something else (another program's) is left alone.
+    const runItem = job.find((j) => j.kind === 'regvalue' && j.label === 'ZebrafinchTray');
+    if (runItem) {
+      const other = '"C:\\Other Maker\\other.exe" /tray';
+      ps(`Set-ItemProperty -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name ZebrafinchTray -Value '${other}'`);
+      const r1 = U.scriptOutcome(await U.runPsJob(U.WIN_QUARANTINE_SCRIPT, { items: [runItem] }, () => undefined, tmp));
+      const still = ps(`(Get-ItemProperty -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name ZebrafinchTray).ZebrafinchTray`).stdout.trim();
+      if (r1.done.length || !/changed after the scan/.test(r1.failed[0]?.why ?? '') || still !== other) fail(`a same-named startup entry of another program was removed: ${JSON.stringify(r1)} (${still})`);
+      else say('a same-named startup entry that changed after the scan was left alone');
+      ps(`Set-ItemProperty -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name ZebrafinchTray -Value '${String(runItem.value?.d).replace(/'/g, "''")}'`);
+    }
     const q = U.scriptOutcome(await U.runPsJob(U.WIN_QUARANTINE_SCRIPT, { items: job }, () => undefined, tmp));
     if (q.failed.length || q.done.length !== job.length) fail(`not every leftover was quarantined: ${JSON.stringify(q.failed)}`);
     if (present() !== 'False,False,False,False,False,False,False') fail(`leftovers still there after the quarantine: ${present()}`);

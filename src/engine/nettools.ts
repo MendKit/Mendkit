@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { thisComputer } from './appsettings';
 import { CommandDef, Platform } from './types';
 
 /**
@@ -848,6 +849,8 @@ export interface DnsChange {
   target: DnsTarget;
   /** The servers MendKit set. */
   set: string[];
+  /** The computer it was made on (MendKit from a USB stick keeps its records with it). */
+  computer?: string;
 }
 
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -904,6 +907,7 @@ export function dnsChangeProblems(c: DnsChange, platform: Platform): string[] {
   const t = c?.target as DnsTarget | undefined;
   if (!c || typeof c.id !== 'string' || !t) return ['the record is incomplete'];
   if (c.platform !== platform) out.push('it was made on another kind of computer');
+  if (c.computer && c.computer !== thisComputer()) out.push('it was made on another computer (MendKit from a USB stick keeps its records with it)');
   if (!Array.isArray(c.set) || !c.set.length || c.set.some((s) => !ALLOWED_DNS.has(s))) out.push('it names DNS servers MendKit does not set');
   const bad = (s: unknown) => typeof s !== 'string' || /[\u0000-\u001f]/.test(s) || s.length > 200;
   if (t.kind === 'win') {

@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { thisComputer } from './appsettings';
 import { ActionStep } from './runner';
 import { Platform } from './types';
 
@@ -110,6 +111,8 @@ export interface Authorisation {
   accountName: string;
   action: 'reset' | 'add-admin';
   checkin?: string;
+  /** The computer it was recorded on: a confirmation never travels to another computer on a USB stick. */
+  computer?: string;
 }
 
 /** How long a recorded confirmation stays valid for a reset: the same visit, not next week. */
@@ -134,6 +137,8 @@ export interface RefusalContext {
   canAsk: boolean;
   auth: Authorisation | null;
   now: Date;
+  /** This computer (thisComputer()): a confirmation recorded on another one is refused. */
+  computer?: string;
 }
 
 /**
@@ -145,6 +150,7 @@ export interface RefusalContext {
 export function resetRefusal(acc: LocalAccount, c: RefusalContext): string | null {
   const auth = c.auth;
   if (!auth || authorisationProblems(auth).length) return 'Record the owner\'s confirmation for this account first: who they are and how you checked the computer is theirs.';
+  if (c.computer && auth.computer !== c.computer) return 'The recorded confirmation was made on another computer (MendKit from a USB stick keeps its records with it). Record one on this computer.';
   if (auth.account !== acc.id || auth.action !== 'reset') return 'The recorded confirmation is for another account or another job. Record one for this account.';
   if (c.now.getTime() - new Date(auth.when).getTime() > AUTH_HOURS * 3600 * 1000 || new Date(auth.when).getTime() > c.now.getTime() + 60000) return `The recorded confirmation is more than ${AUTH_HOURS} hours old. Check with the owner again and record it again.`;
   if (acc.current) return `${acc.name} is the account MendKit is running in. MendKit does not reset its own account's password: to change it, ${c.platform === 'win32' ? 'press Ctrl+Alt+Delete and choose Change a password' : c.platform === 'darwin' ? 'open System Settings, Users & Groups' : 'run passwd in Terminal'}.`;
@@ -261,17 +267,20 @@ export interface AddedAdmin {
   name: string;
   /** SID on Windows, UID on Linux, as the system reported when the account was made. */
   key: string;
+  /** The computer it was made on: a Linux UID repeats on other computers. */
+  computer?: string;
 }
 
 /** The record MendKit keeps of an administrator it added, from what the step printed. */
 export function addedAdminRecord(platform: Platform, name: string, out: string, now = new Date()): AddedAdmin | null {
   const key = /ADMIN_ADDED (S-1-5-21-[\d-]+|\d+)/.exec(out)?.[1];
-  return key ? { id: now.toISOString().replace(/[:.]/g, '-'), when: now.toISOString(), platform, name, key } : null;
+  return key ? { id: now.toISOString().replace(/[:.]/g, '-'), when: now.toISOString(), platform, name, key, computer: thisComputer() } : null;
 }
 
 /** The record is one MendKit's own step could have written (it lives in the user's folder; the undo runs as administrator). */
 export function addedAdminProblems(r: AddedAdmin, platform: Platform): string[] {
   if (!r || r.platform !== platform) return ['it was made on another kind of computer'];
+  if (r.computer && r.computer !== thisComputer()) return ['it was made on another computer (MendKit from a USB stick keeps its records with it)'];
   if (platform === 'win32' ? !/^S-1-5-21-[\d-]+-\d{4,}$/.test(r.key) : !/^\d{3,6}$/.test(r.key) || Number(r.key) < 1000) return ['its account number is not one MendKit would record'];
   if (platform === 'win32' ? !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,19}$/.test(r.name) : !/^[a-z_][a-z0-9_-]{0,30}$/.test(r.name)) return ['its account name is not valid'];
   return [];

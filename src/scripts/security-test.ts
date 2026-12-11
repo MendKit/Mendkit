@@ -205,6 +205,8 @@ async function signinTests(): Promise<void> {
   assert(/another account/.test(S.resetRefusal(acc('Ann'), ctx(auth(acc('Off').id))) ?? ''), 'a confirmation for another account was accepted');
   assert(/another account/.test(S.resetRefusal(acc('Ann'), ctx(auth(acc('Ann').id, { action: 'add-admin' }))) ?? ''), 'a confirmation for another action was accepted');
   assert(/running in/.test(S.resetRefusal(acc('Tech'), ctx(auth(acc('Tech').id))) ?? ''), 'the current account could be reset');
+  // A confirmation travels with MendKit on a USB stick, but is only good on the computer it was recorded on.
+  assert(/another computer/.test(S.resetRefusal(acc('Ann'), ctx(auth(acc('Ann').id, { computer: 'pc-one' }), { computer: 'pc-two' })) ?? '') && /another computer/.test(S.resetRefusal(acc('Ann'), ctx(auth(acc('Ann').id), { computer: 'pc-two' })) ?? '') && S.resetRefusal(acc('Ann'), ctx(auth(acc('Ann').id, { computer: 'pc-two' }), { computer: 'pc-two' })) === null, 'a confirmation recorded on another computer was accepted');
   assert(/Microsoft account/.test(S.resetRefusal(acc('bob'), ctx(auth(acc('bob').id))) ?? '') && /account\.live\.com\/password\/reset/.test(S.resetRefusal(acc('bob'), ctx(auth(acc('bob').id))) ?? ''), 'a Microsoft account could be reset locally');
   assert(/work or school/.test(S.resetRefusal(acc('carol'), ctx(auth(acc('carol').id))) ?? ''), 'a work account could be reset');
   assert(/turned off/.test(S.resetRefusal(acc('Off'), ctx(auth(acc('Off').id))) ?? ''), 'a turned-off account could be reset');
@@ -244,6 +246,7 @@ async function signinTests(): Promise<void> {
   // The added-administrator record and its undo: only a record MendKit could have written is used.
   const rec = S.addedAdminRecord('win32', 'Spare Admin', 'ADMIN_ADDED S-1-5-21-1-2-3-1009\r\n', now)!;
   assert(rec && rec.key === 'S-1-5-21-1-2-3-1009' && S.addedAdminProblems(rec, 'win32').length === 0, 'Windows admin record');
+  assert(!!rec.computer && /another computer/.test(S.addedAdminProblems({ ...rec, computer: 'pc-one' }, 'win32').join()), 'an added-administrator record from another computer was accepted');
   assert(S.addedAdminProblems({ ...rec, key: 'S-1-5-32-544' }, 'win32').length > 0 && S.addedAdminProblems({ ...rec, name: 'x"; Remove-Item' }, 'win32').length > 0 && S.addedAdminProblems(rec, 'linux').length > 0, 'a tampered admin record was accepted');
   const lrec = S.addedAdminRecord('linux', 'spareadmin', 'ADMIN_ADDED 1003\n', now)!;
   assert(S.addedAdminProblems(lrec, 'linux').length === 0 && /\[ "\$\(id -u 'spareadmin'/.test(S.removeAddedAdminCommand(lrec)[2]) && /userdel 'spareadmin'/.test(S.removeAddedAdminCommand(lrec)[2]) && !/-r/.test(S.removeAddedAdminCommand(lrec)[2]), 'Linux admin removal keeps the home folder and checks the number');
@@ -414,6 +417,7 @@ async function networkTests(): Promise<void> {
       assert(c.literalArgs && c.admin && c.safety?.level === 'change' && safetyProblems(c).length === 0 && dangerProblems(c, allow.commands).length === 0, `${t.kind} DNS command safety: ${safetyProblems(c)} ${dangerProblems(c, allow.commands)}`);
     }
     assert(/CHANGED_SINCE_CHECK/.test(set.args.join(' ')) && /NOT_AS_MENDKIT_LEFT_IT/.test(undo.args.join(' ')), `${t.kind} DNS change does not check the setting first`);
+    assert(/another computer/.test(N.dnsChangeProblems({ ...rec, computer: 'pc-one' }, rec.platform).join()), 'a DNS record from another computer was accepted');
     assert(N.dnsChangeProblems(rec, rec.platform).length === 0 && N.dnsChangeProblems({ ...rec, set: ['6.6.6.6'] }, rec.platform).length > 0 && N.dnsChangeProblems(rec, rec.platform === 'win32' ? 'linux' : 'win32').length > 0, `${t.kind} record checks`);
   }
   assert(N.dnsSetCommand(targets[0], ['1.1.1.1']).args[5].includes("'Wi-Fi %USERNAME%'"), 'adapter name not passed as written');

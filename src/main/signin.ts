@@ -5,6 +5,7 @@ import * as path from 'path';
 import { onPath } from '../engine/catalog';
 import { ActionStep, Engine } from '../engine/runner';
 import { requireConfirmed } from '../engine/safety';
+import { thisComputer } from '../engine/appsettings';
 import { AddedAdmin, addedAdminProblems, addedAdminRecord, Authorisation, authorisationProblems, linuxAddAdminScript, LocalAccount, newAccountNameProblem, newPasswordProblem, OWNERSHIP_CHECKS, RECOVERY_GUIDES, RECOVERY_PAGES, removeAddedAdminCommand, resetRefusal, resetStep, RESET_WARNINGS, stdinRunner, WIN_ADD_ADMIN_SCRIPT } from '../engine/signin';
 import { CommandDef, Platform, RunSummary } from '../engine/types';
 import { readCheckIns } from './checkin';
@@ -36,7 +37,8 @@ export function registerSignin(ctx: { engine: Engine; technician: () => boolean 
     if (!ctx.technician()) throw new Error('Sign-in help is for technicians: turn on Technician mode first.');
   };
   const canAsk = () => platform === 'linux' && onPath('pkexec');
-  const findAuth = (id: unknown): Authorisation | null => readList<Authorisation>(authFile()).find((a) => a.id === String(id)) ?? null;
+  // Only a confirmation recorded on this computer: MendKit from a USB stick carries its records to the next one.
+  const findAuth = (id: unknown): Authorisation | null => readList<Authorisation>(authFile()).find((a) => a.id === String(id) && a.computer === thisComputer()) ?? null;
   const authLine = (a: Authorisation, what: string) =>
     resultSteps([{ id: 'record-signin-auth', title: "Owner's confirmation", level: 'info', message: `${what}, asked for by ${a.owner}. Ownership checked by: ${OWNERSHIP_CHECKS.find((c) => c.id === a.check)?.label ?? a.check}${a.detail ? ` (${a.detail})` : ''}. Recorded ${new Date(a.when).toLocaleString()}${a.technician ? ` by ${a.technician}` : ''}.` }]);
 
@@ -65,7 +67,7 @@ export function registerSignin(ctx: { engine: Engine; technician: () => boolean 
   ipcMain.handle('signin-authorise', async (_e, a: Partial<Authorisation>) => {
     techOnly();
     const clean = (v: unknown, n: number) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
-    const rec: Authorisation = { id: new Date().toISOString().replace(/[:.]/g, '-'), when: new Date().toISOString(), owner: clean(a?.owner, 120), check: clean(a?.check, 40), detail: clean(a?.detail, 400), technician: clean(a?.technician, 80), account: clean(a?.account, 200), accountName: clean(a?.accountName, 80), action: a?.action === 'add-admin' ? 'add-admin' : 'reset' };
+    const rec: Authorisation = { id: new Date().toISOString().replace(/[:.]/g, '-'), when: new Date().toISOString(), owner: clean(a?.owner, 120), check: clean(a?.check, 40), detail: clean(a?.detail, 400), technician: clean(a?.technician, 80), account: clean(a?.account, 200), accountName: clean(a?.accountName, 80), action: a?.action === 'add-admin' ? 'add-admin' : 'reset', computer: thisComputer() };
     const ci = clean(a?.checkin, 60);
     if (ci && readCheckIns().some((c) => c.id === ci)) rec.checkin = ci;
     const bad = authorisationProblems(rec);
@@ -83,7 +85,7 @@ export function registerSignin(ctx: { engine: Engine; technician: () => boolean 
     const acc = (await readAccounts()).accounts.find((a) => a.id === String(accountId));
     if (!acc) throw new Error('That account was not found. Read the accounts again.');
     const auth = findAuth(authId);
-    const why = resetRefusal(acc, { platform, elevated: isElevated(), canAsk: canAsk(), auth, now: new Date() });
+    const why = resetRefusal(acc, { platform, elevated: isElevated(), canAsk: canAsk(), auth, now: new Date(), computer: thisComputer() });
     if (why) throw new Error(why);
     const pw = newPasswordProblem(password, again, acc.name);
     if (pw) throw new Error(pw);

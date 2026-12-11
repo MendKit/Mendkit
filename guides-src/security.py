@@ -52,7 +52,8 @@ G('mk-uninstaller',MK,'Uninstall a program completely, with its leftovers','Runs
   'Anything another installed program also uses: a maker\'s key or folder used by its other products, files listed as shared DLLs, and common folders (Program Files, AppData, Common Files, the Windows folder).',
   'Runtimes, Windows parts and updates (marked in MendKit\'s program kinds list): other programs need them.',
   'Drivers are listed but never removed: use Device Manager or the maker\'s own removal tool. Security software often has its own removal tool that removes its drivers too.',
-  'Folders named only after the maker, not the program: other programs by the same maker may use them.']),
+  'Folders and registry keys named after the maker rather than the program (AppData\\Adobe, HKCU\\Software\\Adobe): other programs by the same maker keep their settings there. The line names the maker\'s other program when one is installed.',
+  'Leftovers in the quarantine and other records stay with the computer they were made on: MendKit run from a USB stick never offers one customer\'s leftovers on the next customer\'s computer.']),
  sec('Put leftovers back',[
   S('Open Undo Center. Under "Leftovers in the quarantine", click Put back beside the program and Yes, put them back.',see='Folders go back where they were; registry keys are imported from the copy saved before they were removed; scheduled tasks and firewall rules are recreated.'),
   'Something new at the same place is never replaced: that item stays in the quarantine and the log says so.',
