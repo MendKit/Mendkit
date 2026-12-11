@@ -141,7 +141,8 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   // ----- receiving (network) -----
   let topUpPeer: string | null = null;
   let records = new Map<string, MoveRecord>();
-  let rewriteQueue: { files: string[]; from: { home: string; platform: string }; to: { home: string; platform: Platform } }[] = [];
+  let rewriteQueue: { prefix?: string; files: string[]; from: { home: string; platform: string }; to: { home: string; platform: Platform } }[] = [];
+  let receiveNotes: string[] = [];
   const recordFor = (peer: PeerInfo): MoveRecord => {
     const id = peer.machine ?? `name-${peer.name}`;
     let r = records.get(id);
@@ -154,16 +155,28 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     receiveAccount = opts.account ?? null;
     records = new Map();
     rewriteQueue = [];
+    receiveNotes = [];
     const settingsDir = newArrivalDir();
     return {
       info: info(),
       rootsFor: (peer: PeerInfo) => {
         const accounts = localAccounts();
         const target = accounts.find((a) => path.resolve(a.home) === path.resolve(receiveAccount ?? home)) ?? accounts[0];
-        const fromAcc: AccountRef = { name: peer.user ?? peer.name, home: peer.home ?? '', platform: (peer.platform as Platform) ?? platform };
-        const plan = planAccounts([{ from: fromAcc, to: target }])[0];
-        const roots = { ...extraRoots('receive', settingsDir, peer), ...rootsForPlan(accountItems(target), plan) };
+        const fromPlatform = (peer.platform as Platform) ?? platform;
+        const fromAcc: AccountRef = { name: peer.user ?? peer.name, home: peer.home ?? `/${peer.name}`, platform: fromPlatform };
+        // Other accounts sent in the same move go to the account of the same name here, or else into the chosen one
+        // (each in a "From <name>" folder when several share an account).
+        const extras = (peer.accounts ?? []).map((a) => ({ n: a.n, from: { name: a.name, home: a.home, platform: fromPlatform }, to: accounts.find((x) => x.name.toLowerCase() === a.name.toLowerCase()) ?? target }));
+        const plans = planAccounts([{ from: fromAcc, to: target }, ...extras.map(({ from, to }) => ({ from, to }))]);
+        const roots: Record<string, string> = { ...extraRoots('receive', settingsDir, peer), ...rootsForPlan(accountItems(target), plans[0]) };
         if (peer.home && peer.platform) rewriteQueue.push({ files: [], from: { home: peer.home, platform: peer.platform }, to: { home: target.home, platform } });
+        for (const x of extras) {
+          const plan = plans.find((p) => p.from.home === x.from.home);
+          if (!plan) continue;
+          for (const [id, r] of Object.entries(rootsForPlan(accountItems(plan.to), plan))) roots[`u${x.n}:${id}`] = r;
+          if (peer.platform) rewriteQueue.push({ prefix: `u${x.n}:`, files: [], from: { home: x.from.home, platform: peer.platform }, to: { home: plan.to.home, platform } });
+          if (plan.note) receiveNotes.push(plan.note);
+        }
         return roots;
       },
       topUpFor: (peer: PeerInfo) => {
@@ -174,7 +187,9 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       },
       onArrived: (peer: PeerInfo, f: ArrivedFile) => {
         recordFor(peer).add(f);
-        if (f.how !== 'same' && !USER_FOLDERS.has(f.item) && rewriteQueue.length) rewriteQueue[rewriteQueue.length - 1].files.push(f.target);
+        const m = /^(u\d+:)(.*)$/.exec(f.item);
+        const q = rewriteQueue.find((x) => (x.prefix ?? '') === (m ? m[1] : ''));
+        if (f.how !== 'same' && !USER_FOLDERS.has(m ? m[2] : f.item) && q) q.files.push(f.target);
       },
       onSettings: (peer: PeerInfo, raw: unknown) => {
         try {
@@ -190,7 +205,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   };
   /** After a transfer arrived: save the move record, rewrite the old home folder in settings that just arrived. */
   const afterReceive = async (): Promise<string[]> => {
-    const notes: string[] = [];
+    const notes: string[] = [...receiveNotes];
     for (const r of records.values()) r.flush();
     for (const q of rewriteQueue) {
       const done = await rewriteArrived(q.files, q.from, q.to);

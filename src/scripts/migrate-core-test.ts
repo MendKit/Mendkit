@@ -569,6 +569,22 @@ async function testParallel(tmp: string): Promise<void> {
   let measured = 0;
   const m3 = await runSource({ host: '127.0.0.1', port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: big }], apps: null, probeBytes: 2 * 1024 * 1024, onEvent: (e) => e.phase === 'speed' && (measured = e.bytesPerSecond) }).done;
   must(measured > 0 && (m3.speed ?? 0) > 0, 'the speed was not measured');
+  // The first connection finishes its small files early and keeps the link alive while another sends a large one.
+  const mix = path.join(tmp, 'par-mix');
+  fs.mkdirSync(mix);
+  const mixWant: Record<string, string> = {};
+  // The first connection asks first and gets the small file at the top; the large one, in a subfolder, goes to the other.
+  const bigData = crypto.randomBytes(24 * 1024 * 1024);
+  fs.mkdirSync(path.join(mix, 'sub'));
+  fs.writeFileSync(path.join(mix, 'sub', 'big.bin'), bigData);
+  mixWant['sub/big.bin'] = sha(bigData);
+  fs.writeFileSync(path.join(mix, 'small.txt'), 'small');
+  mixWant['small.txt'] = sha('small');
+  const mixDst = path.join(tmp, 'par-mix-dst');
+  const dest2 = await startDestination({ name: 'new', roots: { documents: mixDst }, onEvent: () => undefined, port: 0, beacon: false });
+  const m4 = await runSource({ host: '127.0.0.1', port: dest2.port, code: dest2.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: mix }], apps: null, probeBytes: 0, workers: 2, keepAliveMs: 5, onEvent: () => undefined }).done;
+  dest2.stop();
+  must(m4.copied === 2 && same(mixDst, mixWant), 'a keep-alive from an idle connection broke the transfer');
   dest.stop();
   console.log(`migrate core: ${m.parallel} files in flight over encrypted links, every file checked by SHA-256, names that clash kept apart, speed measured OK`);
 }
@@ -766,7 +782,30 @@ async function testSettingsOverLink(tmp: string): Promise<void> {
   await runSource({ host: '127.0.0.1', port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, settings: b, probeBytes: 0, onEvent: () => undefined }).done;
   dest.stop();
   must(bundle && readBundle(bundle).wifi[0].key === 'homepass1', 'the settings (with the Wi-Fi password) did not come over the encrypted link');
-  console.log('migrate core: settings travel once over the encrypted link, with the Wi-Fi passwords, to a MendKit that knows them OK');
+  // Two people's accounts in one move: the receiver is told which items are whose, and maps each to an account here.
+  const mom = path.join(tmp, 'acc-mom');
+  const dad = path.join(tmp, 'acc-dad');
+  fs.mkdirSync(mom);
+  fs.mkdirSync(dad);
+  fs.writeFileSync(path.join(mom, 'letter.txt'), 'from mom');
+  fs.writeFileSync(path.join(dad, 'letter.txt'), 'from dad');
+  const family = path.join(tmp, 'acc-family');
+  let seen: any = null;
+  const d2 = await startDestination({
+    name: 'new', roots: {}, onEvent: () => undefined, port: 0, beacon: false,
+    rootsFor: (peer) => {
+      seen = peer;
+      const maps = [{ from: { name: peer.user!, home: peer.home!, platform: 'linux' as const }, to: { name: 'family', home: family, platform: 'linux' as const } }, ...(peer.accounts ?? []).map((a) => ({ from: { name: a.name, home: a.home, platform: 'linux' as const }, to: { name: 'family', home: family, platform: 'linux' as const } }))];
+      const plans = planAccounts(maps);
+      const roots: Record<string, string> = rootsForPlan([{ id: 'documents', label: 'Documents', root: path.join(family, 'Documents') }], plans[0]);
+      for (const a of peer.accounts ?? []) Object.assign(roots, Object.fromEntries(Object.entries(rootsForPlan([{ id: 'documents', label: 'Documents', root: path.join(family, 'Documents') }], plans.find((p) => p.from.home === a.home)!)).map(([k, v]) => [`u${a.n}:${k}`, v])));
+      return roots;
+    },
+  });
+  const acc = await runSource({ host: '127.0.0.1', port: d2.port, code: d2.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: mom }, { id: 'u1:documents', label: 'Dad: Documents', root: dad }], apps: null, probeBytes: 0, info: { user: 'Mom', home: '/home/mom', platform: 'linux', accounts: [{ n: 1, name: 'Dad', home: '/home/dad' }] }, onEvent: () => undefined }).done;
+  d2.stop();
+  must(acc.copied === 2 && seen?.accounts?.[0]?.name === 'Dad' && fs.readFileSync(path.join(family, 'Documents', 'From Mom', 'letter.txt'), 'utf8') === 'from mom' && fs.readFileSync(path.join(family, 'Documents', 'From Dad', 'letter.txt'), 'utf8') === 'from dad', 'two accounts sent in one move did not land in their own folders');
+  console.log('migrate core: settings travel once over the encrypted link, with the Wi-Fi passwords, to a MendKit that knows them; two accounts in one move land in their own folders OK');
 }
 
 export async function migrateCoreAsyncExtras(): Promise<void> {

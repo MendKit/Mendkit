@@ -2868,6 +2868,7 @@
       "t": "Start copying.",
       "see": "Each person's files go into the account chosen for them."
      },
+     "Over the network from a Windows computer (MendKit running as administrator): on the old computer, under the report's Choices, tick \"Also send <name>'s folders and app settings\" for each other person. On the new computer each goes into the account of the same name, or into the chosen account.",
      "Two old accounts into one new account: each person's files go into a \"From <name>\" folder inside Documents, Pictures and the others, so nothing mixes. Browser profiles and other app settings come from the first person only (an account can only have one); the report says so."
     ],
     "kind": "steps"

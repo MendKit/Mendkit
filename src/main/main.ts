@@ -571,7 +571,7 @@ function registerIpc(): void {
   ipcMain.handle('mig-scan', async () => ({ items: await scanItems(await core.sendItems('send')), canApps: process.platform !== 'linux' || catalog.manager !== null || hasFlatpak }));
   /** An address typed or found: a name, IPv4, or IPv6 (a direct cable's fe80::...%interface). */
   const goodHost = (h: string) => /^[A-Za-z0-9.\-]{1,253}$/.test(h) || /^[0-9A-Fa-f:]{2,45}(%[A-Za-z0-9_.\-]{1,32})?$/.test(h);
-  ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string }) => {
+  ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[] }) => {
     if (!goodHost(String(host))) throw new Error('That does not look like a computer address');
     if (!/^\d{6}$/.test(String(code))) throw new Error('The code is six digits');
     const p = Number(port);
@@ -584,12 +584,17 @@ function registerIpc(): void {
     const cap = parts.length ? await core.capture(parts, { keys: true, macAskWifi: opts?.macAskWifi === true, pfxPassword: pfx }) : null;
     try {
       const items = (await core.sendItems('send', cap?.dir)).filter((i) => want.has(i.id) || (i.id === SETTINGS_ITEM && !!cap));
+      // Other people's accounts on this computer, in the same move (Windows as administrator only: elsewhere the
+      // system does not let MendKit read another person's folders). Their items carry "u<n>:" before the id.
+      const others = core.localAccounts().filter((a, i) => i > 0 && Array.isArray(opts?.accounts) && opts!.accounts.includes(a.home));
+      const accounts = others.map((a, k) => ({ n: k + 1, name: a.name, home: a.home }));
+      for (const a of accounts) items.push(...core.accountItems({ name: a.name, home: a.home, platform: process.platform as 'win32' | 'darwin' | 'linux' }).filter((i) => want.has(i.id)).map((i) => ({ ...i, id: `u${a.n}:${i.id}`, label: `${a.name}: ${i.label}` })));
       if (!items.length && !includeApps) throw new Error('Choose at least one thing to move');
       const apps = includeApps === true ? await exportApps() : null;
       const started = new Date();
       let sentItems: ScannedItem[] = [];
       const notes: string[] = [];
-      const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, info: core.info(), settings: cap?.bundle ?? null, onEvent: (e) => {
+      const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, info: { ...core.info(), ...(accounts.length ? { accounts } : {}) }, settings: cap?.bundle ?? null, onEvent: (e) => {
         if (e.phase === 'manifest') sentItems = e.items;
         if (e.phase === 'older-peer') notes.push(e.message);
         if (e.phase !== 'done') mig(e);

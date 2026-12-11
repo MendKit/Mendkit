@@ -87,6 +87,8 @@ export interface PeerInfo {
   user?: string;
   home?: string;
   version?: string;
+  /** Other accounts sent in the same move (their items have ids "u<n>:<item>"). */
+  accounts?: { n: number; name: string; home: string }[];
 }
 
 export type MigrateEvent =
@@ -700,7 +702,13 @@ export interface DestinationOptions {
 const clean = (v: unknown, n = 260): string | undefined => (typeof v === 'string' && v.length && !/[\0]/.test(v) ? v.slice(0, n) : undefined);
 
 function peerFrom(hello: any): PeerInfo {
-  return { name: String(hello.name ?? '').slice(0, 64), machine: clean(hello.machine, 64), platform: ['win32', 'darwin', 'linux'].includes(hello.platform) ? hello.platform : undefined, user: clean(hello.user, 128), home: clean(hello.home), version: clean(hello.version, 32) };
+  const accounts = Array.isArray(hello.accounts)
+    ? hello.accounts
+        .slice(0, 20)
+        .map((a: any) => ({ n: Number(a?.n), name: clean(a?.name, 128) ?? '', home: clean(a?.home) ?? '' }))
+        .filter((a: { n: number; name: string; home: string }) => Number.isInteger(a.n) && a.n > 0 && a.n < 100 && a.name && a.home)
+    : [];
+  return { name: String(hello.name ?? '').slice(0, 64), machine: clean(hello.machine, 64), platform: ['win32', 'darwin', 'linux'].includes(hello.platform) ? hello.platform : undefined, user: clean(hello.user, 128), home: clean(hello.home), version: clean(hello.version, 32), ...(accounts.length ? { accounts } : {}) };
 }
 
 interface Session {
@@ -1137,6 +1145,8 @@ export interface SourceOptions {
   workers?: number;
   /** Size of the speed test after pairing (default 16 MB; 0 for none). */
   probeBytes?: number;
+  /** How often an idle first connection says the transfer is still going (default 20 seconds). */
+  keepAliveMs?: number;
 }
 
 function connect(host: string, port: number): Promise<net.Socket> {
@@ -1329,6 +1339,9 @@ export function runSource(opts: SourceOptions): SourceHandle {
         }
       };
 
+      // The first connection may finish its share long before a lane still sending a large file: it then tells the
+      // other side every 20 seconds that the transfer is still going, so neither side gives up on a quiet link.
+      let keepAlive: NodeJS.Timeout | null = null;
       const runLane = async (lane: Channel, extra: boolean) => {
         try {
           for (;;) {
@@ -1337,6 +1350,7 @@ export function runSource(opts: SourceOptions): SourceHandle {
             if (next.done) break;
             await sendFile(lane, next.value.spec, next.value.f);
           }
+          if (!extra && lanes.length > 1) keepAlive = setInterval(() => lane.sendJson({ t: 'busy' }).catch(() => undefined), opts.keepAliveMs ?? 20000);
           if (extra && !failure) {
             await lane.sendJson({ t: 'done' });
             await lane.recvJson('done-ack');
@@ -1349,7 +1363,11 @@ export function runSource(opts: SourceOptions): SourceHandle {
           if (extra) lane.close();
         }
       };
-      await Promise.all(lanes.map((lane, i) => runLane(lane, i > 0)));
+      try {
+        await Promise.all(lanes.map((lane, i) => runLane(lane, i > 0)));
+      } finally {
+        if (keepAlive) clearInterval(keepAlive);
+      }
       if (failure) throw failure;
 
       summary.cancelled = cancelled;

@@ -170,6 +170,7 @@ G('mk-move-accounts',MK,'A different user name, or several people in one move','
  sec('Several people',[
   S('In Copy from an old drive, choose the first person, then under Accounts tick "Also copy <name>\'s files" for the others and choose the account each goes into.'),
   S('Start copying.',see='Each person\'s files go into the account chosen for them.'),
+  S('Over the network from a Windows computer (MendKit running as administrator): on the old computer, under the report\'s Choices, tick "Also send <name>\'s folders and app settings" for each other person. On the new computer each goes into the account of the same name, or into the chosen account.'),
   'Two old accounts into one new account: each person\'s files go into a "From <name>" folder inside Documents, Pictures and the others, so nothing mixes. Browser profiles and other app settings come from the first person only (an account can only have one); the report says so.'],'steps'),
  sec('What the system allows',[
   'Windows: other accounts on the new computer can be chosen when MendKit runs as administrator.',

@@ -93,6 +93,16 @@ movePlus.reportBox = async function reportBox(view, role, old) {
     want.onchange = () => (pfx.hidden = !want.checked);
     extra.append(el('label', { className: 'mv-opt' }, want, ' Also bring the certificates\' private keys. They are saved in a file locked with the password below, which is needed again on the new computer. Keys Windows marks "not exportable" stay here.'), pfx);
   }
+  // Other people's accounts on this computer, in the same move (Windows, as administrator).
+  const others = [];
+  if (role === 'send') {
+    const acc = await api.moveAccounts().catch(() => null);
+    if (acc && acc.canOthers) for (const a of acc.accounts.filter((x) => !x.me)) {
+      const tick = el('input', { type: 'checkbox' });
+      others.push({ home: a.home, tick });
+      extra.append(el('label', { className: 'mv-opt' }, tick, ` Also send ${a.name}'s folders and app settings. On the new computer they go into the account of the same name, or into a "From ${a.name}" folder.`));
+    }
+  }
   if (extra.childNodes.length) holder.append(el('h3', { textContent: 'Choices' }), extra);
   // The customer copy (same look as the job report).
   const unticked = () => [...boxes.entries()].filter(([, b]) => !b.checked).map(([k]) => k);
@@ -117,6 +127,8 @@ movePlus.reportBox = async function reportBox(view, role, old) {
       const o = {};
       if (keysOnDrive) o.wifiKeysOnDrive = keysOnDrive.checked;
       if (askMac) o.macAskWifi = askMac.checked;
+      const acc = others.filter((x) => x.tick.checked).map((x) => x.home);
+      if (acc.length) o.accounts = acc;
       if (pfx && !pfx.hidden) {
         if (pfx.value.length < 8) throw new Error('Type a password of 8 or more characters for the certificates\' private keys, or untick that choice.');
         o.pfxPassword = pfx.value;
