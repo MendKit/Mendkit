@@ -3552,6 +3552,25 @@ function renderMigrate(view) {
       pick('restore', 'Restore from a drive', 'Copies a MendKit backup from a drive onto this computer. Nothing already here is overwritten.')));
     view.append(el('h2', { textContent: 'From a computer that will not start' }), el('div', { className: 'cards' },
       pick('olddrive', 'Copy from an old drive', 'Take the drive out of the old computer and connect it to this one (a USB adapter or dock works), or open a backup image of it. MendKit finds the people on it and copies their files and settings here.')));
+    // Top up before hand-back: offered once a move has arrived on this computer.
+    const topBox = el('div');
+    view.append(topBox);
+    api.moveTopups().then((tops) => {
+      if (!tops.length || !topBox.isConnected) return;
+      const t = tops[0];
+      const b = el('button', { className: 'big', textContent: `Top up from ${t.name}` });
+      b.onclick = () => {
+        mig.role = 'receive';
+        mig.recv = null;
+        mig.recvOpts = { topUp: t.peer };
+        show('migrate');
+      };
+      topBox.append(el('h2', { textContent: 'Before hand-back' }), el('div', { className: 'cards' }, el('div', { className: 'card choice' }, el('p', { className: 'lead', textContent: `${t.name} moved ${t.files.toLocaleString()} files here on ${new Date(t.last).toLocaleString()}. If it was used since, a top-up copies only what is new or changed there, and never replaces what was changed here.` }), b)));
+    }, () => undefined);
+    const apply = el('button', { className: 'big', textContent: 'Apply settings from the old computer' });
+    apply.onclick = () => movePlus.applyScreen();
+    view.append(el('h2', { textContent: 'Settings from the old computer' }), el('div', { className: 'cards' },
+      el('div', { className: 'card choice' }, el('p', { className: 'lead', textContent: 'After a move: add the old computer\'s Wi-Fi networks, printers, network drives, wallpaper, fonts and certificates here. Nothing already here is replaced; each change can be put back.' }), apply)));
     const check = el('button', { className: 'big', textContent: 'Check a copy' });
     check.onclick = () => showCopyCheck();
     view.append(el('h2', { textContent: 'Make sure nothing was left behind' }), el('div', { className: 'cards' },
@@ -3572,6 +3591,7 @@ function renderMigrate(view) {
     await api.migStop();
     mig.role = null;
     mig.recv = null;
+    mig.recvOpts = {};
     mig.peers.clear();
     setProgress(null);
     // The bottom panel no longer says it is waiting for, or sending to, the other computer.
@@ -3591,22 +3611,24 @@ function renderMigrate(view) {
 async function renderReceive(view) {
   if (!mig.recv) {
     try {
-      mig.recv = await api.migReceive();
+      mig.recv = await api.migReceive(mig.recvOpts || {});
     } catch (err) {
       return view.append(el('div', { className: 'notice bad' }, el('span', { textContent: 'Could not start receiving: ' + (err.message || err) })));
     }
   }
   if (state.screen !== 'migrate' || mig.role !== 'receive') return;
   const r = mig.recv;
-  const addr = r.addresses.map((a) => (r.port === 47601 ? a : `${a}:${r.port}`)).join('  or  ') || 'not connected to a network';
+  const addr = movePlus.addressText(r);
+  await movePlus.receiveOptions(view);
+  if (state.screen !== 'migrate' || mig.role !== 'receive') return;
   view.append(
     el('div', { className: 'hero code-hero' },
       el('div', {}, el('strong', { textContent: 'Type this code on the old computer' }),
         el('p', { textContent: `On the old computer open MendKit, choose Migrate, then Send, pick "${r.name}" and type the code. If this computer is not listed there, type this address instead: ${addr}` })),
       el('div', { className: 'code', textContent: `${r.code.slice(0, 3)} ${r.code.slice(3)}` })),
-    el('p', { className: 'lead note', textContent: 'If Windows asks, allow MendKit on private networks. Both computers must be on the same network.' }),
+    el('p', { className: 'lead note', textContent: 'If Windows asks, allow MendKit on private networks. Both computers must be on the same network, or joined by a cable: an Ethernet cable straight between them, or a USB-C or Thunderbolt cable (Thunderbolt networking) is fastest.' }),
     mig.status);
-  migStatus('Waiting for the old computer...');
+  migStatus(r.topUp ? 'Waiting for the old computer to send again (top up)...' : 'Waiting for the old computer...');
 }
 
 function addAppsButton() {
@@ -3654,12 +3676,10 @@ async function renderPasswords(view) {
 }
 
 async function renderBackup(view) {
-  view.append(el('p', { className: 'lead', textContent: 'Looking at what is on this computer...' }));
-  const scan = await api.migScan();
-  if (state.screen !== 'migrate' || mig.role !== 'backup') return;
-  view.lastChild.remove();
   view.append(el('h2', { textContent: '1. What to back up' }));
-  const list = itemChecklist(view, scan, 'Saved with the backup so a restore can reinstall the ones it can match, even on a different system.');
+  const list = await movePlus.reportBox(view, 'backup');
+  if (state.screen !== 'migrate' || mig.role !== 'backup') return;
+  list.bytes = () => (list.report && list.report.estimate ? list.report.estimate.bytes : 0);
   view.append(el('h2', { textContent: '2. Where to save it' }));
   const where = el('p', { className: 'lead', textContent: 'No drive chosen yet.' });
   const go = el('button', { className: 'big run', textContent: 'Start backup', disabled: true });
@@ -3677,12 +3697,19 @@ async function renderBackup(view) {
   };
   go.onclick = () => {
     if (!picked) return;
+    let opts;
+    try {
+      opts = list.opts();
+    } catch (err) {
+      return migStatus(err.message);
+    }
     migStatus('Starting backup...');
     run(async () => {
-      const summary = await api.migBackup(list.ids(), list.apps());
+      const summary = await api.migBackup(list.ids(), list.apps(), opts);
       setProgress(1);
       $('#runStatus').textContent = `${summary.title}: finished.`;
       showResults(summary);
+      movePlus.afterResults(summary);
     }, api.migCancel).then(() => mig.status && mig.status.isConnected && (mig.status.textContent = $('#runStatus').textContent));
   };
   view.append(el('div', { className: 'toolbar' }, choose), where,
@@ -3718,9 +3745,10 @@ function renderRestore(view) {
         $('#runStatus').textContent = `${r.summary.title}: finished.`;
         showResults(r.summary);
         if (r.canInstallApps) addAppsButton();
+        movePlus.afterResults({ canApplySettings: r.canApplySettings });
       }, api.migCancel).then(() => mig.status && mig.status.isConnected && (mig.status.textContent = $('#runStatus').textContent));
     };
-    info.append(t, el('p', { className: 'lead note', textContent: `Files already on this computer are not overwritten. A different file with the same name is kept alongside as "name (restored)".${b.hasApps ? ' The backup includes an app list you can reinstall afterwards.' : ''}` }), el('div', { className: 'toolbar' }, go));
+    info.append(t, el('p', { className: 'lead note', textContent: `Files already on this computer are not overwritten. A different file with the same name is kept alongside as "name (restored)".${b.hasApps ? ' The backup includes an app list you can reinstall afterwards.' : ''}${b.hasSettings ? ' It also holds settings (Wi-Fi, printers and more): after the restore, choose Apply settings from the old computer.' : ''}` }), el('div', { className: 'toolbar' }, go));
     syncButtons();
   };
   view.append(el('h2', { textContent: '1. Where the backup is' }), el('div', { className: 'toolbar' }, choose), info, mig.status);
@@ -3771,7 +3799,9 @@ function renderOldDrive(view) {
     try {
       d = await api.oldPick();
     } catch (err) {
-      return migStatus(errText(err));
+      migStatus(errText(err));
+      info.replaceChildren();
+      return movePlus.bitlockerHelp(info);
     }
     if (!d) return;
     const kinds = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
@@ -3821,28 +3851,43 @@ function renderOldDrive(view) {
       }
       detail.replaceChildren(el('h2', { textContent: '3. What to copy' }));
       if (scan.locked.length) detail.append(el('div', { className: 'notice' }, el('span', { textContent: `Still closed: ${scan.locked.join(', ')}. Files in ${scan.locked.length === 1 ? 'it' : 'them'} are skipped. ${state.info.platform === 'darwin' ? 'Check MendKit has Full Disk Access (Permissions in the menu).' : 'A drive protected by BitLocker or FileVault has to be unlocked first.'}` })));
-      if (!scan.items.length) detail.append(el('p', { className: 'lead', textContent: 'No files could be read there. If the old drive came from a Windows computer, start MendKit as administrator and try again. A drive protected by BitLocker or FileVault has to be unlocked first.' }));
-      const t = el('table');
-      const checks = [];
-      for (const it of scan.items) {
-        const box = el('input', { type: 'checkbox', checked: it.available, disabled: !it.available });
-        checks.push({ id: it.id, box });
-        t.append(el('tr', {}, el('td', { className: 'chk' }, box), el('td', {}, el('strong', { textContent: it.label }), ...(it.available ? [] : [el('br'), el('small', { textContent: 'Not available on this kind of computer' })])), el('td', { className: 'act', textContent: `${it.files.toLocaleString()} files, ${fmtSize(it.bytes)}` })));
+      if (!scan.items.length) {
+        detail.append(el('p', { className: 'lead', textContent: 'No files could be read there. If the old drive came from a Windows computer, start MendKit as administrator and try again.' }));
+        await movePlus.bitlockerHelp(detail);
       }
-      const appsBox = el('input', { type: 'checkbox', checked: scan.apps.length > 0 });
-      if (scan.apps.length) t.append(el('tr', {}, el('td', { className: 'chk' }, appsBox), el('td', {}, el('strong', { textContent: 'App list' }), el('br'), el('small', { textContent: `Found on the old drive: ${scan.apps.join(', ')}. This computer can reinstall the ones it can match. It is a best guess from the old program folders.` })), el('td', { className: 'act', textContent: `${scan.apps.length} apps` })));
+      // Whose account the files go into, and other people on the old drive copied in the same run.
+      const acc = await api.moveAccounts().catch(() => null);
+      const accounts = acc ? acc.accounts : [];
+      const pickAccount = (selected) => el('select', { className: 'text' }, ...accounts.map((a) => el('option', { value: a.home, textContent: a.me ? `${a.name} (this account)` : a.name, selected: a.home === selected })));
+      const mainTo = pickAccount((accounts.find((a) => a.me) || {}).home);
+      const others = [];
+      if (accounts.length > 1 || d.profiles.length > 1) {
+        const box = el('div', { className: 'card up mv-options' }, el('strong', { textContent: 'Accounts' }), el('p', { className: 'lead note', textContent: `${d.profiles[Number(who.value)].name}'s files go into:` }), mainTo);
+        d.profiles.forEach((p, i) => {
+          if (i === Number(who.value)) return;
+          const tick = el('input', { type: 'checkbox' });
+          const to = pickAccount((accounts.find((a) => a.me) || {}).home);
+          others.push({ index: i, tick, to });
+          box.append(el('label', { className: 'mv-opt' }, tick, ` Also copy ${p.name}'s files, into `), to);
+        });
+        box.append(el('p', { className: 'lead note', textContent: acc && acc.canOthers ? 'When two old accounts go into one, each person\'s files go into a "From <name>" folder so nothing mixes, and the app settings come from the first.' : 'Other accounts on this computer can be chosen when MendKit runs as administrator on Windows. On a Mac or Linux computer, sign in as each person and copy their files there.' }));
+        detail.append(box);
+      }
+      const list = await movePlus.reportBox(detail, 'olddrive', { index: Number(who.value), apps: scan.apps });
       const go = el('button', { className: 'big run', textContent: 'Start copying' });
       go.onclick = () => {
         migStatus('Starting...');
         run(async () => {
-          const r = await api.oldImport(Number(who.value), checks.filter((c) => c.box.checked).map((c) => c.id), scan.apps.length > 0 && appsBox.checked);
+          const also = others.filter((o) => o.tick.checked).map((o) => ({ index: o.index, to: o.to.value }));
+          const r = await api.oldImport(Number(who.value), list.ids(), list.apps(), also, mainTo.value);
           setProgress(1);
           $('#runStatus').textContent = `${r.summary.title}: finished.`;
           showResults(r.summary);
           if (r.canInstallApps) addAppsButton();
+          movePlus.afterResults({ canApplySettings: r.canApplySettings });
         }, api.migCancel).then(() => mig.status && mig.status.isConnected && (mig.status.textContent = $('#runStatus').textContent));
       };
-      detail.append(t, el('p', { className: 'lead note', textContent: 'Nothing on the old drive is changed. Files already on this computer are not overwritten; a different file with the same name is kept alongside as "name (restored)". Saved passwords and cookies are not copied.' }), el('div', { className: 'toolbar' }, go));
+      detail.append(el('p', { className: 'lead note', textContent: 'Nothing on the old drive is changed. Files already on this computer are not overwritten; a different file with the same name is kept alongside as "name (restored)". Saved passwords and cookies are not copied.' }), el('div', { className: 'toolbar' }, go));
       syncButtons();
     };
     who.onchange = () => load();
@@ -4015,25 +4060,29 @@ async function renderDrive(view) {
 }
 
 async function renderSend(view) {
-  view.append(el('p', { className: 'lead', textContent: 'Looking at what is on this computer...' }));
   mig.peers.clear();
   await api.migFind();
-  const scan = await api.migScan();
   if (state.screen !== 'migrate' || mig.role !== 'send') return;
-  view.lastChild.remove();
-
   view.append(el('h2', { textContent: '1. What to move' }));
-  const list = itemChecklist(view, scan, 'The new computer reinstalls the ones it can match, even on a different system. Programs are not copied directly.');
+  const list = await movePlus.reportBox(view, 'send');
+  if (state.screen !== 'migrate' || mig.role !== 'send') return;
 
   view.append(el('h2', { textContent: '2. The new computer' }));
   const peerBox = el('div', { className: 'peers' });
-  const manual = el('input', { type: 'text', placeholder: 'or type its address, like 192.168.1.20', className: 'text' });
+  const manual = el('input', { type: 'text', placeholder: 'or type its address, like 192.168.1.20 or 169.254.10.2', className: 'text' });
   let chosen = null;
   mig.paint = () => {
     peerBox.replaceChildren();
     if (!mig.peers.size) peerBox.append(el('p', { className: 'lead', textContent: 'Searching the network... Open Migrate, then Receive, on the new computer.' }));
+    // The same computer seen on two links (Wi-Fi and a direct cable) is listed once, by the cable.
+    const best = new Map();
     for (const p of mig.peers.values()) {
-      const b = el('button', { className: chosen === p.host ? '' : 'ghost', textContent: `${p.name} (${p.host})` });
+      const k = p.id || p.host;
+      const had = best.get(k);
+      if (!had || (p.direct && !had.direct)) best.set(k, p);
+    }
+    for (const p of best.values()) {
+      const b = el('button', { className: chosen === p.host ? '' : 'ghost', textContent: `${p.name} (${p.direct ? 'direct cable, ' : ''}${p.host})` });
       b.onclick = () => {
         chosen = p.host;
         manual.value = '';
@@ -4051,18 +4100,29 @@ async function renderSend(view) {
   go.onclick = () => {
     let host = manual.value.trim() || chosen;
     let port = 47601;
-    if (host && manual.value.trim() && host.includes(':')) [host, port] = [host.split(':')[0], Number(host.split(':')[1])];
+    const typed = manual.value.trim();
+    // "[fe80::1%eth0]:47601" or "192.168.1.20:47601"; a bare IPv6 address has several colons and no port.
+    const v6 = /^\[([^\]]+)\](?::(\d+))?$/.exec(typed);
+    if (v6) [host, port] = [v6[1], Number(v6[2] || 47601)];
+    else if (host && typed && (host.match(/:/g) || []).length === 1) [host, port] = [host.split(':')[0], Number(host.split(':')[1])];
     else if (host && mig.peers.has(host)) port = mig.peers.get(host).port;
     const digits = code.value.replace(/\D/g, '');
     if (!host) return migStatus('Choose the new computer or type its address.');
     if (digits.length !== 6) return migStatus('Type the six-digit code shown on the new computer.');
     const ids = list.ids();
+    let opts;
+    try {
+      opts = list.opts();
+    } catch (err) {
+      return migStatus(err.message);
+    }
     migStatus('Connecting...');
     run(async () => {
-      const summary = await api.migSend(host, port, digits, ids, list.apps());
+      const summary = await api.migSend(host, port, digits, ids, list.apps(), opts);
       setProgress(1);
       $('#runStatus').textContent = `${summary.title}: finished.`;
       showResults(summary);
+      movePlus.afterResults(summary);
     }, api.migCancel).then(() => mig.status && mig.status.isConnected && (mig.status.textContent = $('#runStatus').textContent));
   };
   view.append(el('div', { className: 'toolbar' }, code, go), mig.status);
@@ -4077,8 +4137,10 @@ api.onMigrate((e) => {
   else if (e.phase === 'manifest') migStatus(`${e.totalFiles.toLocaleString()} files, ${fmtSize(e.totalBytes)} to check and copy.`);
   else if (e.phase === 'progress') {
     setProgress(e.totalBytes ? e.bytesDone / e.totalBytes : e.totalFiles ? e.filesDone / e.totalFiles : 1);
-    migStatus(`${fmtSize(e.bytesDone)} of ${fmtSize(e.totalBytes)}, ${e.filesDone.toLocaleString()} of ${e.totalFiles.toLocaleString()} files${e.current ? ` - ${e.current}` : ''}`);
-  } else if (e.phase === 'error') migStatus(e.message);
+    migStatus(`${fmtSize(e.bytesDone)} of ${fmtSize(e.totalBytes)}, ${e.filesDone.toLocaleString()} of ${e.totalFiles.toLocaleString()} files${movePlus.progressText(e)}${e.current ? ` - ${e.current}` : ''}`);
+  } else if (e.phase === 'speed') migStatus(`Measured ${Math.max(1, Math.round(e.bytesPerSecond / 1e6))} MB/s, ${e.parallel} files at a time. Starting...`);
+  else if (e.phase === 'older-peer') migSafeStatus(e.message);
+  else if (e.phase === 'error') migStatus(e.message);
   else if (e.phase === 'locked') migStatus('Too many wrong codes. Choose Start over to get a new code.');
   else if (e.phase === 'done') {
     setProgress(1);
@@ -4087,6 +4149,7 @@ api.onMigrate((e) => {
     renderNav();
     showResults(e.summary);
     if (e.canInstallApps) addAppsButton();
+    movePlus.afterResults(e);
   }
 });
 

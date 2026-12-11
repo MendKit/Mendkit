@@ -28,6 +28,7 @@ import { runSafetyChecks } from './safety-check';
 import { features2Tests } from './features2-test';
 import { jobsTests } from './jobs-test';
 import { winsuiteTests } from './winsuite-test';
+import { migrateCoreAsyncExtras, migrateCoreTests } from './migrate-core-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -986,6 +987,8 @@ async function main(): Promise<void> {
   await features2Tests(path.join(__dirname, '..', '..'));
   await jobsTests(path.join(__dirname, '..', '..'));
   await winsuiteTests(path.join(__dirname, '..', '..'));
+  await migrateCoreTests(path.join(__dirname, '..', '..'));
+  await migrateCoreAsyncExtras();
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

@@ -22,6 +22,8 @@ import { grantAccessCommand, grantRecord, isLiveProfile, revokeAccessCommand } f
 import { freeTarget } from '../engine/backup';
 import { runBackup, runRestore } from '../engine/backup';
 import { driveFingerprint, isProtected, linuxDiskHolds, macPhysicalDisk } from '../engine/wipe';
+import { APPLY_SAFETY, applyPlan, emptyBundle, undoCommand, UndoRecord } from '../engine/sysmove';
+import { hiveLoadScript, HIVE_SWEEP_SCRIPT } from '../engine/olddrive';
 
 export async function runSafetyChecks(root: string): Promise<void> {
   const defs = path.join(root, 'definitions');
@@ -80,6 +82,43 @@ export async function runSafetyChecks(root: string): Promise<void> {
   // Free up space, Old kernels (Linux): kernel packages only, never apt autoremove (which removes any unneeded package).
   built.push({ id: 'space-kernels', name: '', description: '', exec: 'sh', args: ['-c', OLD_KERNELS_SCRIPT], admin: true });
   if (/autoremove/.test(OLD_KERNELS_SCRIPT) || !/uname -r/.test(OLD_KERNELS_SCRIPT) || !/apt-get -s purge/.test(OLD_KERNELS_SCRIPT) || !/rpm -e --test/.test(OLD_KERNELS_SCRIPT)) problems.push('The old-kernel removal must keep the running kernel and check with the package manager first, and must never use autoremove');
+  // Migrate: every settings change built for the new computer (Wi-Fi, printers, drives, desktop, fonts, certificates)
+  // and every undo of one, on each system, carries a warning and an undo, runs values from the old computer as
+  // written, and never puts a Wi-Fi password in a command line except macOS's networksetup (no other way there).
+  for (const [k, sd] of Object.entries(APPLY_SAFETY)) problems.push(...safetyProblems({ id: `move-${k}`, name: k, description: '', exec: 'x', args: [], admin: false, safety: sd }));
+  const sb = emptyBundle('win32', 'old', 'ann', 'C:\\Users\\ann');
+  sb.wifiKeys = true;
+  sb.wifi = [{ ssid: 'Home %USERNAME%', name: 'Home %USERNAME%', hidden: true, kind: 'wpa2-psk', autoConnect: true, key: 'MK-SECRET-KEY' }];
+  sb.printers = [{ name: 'Office', driver: 'HP Universal Printing PCL 6', connection: 'network', host: '10.0.0.5', uri: 'ipp://10.0.0.5/ipp/print', isDefault: true }];
+  sb.printbrm = 'printers/p.printerExport';
+  sb.drives = [{ letter: 'Y', path: '\\\\nas\\share' }];
+  sb.desktop = { wallpaper: { file: 'wallpaper/w.jpg', name: 'w.jpg' }, pins: ['x'], defaults: [{ what: 'Web browser', mime: 'x-scheme-handler/http', app: 'Firefox', id: 'firefox.desktop' }], favorites: { schema: 'org.gnome.shell', ids: ['firefox.desktop'] }, dockApps: ['file:///Applications/Safari.app/'] };
+  sb.fonts = [{ name: 'Lato (TrueType)', file: 'Lato.ttf' }];
+  sb.certs = [{ subject: 'Ann', issuer: 'CA', thumb: 'A'.repeat(40), expires: '2099-01-01T00:00:00Z', hasKey: false, exportable: false, file: 'certs/a.cer' }];
+  for (const p of PLATFORMS) {
+    const here = { platform: p, wifi: [], printers: [], printerDrivers: ['HP Universal Printing PCL 6'], letters: ['C'], bookmarks: [], desktopIds: ['firefox.desktop'], macApps: ['/Applications/Safari.app'], linuxDesktop: 'gnome' as const, wifiDevice: 'en0' };
+    for (const e of applyPlan({ ...sb, platform: p }, here, { settingsDir: '/tmp/s', fontsDir: 'C:\\F', dockBackup: '/tmp/d.plist' })) {
+      if (e.verdict === 'move' && (e.command || e.action) && e.command?.safety?.level !== 'routine' && (!e.safety || !e.safety.undo)) problems.push(`${p} Migrate setting "${e.id}" changes the computer without a safety block`);
+      if (!e.command) continue;
+      built.push(e.command);
+      problems.push(...safetyProblems(e.command).map((x) => `${p} Migrate: ${x}`));
+      if (!e.command.literalArgs && e.command.safety?.level !== 'routine') problems.push(`${p} Migrate "${e.command.id}" must run values from the old computer as written (literalArgs)`);
+      if (p !== 'darwin' && [e.command.exec, ...e.command.args].join(' ').includes('MK-SECRET-KEY')) problems.push(`${p} Migrate "${e.command.id}" puts a Wi-Fi password in a command line`);
+      if (/-O\s*FORCE/i.test(e.command.args.join(' '))) problems.push('PrintBrm must never replace printers that are already there');
+    }
+  }
+  const recs: UndoRecord[] = [{ kind: 'wifi', platform: 'win32', name: 'Home' }, { kind: 'wifi', platform: 'linux', name: 'Home' }, { kind: 'wifi', platform: 'darwin', name: 'Home', device: 'en0' }, { kind: 'printer', platform: 'win32', name: 'Office' }, { kind: 'printer', platform: 'darwin', name: 'Office' }, { kind: 'drive', letter: 'Y' }, { kind: 'wallpaper', platform: 'linux', previous: '/x.jpg' }, { kind: 'dock', backup: '/tmp/d.plist' }, { kind: 'favorites', schema: 'org.gnome.shell', previous: "['a.desktop']" }, { kind: 'default-app', mime: 'text/html', previous: 'firefox.desktop' }, { kind: 'font', valueName: 'Lato (TrueType)' }, { kind: 'cert', platform: 'win32', thumb: 'A'.repeat(40) }, { kind: 'cert', platform: 'darwin', thumb: 'A'.repeat(40) }, { kind: 'cert', platform: 'linux', thumb: 'A'.repeat(40) }];
+  for (const r of recs) {
+    const c = undoCommand(r);
+    if (!c) problems.push(`Migrate undo for ${r.kind} cannot be built`);
+    else {
+      built.push(c);
+      if (!c.literalArgs) problems.push(`Migrate undo "${c.id}" must run as written (literalArgs)`);
+    }
+  }
+  // The old drive's registry: loaded from a copy, always unloaded (finally), and only under MendKit's own name.
+  const hs = hiveLoadScript('C:\\t\\NTUSER.DAT', 'MendKit-Old-0123abcd', ['Network']);
+  if (!/finally \{[\s\S]*reg\.exe unload/.test(hs) || /reg\.exe (add|delete|import|restore)/i.test(hs + HIVE_SWEEP_SCRIPT)) problems.push('The old drive registry script must always unload its copy and never change a hive');
   for (const c of built) problems.push(...dangerProblems(c, allow.commands, 'built '));
 
   // Tweak presets and setup profiles are applied in one go, so none may switch on a tweak that deletes files for good.
@@ -107,7 +146,7 @@ export async function runSafetyChecks(root: string): Promise<void> {
   }
   // The screens must pass that confirmation only from inside a question (confirmFirst) or the typed ERASE box.
   const ui = fs.readdirSync(path.join(root, 'renderer')).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8')).join('\n');
-  for (const call of ['runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true', 'profileApply(p.id, true']) {
+  for (const call of ['moveSettingsApply(chosen.map((e) => e.id), true', 'runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true', 'profileApply(p.id, true']) {
     const at = ui.indexOf(`api.${call}`);
     if (at < 0) problems.push(`The screen no longer calls api.${call}`);
     else if (!/confirmFirst\(|twoStep\(|const act = async/.test(ui.slice(Math.max(0, at - 1500), at))) problems.push(`api.${call} is not behind a question`);

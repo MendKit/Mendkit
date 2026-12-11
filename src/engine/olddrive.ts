@@ -1,6 +1,8 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AppDef, AppList } from './apps';
+import { dumpHive, Hive, HiveDump, HiveError } from './regf';
 import { ItemSpec } from './migrate';
 import { CommandDef, Platform } from './types';
 
@@ -295,4 +297,235 @@ export function revokeAccessCommand(g: AccessGrant): CommandDef {
   else if (g.kind === 'modes') script = `[ -s ${shq(g.backup ?? '')} ] || { echo NO_SAVED_MODES; exit 1; }; while IFS= read -r line; do m=\${line%% *}; f=\${line#* }; [ -e "$f" ] && chmod "$m" "$f"; done < ${shq(g.backup ?? '')}; echo ACCESS_REMOVED`;
   else script = `[ -d ${shq(g.home)} ] || { echo NOT_CONNECTED; exit 1; }; setfacl -R -x u:${g.uid} ${shq(g.home)} && echo ACCESS_REMOVED`;
   return { ...base, exec: 'sh', args: ['-c', script], friendly };
+}
+
+// ---------- Settings from the old drive's own registry (NTUSER.DAT and the SOFTWARE hive) ----------
+
+/**
+ * The registry keys read from an old Windows drive. Everything else in the hives is left alone. Values that hold
+ * passwords (Outlook's, Wi-Fi keys, which are encrypted for the old computer anyway) are never in these keys.
+ */
+export const OLD_HIVE_KEYS = {
+  ntuser: [
+    'Network',
+    'Printers\\Connections',
+    'Control Panel\\Desktop',
+    'Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts',
+    'Software\\Microsoft\\Office\\16.0\\Outlook\\Profiles',
+    'Software\\Microsoft\\Office\\15.0\\Outlook\\Profiles',
+    'Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice',
+    'Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\mailto\\UserChoice',
+    'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf\\UserChoice',
+    'Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows',
+  ],
+  software: ['Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers', 'Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles', 'Microsoft\\Office\\ClickToRun\\Configuration'],
+};
+
+/** Where an old Windows profile's hives are: its NTUSER.DAT and the old system's SOFTWARE hive (when the whole drive is there). */
+export function hiveFiles(p: OldProfile): { ntuser: string | null; software: string | null } {
+  const fileIn = (dir: string | null, name: string): string | null => {
+    if (!dir) return null;
+    try {
+      const hit = fs.readdirSync(dir).find((f) => f.toLowerCase() === name.toLowerCase());
+      return hit && fs.statSync(path.join(dir, hit)).isFile() ? path.join(dir, hit) : null;
+    } catch {
+      return null;
+    }
+  };
+  const win = child(p.systemRoot, 'Windows');
+  const sys32 = win ? child(win, 'System32') : null;
+  const config = sys32 ? child(sys32, 'config') : null;
+  return { ntuser: p.platform === 'win32' ? fileIn(p.home, 'NTUSER.DAT') : null, software: p.platform === 'win32' ? fileIn(config, 'SOFTWARE') : null };
+}
+
+/**
+ * Copies a hive and its transaction logs (.LOG1, .LOG2) into a folder on THIS computer, so that loading it can
+ * never write to the old drive (Windows replays the logs into the file it loads). Returns the copy.
+ */
+export function copyHive(file: string, intoDir: string): string {
+  fs.mkdirSync(intoDir, { recursive: true });
+  const base = path.basename(file);
+  const out = path.join(intoDir, base);
+  fs.copyFileSync(file, out, fs.constants.COPYFILE_EXCL);
+  const dir = path.dirname(file);
+  for (const f of fs.readdirSync(dir)) {
+    if (f.toLowerCase() === `${base}.log1`.toLowerCase() || f.toLowerCase() === `${base}.log2`.toLowerCase()) {
+      try {
+        fs.copyFileSync(path.join(dir, f), path.join(intoDir, f), fs.constants.COPYFILE_EXCL);
+      } catch {
+        /* a log that cannot be read: the hive is still usable */
+      }
+    }
+  }
+  return out;
+}
+
+/** A name for a loaded hive that cannot clash with Windows' own: MendKit-Old-<8 hex>. */
+export const hiveMountName = (): string => `MendKit-Old-${crypto.randomBytes(4).toString('hex')}`;
+export const isHiveMountName = (s: string): boolean => /^MendKit-Old-[0-9a-f]{8}$/.test(s);
+
+/**
+ * Windows, as administrator: the PowerShell that loads a hive copy under HKU\<name>, reads the listed keys (to
+ * `depth` levels) as JSON, and always unloads it again, even when reading fails. PowerShell keeps handles to
+ * the keys it read until they are collected, so it collects them and tries the unload up to five times.
+ * Prints MK_UNLOADED, or MK_UNLOAD_FAILED when Windows would not let go (then MendKit tries again later).
+ */
+export function hiveLoadScript(copy: string, name: string, keys: string[], depth = 3): string {
+  if (!isHiveMountName(name)) throw new Error('Bad hive name');
+  const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$name = ${psq(name)}; $file = ${psq(copy)}`,
+    `$keys = @(${keys.map(psq).join(', ')})`,
+    "$out = @{}",
+    "& reg.exe load \"HKU\\$name\" $file 2>&1 | Out-Null",
+    "if ($LASTEXITCODE -ne 0) { 'MK_LOAD_FAILED'; exit 2 }",
+    'try {',
+    '  function Dump($path, $rel, $left) {',
+    '    $k = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue',
+    '    if (-not $k) { return }',
+    '    $vals = @{}',
+    '    foreach ($v in $k.GetValueNames()) {',
+    "      $kind = $k.GetValueKind($v); $d = $k.GetValue($v, $null, 'DoNotExpandEnvironmentNames')",
+    "      $t = switch ($kind) { 'String' {1} 'ExpandString' {2} 'Binary' {3} 'DWord' {4} 'MultiString' {7} 'QWord' {11} default {0} }",
+    '      if ($d -is [byte[]]) { $d = [Convert]::ToBase64String($d) }',
+    '      $vals[$v] = @{ type = $t; data = $d }',
+    '    }',
+    '    $subs = @($k.GetSubKeyNames())',
+    '    $script:out[$rel] = @{ values = $vals; subkeys = $subs }',
+    '    $k.Close()',
+    '    if ($left -gt 0) { foreach ($s in $subs) { Dump "$path\\$s" "$rel\\$s" ($left - 1) } }',
+    '  }',
+    `  foreach ($r in $keys) { Dump "Registry::HKEY_USERS\\$name\\$r" $r ${depth} }`,
+    "  'MK_DUMP ' + (@{ keys = $out } | ConvertTo-Json -Depth 12 -Compress)",
+    '} catch {',
+    "  'MK_READ_FAILED ' + $_.Exception.Message",
+    '} finally {',
+    '  $ok = $false',
+    '  for ($i = 0; $i -lt 5 -and -not $ok; $i++) {',
+    '    [gc]::Collect(); [gc]::WaitForPendingFinalizers()',
+    '    & reg.exe unload "HKU\\$name" 2>&1 | Out-Null',
+    '    $ok = ($LASTEXITCODE -eq 0)',
+    '    if (-not $ok) { Start-Sleep -Milliseconds 500 }',
+    '  }',
+    "  if ($ok) { 'MK_UNLOADED' } else { 'MK_UNLOAD_FAILED' }",
+    '}',
+  ].join('\n');
+}
+
+/** The PowerShell that unloads MendKit's hives left loaded by an earlier run that was stopped (HKU\MendKit-Old-*). */
+export const HIVE_SWEEP_SCRIPT = [
+  "$left = @(Get-ChildItem -LiteralPath 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^MendKit-Old-[0-9a-f]{8}$' } | ForEach-Object { $_.PSChildName })",
+  'foreach ($n in $left) { [gc]::Collect(); & reg.exe unload "HKU\\$n" 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { "MK_SWEPT $n" } else { "MK_STILL_LOADED $n" } }',
+].join('\n');
+
+export interface HiveRunner {
+  /** Loads the copy under the name, reads the keys and unloads it; returns what the script printed. */
+  run(script: string, signal?: AbortSignal): Promise<string>;
+}
+
+export interface HiveRead {
+  dump: HiveDump | null;
+  /** The hive copy was let go of. When false, MendKit unloads it at its next start (the copy is MendKit's own, so the old drive is never affected). */
+  unloaded: boolean;
+  /** What went wrong, in plain words. */
+  problem?: string;
+}
+
+/**
+ * Reads an old hive. The file is always copied to this computer first; the old drive is only read.
+ * As administrator on Windows the copy is loaded with `reg load` under a temporary name and always unloaded
+ * (hiveLoadScript); a run stopped part-way is cleaned up by HIVE_SWEEP_SCRIPT at the next start. Everywhere
+ * else (Mac, Linux, Windows without administrator rights) the copy is read by MendKit's own read-only reader.
+ */
+export async function readOldHive(file: string, keys: string[], opts: { workDir: string; useReg: boolean; runner?: HiveRunner; signal?: AbortSignal; depth?: number }): Promise<HiveRead> {
+  const dir = fs.mkdtempSync(path.join(opts.workDir, 'mk-hive-'));
+  let copy: string;
+  try {
+    copy = copyHive(file, dir);
+  } catch (err) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { dump: null, unloaded: true, problem: `The registry file on the old drive could not be read (${(err as NodeJS.ErrnoException).code ?? (err as Error).message}).` };
+  }
+  try {
+    if (!opts.useReg || !opts.runner) {
+      try {
+        return { dump: dumpHive(Hive.open(copy), keys, opts.depth ?? 3), unloaded: true };
+      } catch (err) {
+        return { dump: null, unloaded: true, problem: err instanceof HiveError ? `${err.message}.` : `The registry file could not be read (${(err as Error).message}).` };
+      }
+    }
+    const name = hiveMountName();
+    let out = '';
+    try {
+      out = await opts.runner.run(hiveLoadScript(copy, name, keys, opts.depth ?? 3), opts.signal);
+    } catch (err) {
+      out = `MK_READ_FAILED ${(err as Error).message}`;
+    }
+    const unloaded = /MK_UNLOADED/.test(out) || /MK_LOAD_FAILED/.test(out);
+    const m = /MK_DUMP (\{[\s\S]*\})\s*$/m.exec(out);
+    let dump: HiveDump | null = null;
+    if (m) {
+      try {
+        dump = JSON.parse(m[1]) as HiveDump;
+      } catch {
+        dump = null;
+      }
+    }
+    if (!dump) {
+      // reg load refused (a damaged hive) or the read failed: MendKit's own reader on the same copy.
+      try {
+        dump = dumpHive(Hive.open(copy), keys, opts.depth ?? 3);
+      } catch {
+        /* nothing more to try */
+      }
+    }
+    return { dump, unloaded, ...(unloaded ? {} : { problem: 'Windows did not let go of the copy of the old registry. MendKit unloads it the next time it starts; the old drive itself was not changed.' }), ...(!dump ? { problem: 'The old computer\'s registry could not be read. Files still copy; the settings listed in it (printers, mapped drives, Outlook accounts) do not.' } : {}) };
+  } finally {
+    // The copy is MendKit's own; a copy still loaded cannot be deleted and is left for the next start.
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ---------- A drive locked by BitLocker ----------
+
+/** Words for a drive that is locked by BitLocker (or another encryption), for the person to unlock it first. */
+export function bitlockerAdvice(platform: string, where?: string): string {
+  const key = 'The recovery key is 48 digits. For a home computer it is usually in the owner\'s Microsoft account (aka.ms/myrecoverykey); for a work or school computer the IT department has it. The unlock screen shows a key ID: the right key starts with the same characters.';
+  if (platform === 'win32') return `${where ? `${where} is` : 'The old drive is'} locked by BitLocker. In File Explorer, double-click the drive, choose More options, Enter recovery key, and type the key. Then choose the drive in MendKit again. ${key}`;
+  if (platform === 'linux') return `${where ? `${where} is` : 'The old drive is'} locked by BitLocker. Open it in the Files app: it asks for the BitLocker recovery key and unlocks it (or run: sudo cryptsetup bitlkOpen /dev/<partition> oldwindows, then mount /dev/mapper/oldwindows). Then choose it in MendKit. ${key}`;
+  return `The old drive appears to be locked by BitLocker, which macOS cannot open. Unlock and copy it from a Windows or Linux computer instead. ${key}`;
+}
+
+/** True when a folder could not be listed because its drive is locked (BitLocker on Windows reports it this way). */
+export function looksLocked(err: unknown): boolean {
+  const e = err as NodeJS.ErrnoException;
+  return e?.code === 'EPERM' || e?.code === 'EACCES' || e?.code === 'UNKNOWN' || /locked|bitlocker/i.test(e?.message ?? '');
+}
+
+/** Linux: partitions lsblk reports as BitLocker (not yet unlocked). `json` is `lsblk -J -o NAME,FSTYPE,MOUNTPOINT,SIZE,LABEL`. */
+export function bitlockerFromLsblk(json: string): { device: string; size: string; label: string }[] {
+  const out: { device: string; size: string; label: string }[] = [];
+  const walkDev = (d: any) => {
+    if (!d) return;
+    if (String(d.fstype ?? '').toLowerCase() === 'bitlocker') out.push({ device: `/dev/${d.name}`, size: String(d.size ?? ''), label: String(d.label ?? '') });
+    for (const c of d.children ?? []) walkDev(c);
+  };
+  try {
+    for (const d of JSON.parse(json).blockdevices ?? []) walkDev(d);
+  } catch {
+    /* not lsblk output */
+  }
+  return out;
+}
+
+/** Windows: maps a path from the old computer (C:\Users\Ann\...) onto the drive as it is connected now. */
+export function onOldDrive(p: OldProfile, oldPath: string): string | null {
+  const m = /^[A-Za-z]:\\(.*)$/.exec(oldPath.replace(/\//g, '\\'));
+  if (!m) return null;
+  const rel = m[1].split('\\').filter(Boolean);
+  if (rel.some((s) => s === '..' || s === '.')) return null;
+  let cur = p.systemRoot;
+  for (const s of rel) cur = child(cur, s) ?? path.join(cur, s);
+  return cur;
 }

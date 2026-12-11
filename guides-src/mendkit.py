@@ -166,7 +166,9 @@ G('mk-offline',GR,'Offline installers','Saving tool installers while online, so 
 
 G('mk-migrate',GR,'Migrate: moving to a new computer over the network','Copying files, settings and the list of apps from an old computer to a new one on the same network.',[
  sec('What moves and what does not',[
-  'Moves: Desktop, Documents, Pictures, Music, Videos, Downloads and other folders you choose, browser bookmarks, Firefox and Thunderbird profiles, LibreOffice and VS Code settings, and a list of installed apps.',
+  'Moves: Desktop, Documents, Pictures, Music, Videos, Downloads and other folders you choose, browser bookmarks, Firefox and Thunderbird profiles, LibreOffice and VS Code settings, Outlook data files and signatures, fonts, game saves, and a list of installed apps.',
+  'Also moves settings that are not files: Wi-Fi networks with their passwords, printers, mapped network drives, the wallpaper, personal certificates, and lists of pinned and default apps. They are added on the new computer only after you choose Apply settings from the old computer (see "Applying the settings from the old computer").',
+  'Before anything moves, the pre-move report shows what will move, its size, the time it should take, what stays behind and why, and what to do before and after (see "The pre-move report").',
   'Does not move: programs themselves (they are reinstalled from the list), and saved passwords (see "Moving saved passwords").',
   'Works between any two of Windows, macOS and Linux. Folders land in the matching place.',
   'Nothing on the new computer is overwritten. A different file with the same name is kept beside it as "name (migrated)".']),
@@ -179,11 +181,12 @@ G('mk-migrate',GR,'Migrate: moving to a new computer over the network','Copying 
   S('Click the new computer in the list.', tip='If it is not listed after a minute, check both are on the same network and that Receive is open on the new one.'),
   S('Type the six-digit code shown on the new computer and click Start.', see='Progress on both computers. Large photo and video collections can take hours over Wi-Fi; a network cable is much faster.')],'steps'),
  sec('Afterwards, on the new computer',[
-  S('Read the results. They list what was copied and any files that could not be read.'),
+  S('Read the results. They list what was copied and any files that could not be read. Compare with the plan shows each report item as Moved, Partly moved or Not moved.'),
+  S('Click Apply settings from the old computer to add the Wi-Fi networks, printers and the rest.',tip='See "Applying the settings from the old computer".'),
   S('Click Reinstall apps from the old computer.', see='The apps that could be matched are installed from official sources. Apps with no match are listed so you can install them yourself.'),
   S('Open each browser and check the bookmarks, then move the passwords.', tip='See "Moving saved passwords".'),
-  S('Keep the old computer untouched for a week or two, until the person is sure nothing is missing.')],'steps')],
- systems=ALL, time='30 minutes to several hours', level='Easy', screen='migrate', need=['MendKit on both computers','Both computers on the same network','Both plugged into power'], related=['mk-drive-backup','mk-passwords','mk-old-drive']),
+  S('Keep the old computer untouched for a week or two, until the person is sure nothing is missing. If it was used after the move, run a Top up before handing the new one back.',tip='See "Top up before hand-back".')],'steps')],
+ systems=ALL, time='30 minutes to several hours', level='Easy', screen='migrate', need=['MendKit on both computers','Both computers on the same network, or a cable between them','Both plugged into power'], related=['mk-premove','mk-move-apply','mk-move-topup','mk-move-speed','mk-drive-backup','mk-passwords','mk-old-drive']),
 
 G('mk-drive-backup',GR,'Backing up to a drive and restoring','Copying files to an external drive, restoring them on any computer, and keeping a weekly backup.',[
  sec('Back up to a drive',[
@@ -213,11 +216,12 @@ G('mk-old-drive',GR,'Copying files from an old drive','Getting a person\'s files
   S('Choose the person, tick the folders and click Start copying.', tip='If the drive is failing (clicking noises, very slow, errors), copy the most important folder on its own first, such as Pictures.'),
   S('Read the results. Files that could not be read are listed.')],'steps'),
  sec('If it does not work',[
-  '"No files could be read": run MendKit as administrator on Windows, and unlock BitLocker (Windows) or FileVault (Mac) drives first. BitLocker needs the recovery key from the owner\'s Microsoft account.',
+  '"No files could be read" or no user folders found: run MendKit as administrator on Windows, and unlock BitLocker (Windows) or FileVault (Mac) drives first. MendKit says when a drive is locked by BitLocker and how to unlock it; see "Settings from a computer that will not start".',
+  'Printers, Wi-Fi network names, mapped drives, Outlook accounts and the wallpaper are read from the old drive\'s own registry, from a copy, so the old drive is never written to. Several people on the old drive can be copied in one run, each into an account on this computer.',
   'The drive does not appear at all: try another adapter or port. Check Disk Management (Windows) or Disk Utility (Mac). A drive that is not detected anywhere needs professional data recovery; do not keep trying, as that can make it worse.',
   'No file on the old drive is changed, and saved passwords are not copied. Files already on this computer are never replaced: a different file with the same name is copied beside it with "(restored)" in its name.',
   'MendKit will not change permissions on the folder of someone who uses this computer, only on folders from an old drive.'])],
- systems=ALL, time='30 minutes to several hours', level='Takes care', screen='migrate', need=['A USB adapter or enclosure for the drive','A screwdriver for the old computer'], related=['ddrescue','testdisk','mk-drive-backup']),
+ systems=ALL, time='30 minutes to several hours', level='Takes care', screen='migrate', need=['A USB adapter or enclosure for the drive','A screwdriver for the old computer'], related=['mk-old-registry','mk-move-accounts','ddrescue','testdisk','mk-drive-backup']),
 
 G('mk-passwords',GR,'Moving saved passwords','The safe way to move saved website passwords between browsers and computers.',[
  sec('Why MendKit does not copy them',[
