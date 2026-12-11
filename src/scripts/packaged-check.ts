@@ -197,6 +197,7 @@ async function main() {
       'selfUpdateState', 'helpInfo', 'checkinList', 'quarantineList', 'cacheInfo', 'isos', 'passwordGuides', 'permList', 'permNeedsSetup', 'toolsStatus', 'crashScan', 'browserScan',
       'remoteScan', 'healthHistory', 'healthHistoryNow', 'recoverInfo', 'phoneScan', 'usbInfo', 'reinstallInfo', 'backupPlan', 'migScan', 'wipeDrives', 'wipeFreeTargets', 'imageInfo',
       'driverTools', 'usbDevices', 'online', 'advisor', 'snapshotGet',
+      'burninInfo', 'memtestInfo', 'healthStatus', 'shopInfo', // [bench-shop]
       ...(mac ? ['macStartupScan', 'macSpaceScan', 'macVolumes', 'appUpdatesChoose'] : ['linuxStartupScan', 'linuxSpaceScan', 'linuxEol', 'linuxBootInfo', 'linuxUpgradeCheck']),
     ];
     for (const fn of calls) {
@@ -292,6 +293,25 @@ async function main() {
         await win.call('checkinDelete', [ci.id, true]);
         if (!(await refuses('jobGet', [ci.id]))) fail('the job is still there after its check-in was deleted');
       }
+    }
+
+    // [bench-shop] A short burn-in through the built app: the graphics window loads from the app archive, and the
+    // drive helper runs as the app's own program; a burn-in refuses to start without its question answered.
+    section('Burn-in through the app (30 seconds)');
+    {
+      const refused = await win.call('burninStart', [{ parts: ['cpu'], minutes: 1, noSensorsOk: true }]).then(() => false, () => true);
+      if (!refused) fail('a burn-in started without the confirmation');
+      const info = await win.call<{ volumes: { dir: string; name: string; system: boolean }[] }>('burninInfo');
+      const vol = info.volumes.find((v) => v.system) ?? info.volumes[0];
+      const before = vol ? fs.readdirSync(vol.dir).filter((n) => n.startsWith('MendKit burn-in test')).length : 0;
+      const s = await win.call<RunSummary>('burninStart', [{ parts: ['cpu', 'gpu', 'drives'], mode: 'together', minutes: 0.5, writeDirs: vol ? [vol.dir] : [], writeMb: 64, gpuVisible: true, noSensorsOk: true, stopOnError: false }, true], 3);
+      for (const st of s.steps) console.log(`    ${st.friendly.level.padEnd(9)} ${st.friendly.title}: ${st.friendly.message}`);
+      const by = (id: string) => s.steps.find((x) => x.command === id);
+      if (by('burnin-cpu')?.friendly.level !== 'good') fail('the processor load did not pass in the built app');
+      const gpu = by('burnin-gpu');
+      if (!gpu || (gpu.friendly.level === 'skipped' && !/not available|software|could not/.test(gpu.friendly.message)) || gpu.friendly.level === 'problem') fail(`the graphics load did not run or say why: ${gpu?.friendly.message}`);
+      if (vol && !s.steps.some((x) => x.command === 'burnin-drives' && x.friendly.level === 'good')) fail('the write test did not run in the built app (the drive helper)');
+      if (vol && fs.readdirSync(vol.dir).filter((n) => n.startsWith('MendKit burn-in test')).length !== before) fail('the write test left its folder behind');
     }
 
     section('Updates screen: Check');

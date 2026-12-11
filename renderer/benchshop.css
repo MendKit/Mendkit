@@ -1,0 +1,28 @@
+/* Burn-in, memory test, job queue and health check-in. */
+.burn-form h3, .hw-area h3 { margin: 18px 0 6px; font-size: var(--fs-md); }
+.burn-form label.check { display: flex; gap: 8px; align-items: baseline; margin: 4px 0; max-width: 92ch; }
+.burn-sub { margin: 2px 0 6px 26px; }
+.field.inline { display: inline-flex; flex-direction: row; gap: 8px; align-items: center; margin: 0; }
+.field.inline > span { color: var(--dim); font-size: var(--fs-sm); white-space: nowrap; }
+input.text.short, select.text.short { width: 170px; }
+input.text.tiny { width: 84px; }
+textarea.text.wide { width: min(640px, 100%); }
+.burn-live .cards { margin-top: 10px; }
+.burn-chart { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.burn-chart .spark polyline { fill: none; stroke: var(--amber); stroke-width: 2; }
+.burn-verdict { display: inline-block; margin: 12px 0 4px; padding: 6px 18px; border-radius: var(--r); border: 2px solid var(--attention); color: var(--attention); font-size: var(--fs-xl); font-weight: 800; letter-spacing: 2px; text-transform: uppercase; }
+.burn-verdict.good { border-color: var(--good); color: var(--good); }
+.burn-verdict.problem { border-color: var(--problem); color: var(--problem); }
+.job-status { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: var(--fs-sm); white-space: nowrap; }
+.job-status.s-ready { border-color: var(--good); color: var(--good); }
+.job-status.s-waiting-parts, .job-status.s-waiting-customer { border-color: var(--attention); color: var(--attention); }
+.job-status.s-picked-up { color: var(--dim); }
+.job-status.s-diagnosing, .job-status.s-in-progress { border-color: var(--teal); color: var(--teal); }
+.shop-note { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin: 8px 0; max-width: 90ch; }
+.shop-note p { margin: 2px 0 0; white-space: pre-wrap; }
+.shop-conflicts .card { margin: 8px 0; }
+.shop-conflicts label.check { display: flex; gap: 8px; margin: 4px 0; }
+.shop-settings { margin-top: 20px; }
+.scan-box { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin: 8px 0 14px; }
+.scan-video { width: 360px; max-width: 100%; border-radius: var(--r); border: 1px solid var(--line); background: #000; }
+.hero.health-warn { border-color: color-mix(in srgb, var(--attention) 50%, var(--line)); }

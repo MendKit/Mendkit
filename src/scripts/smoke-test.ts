@@ -28,6 +28,7 @@ import { runSafetyChecks } from './safety-check';
 import { features2Tests } from './features2-test';
 import { jobsTests } from './jobs-test';
 import { winsuiteTests } from './winsuite-test';
+import { benchShopTests } from './benchshop-test'; // [bench-shop]
 import { migrateCoreAsyncExtras, migrateCoreTests } from './migrate-core-test';
 import { programsTests } from './programs-test';
 
@@ -991,6 +992,7 @@ async function main(): Promise<void> {
   await migrateCoreTests(path.join(__dirname, '..', '..'));
   await migrateCoreAsyncExtras();
   await programsTests(path.join(__dirname, '..', '..'));
+  await benchShopTests(path.join(__dirname, '..', '..')); // [bench-shop]
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

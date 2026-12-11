@@ -116,6 +116,13 @@ export function readCheckIns(): CheckIn[] {
   }
 }
 
+/** [bench-shop] Adds a check-in made from a shop job ("Start work on this computer" in the job queue). */
+export function addCheckIn(c: Omit<CheckIn, 'id' | 'created'>): CheckIn {
+  const item: CheckIn = { id: randomUUID(), created: new Date().toISOString(), ...c };
+  fs.writeFileSync(checkinsFile(), JSON.stringify([...readCheckIns(), item], null, 1));
+  return item;
+}
+
 export function registerCheckIn(): void {
   const file = checkinsFile();
   const read = readCheckIns;

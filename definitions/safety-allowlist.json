@@ -653,6 +653,24 @@
    "kind": "fs-delete",
    "lines": 2,
    "reason": "Deletes MendKit's own private temporary folder that held one Wi-Fi profile (with its password) or a certificate password for the moment the system's tool read it."
+  },
+  {
+   "file": "src/engine/shopqueue.ts",
+   "kind": "fs-delete",
+   "lines": 4,
+   "reason": "Job queue (bench-shop): removes only MendKit's own files in the shared folder: its temporary file when a rename fails, its own lock file when the save ends, a lock older than 30 seconds left by a computer that stopped part-way, and its own '.~mk-*.tmp' files older than ten minutes. Job files are never deleted: a damaged one is moved to 'damaged', a sync program's copy to 'merged-copies'."
+  },
+  {
+   "file": "src/main/burninprobe.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Burn-in write test (bench-shop): deletes only the test file it created itself with 'wx+' (never an existing file) and then the empty folder it made for it with mkdtemp, in a 'finally' so they go even when the test is stopped."
+  },
+  {
+   "file": "src/main/burninrun.ts",
+   "kind": "fs-delete",
+   "lines": 4,
+   "reason": "Burn-in (bench-shop): removes MendKit's own 'burn-in running' marker in its data folder when a run ends or has been reported as cut short, and after a restart during a write test only the 'test.tmp' inside folders named 'MendKit burn-in test ...' in the folders the technician chose for it; a folder is removed only if it is then empty (rmdirSync, never recursive)."
   }
  ],
  "handlers": {
@@ -693,7 +711,10 @@
     "programs-undo",
     "learn-start",
     "rules-delete",
-    "move-settings-apply"
+    "move-settings-apply",
+    "burnin-start",
+    "memtest-schedule",
+    "health-enable"
    ]
   },
   "explicit": {
@@ -703,7 +724,8 @@
     "mac-login-item-remove",
     "mac-app-fix",
     "mac-volume-check",
-    "upgrade-allow-unsupported"
+    "upgrade-allow-unsupported",
+    "memtest-run"
    ]
   },
   "reversible": {
@@ -783,7 +805,21 @@
     "learn-stop",
     "move-report",
     "move-old-report",
-    "move-report-save"
+    "move-report-save",
+    "burnin-certificate",
+    "health-disable",
+    "shop-disconnect",
+    "shop-set-tech",
+    "shop-set-shared",
+    "shop-list",
+    "shop-find",
+    "shop-get",
+    "shop-create",
+    "shop-save",
+    "shop-attach",
+    "shop-sync-results",
+    "shop-print",
+    "shop-export-csv"
    ]
   },
   "opens": {
@@ -835,7 +871,8 @@
     "debloat-open-store",
     "rules-export",
     "learn-pick-exe",
-    "move-settings-open"
+    "move-settings-open",
+    "shop-pick-folder"
    ]
   },
   "reads": {
@@ -953,7 +990,13 @@
     "move-results",
     "move-bitlocker",
     "move-settings",
-    "move-undo-list"
+    "move-undo-list",
+    "burnin-info",
+    "burnin-stop",
+    "memtest-info",
+    "health-status",
+    "health-check-now",
+    "shop-info"
    ]
   }
  }

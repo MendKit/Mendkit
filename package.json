@@ -81,7 +81,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSCameraUsageDescription": "MendKit uses the camera only for the camera test in Hardware Tests.",
+        "NSCameraUsageDescription": "MendKit uses the camera only for the camera test in Hardware Tests and to scan job labels in the Job queue.",
         "NSMicrophoneUsageDescription": "MendKit uses the microphone only for the microphone test in Hardware Tests.",
         "NSAppleEventsUsageDescription": "MendKit asks System Events to list and remove login items.",
         "NSDesktopFolderUsageDescription": "MendKit backs up, moves and cleans files on the Desktop when you ask it to.",

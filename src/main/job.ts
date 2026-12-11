@@ -73,6 +73,9 @@ function readList(id: string, which: 'before' | 'after'): Map<string, number> | 
   }
 }
 
+/** [bench-shop] The notes, snapshots and hand-back checks of a check-in, for the shop job queue. */
+export const jobRecordFor = (id: string): JobRecord | null => (ID.test(String(id)) && id !== 'own' ? readRecord(id) : null);
+
 /** Removes MendKit's own job files (notes, snapshots and file lists) for a check-in or snapshot being deleted. */
 export function removeJobFiles(id: string): void {
   if (!ID.test(id)) return;

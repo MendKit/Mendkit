@@ -6,6 +6,8 @@
 // question comes first.
 
 const jobUi = { status: null };
+// [bench-shop] Sections other files add to the end of a check-in's job screen: f(view, checkinId, job).
+const JOB_EXTRAS = [];
 const copyUi = { original: '', copy: '', contents: true, status: null, last: null, busy: false };
 
 function jobStatus(text) {
@@ -240,6 +242,7 @@ async function showJob(id) {
     el('p', { className: 'dim', textContent: heading ? `At the top of the report: ${heading}.` : 'No shop name is set, so the report has no heading. Click Shop details and fill in Technician contact.' }),
     el('div', { className: 'toolbar' }, pdf, print, shop),
   );
+  for (const f of JOB_EXTRAS) f(view, id, j); // [bench-shop]
   view.scrollTop = 0;
   syncButtons();
 }

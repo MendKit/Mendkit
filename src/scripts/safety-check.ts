@@ -24,6 +24,7 @@ import { runBackup, runRestore } from '../engine/backup';
 import { driveFingerprint, isProtected, linuxDiskHolds, macPhysicalDisk } from '../engine/wipe';
 import { APPLY_SAFETY, applyPlan, emptyBundle, undoCommand, UndoRecord } from '../engine/sysmove';
 import { hiveLoadScript, HIVE_SWEEP_SCRIPT } from '../engine/olddrive';
+import { memtesterCommand } from '../engine/memtest';
 
 export async function runSafetyChecks(root: string): Promise<void> {
   const defs = path.join(root, 'definitions');
@@ -119,6 +120,11 @@ export async function runSafetyChecks(root: string): Promise<void> {
   // The old drive's registry: loaded from a copy, always unloaded (finally), and only under MendKit's own name.
   const hs = hiveLoadScript('C:\\t\\NTUSER.DAT', 'MendKit-Old-0123abcd', ['Network']);
   if (!/finally \{[\s\S]*reg\.exe unload/.test(hs) || /reg\.exe (add|delete|import|restore)/i.test(hs + HIVE_SWEEP_SCRIPT)) problems.push('The old drive registry script must always unload its copy and never change a hive');
+  // Memory test (bench-shop): memtester only uses its own memory, so it must stay a read-only command.
+  const mt = memtesterCommand(2048);
+  problems.push(...safetyProblems(mt));
+  if (mt.safety?.level !== 'read' || looksMutating(mt)) problems.push('The memtester command must only read');
+  built.push(mt);
   for (const c of built) problems.push(...dangerProblems(c, allow.commands, 'built '));
 
   // Tweak presets and setup profiles are applied in one go, so none may switch on a tweak that deletes files for good.
@@ -146,7 +152,7 @@ export async function runSafetyChecks(root: string): Promise<void> {
   }
   // The screens must pass that confirmation only from inside a question (confirmFirst) or the typed ERASE box.
   const ui = fs.readdirSync(path.join(root, 'renderer')).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8')).join('\n');
-  for (const call of ['moveSettingsApply(chosen.map((e) => e.id), true', 'runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true', 'profileApply(p.id, true', 'programsInstall(', 'programsRestore(', 'programsCopy(', 'programsUndo(', 'learnStart(', 'rulesDelete(', 'programsClearIncoming(']) {
+  for (const call of ['moveSettingsApply(chosen.map((e) => e.id), true', 'runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true', 'profileApply(p.id, true', 'programsInstall(', 'programsRestore(', 'programsCopy(', 'programsUndo(', 'learnStart(', 'rulesDelete(', 'programsClearIncoming(', 'burninStart(opts, true', 'memtestSchedule(true', 'healthEnable(true']) {
     const at = ui.indexOf(`api.${call}`);
     if (at < 0) problems.push(`The screen no longer calls api.${call}`);
     else if (!/confirmFirst\(|twoStep\(|const act = async/.test(ui.slice(Math.max(0, at - 1500), at))) problems.push(`api.${call} is not behind a question`);
