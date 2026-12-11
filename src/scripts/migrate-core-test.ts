@@ -24,13 +24,14 @@ import { MoveRecord, topUpWords } from '../engine/topup';
 import { CommandDef } from '../engine/types';
 import { keysMayTravel, needsKey, nmcliAddArgs, nmFieldsTerse, parseNmcliShow, parseNmKeyfile, parseWindowsProfile, stripKeys, validKey, WifiProfile, windowsProfileXml, macSecurity } from '../engine/wifi';
 import { dockAppsFromPlist, linuxDesktop } from '../main/moveprobe';
+import { TEST_CERT_B64 } from './test-cert';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`migrate core: ${msg}`);
 };
 const sha = (b: Buffer | string) => crypto.createHash('sha256').update(b).digest('hex');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const TEST_CERT = Buffer.from('MIICGDCCAYGgAwIBAgIUEo6IXRDRs44alj7r/Ie8E5PmXFEwDQYJKoZIhvcNAQELBQAwHjEcMBoGA1UEAwwTTWVuZEtpdCBUZXN0IFBlcnNvbjAeFw0yNjEyMTEwMjQ2NDlaFw0zNjEyMDgwMjQ2NDlaMB4xHDAaBgNVBAMME01lbmRLaXQgVGVzdCBQZXJzb24wgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBALb7sMx9GJWx5qGZyBx4GEXtN0bd8qE8OOmRIGG0odPJ0bquiMlmASoDFgOs6WhraV9R73Y/w0TN055kfQcuvCEQv7+jQRMv9cReVAl289ZlDJMWWhWMPug/UhbANgcX22RnApQBNh8Sd9hTsihqI61h5uemncbPbQ2LTHgzicWlAgMBAAGjUzBRMB0GA1UdDgQWBBQdosC4BejNXRIQj+Ionkn0qxLxTzAfBgNVHSMEGDAWgBQdosC4BejNXRIQj+Ionkn0qxLxTzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4GBAG/nbVyrdaEofSoGBaty9X6oij4yzNsenJX4VzH3RSHph6dG9e2DGUav3dw7Uk0gAIOgJfHns7k8HLoPWcwkNsfgW6vMV9Cnx6dT14wIIRRaPlx/IesGb/M9cz9PmUa1H6EX/4iG+cz+u7HZ33lbkTexvLkc0PI5Z20TLDc/hRA0', 'base64');
+const TEST_CERT = Buffer.from(TEST_CERT_B64, 'base64');
 
 // ---------- a tiny registry hive writer, only for these tests (the reader is src/engine/regf.ts) ----------
 interface HNode { name: string; utf16?: boolean; values?: { name: string; type: number; data: Buffer }[]; children?: HNode[]; listKind?: 'lh' | 'ri' }

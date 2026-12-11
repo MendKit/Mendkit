@@ -232,7 +232,7 @@ export async function captureSettings(o: { computer: string; staging: string; wi
   }
   b.printers = await cupsPrinters();
   if (platform === 'darwin') {
-    const wp = await run('osascript', ['-e', 'tell application "System Events" to get POSIX path of (picture of desktop 1 as alias)']);
+    const wp = await run('osascript', ['-e', 'tell application "System Events" to get POSIX path of (picture of desktop 1 as alias)'], { timeout: 20000 });
     const file = wp.out.trim();
     if (wp.code === 0 && file && fs.existsSync(file)) {
       const rel = stage(file, o.staging, 'wallpaper', path.basename(file));
@@ -352,7 +352,7 @@ export async function probeHere(): Promise<HereNow & { wallpaper?: string; class
       }
     });
     const certs = [...(await run('security', ['find-certificate', '-a', '-Z', path.join(home, 'Library', 'Keychains', 'login.keychain-db')])).out.matchAll(/SHA-1 hash:\s*([0-9A-F]{40})/g)].map((m) => m[1]);
-    const wp = await run('osascript', ['-e', 'tell application "System Events" to get POSIX path of (picture of desktop 1 as alias)']);
+    const wp = await run('osascript', ['-e', 'tell application "System Events" to get POSIX path of (picture of desktop 1 as alias)'], { timeout: 20000 });
     return { platform, wifi, printers, macApps: apps, wifiDevice: await macWifiDevice(), fonts: dirFiles(path.join(home, 'Library', 'Fonts')), certs, wallpaper: wp.code === 0 ? wp.out.trim() : '' };
   }
   let bookmarks: string[] = [];
