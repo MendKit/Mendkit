@@ -1,0 +1,70 @@
+name: Launcher setup
+# One-off: adds SHA-256 fingerprints to the live version.json for 0.20.0 (releases add them from now on),
+# then runs the real PowerShell launcher on Windows.
+on:
+  push:
+    branches: [agent/r2-check]
+jobs:
+  fingerprints:
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - name: Add SHA-256 fingerprints to version.json
+        run: |
+          set -euo pipefail
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp "s3://$R2_BUCKET/version.json" version.json --endpoint-url "$endpoint" --only-show-errors
+          cat version.json
+          for key in $(jq -r '.files | keys[]' version.json); do
+            name=$(jq -r --arg k "$key" '.files[$k].name' version.json)
+            size=$(jq -r --arg k "$key" '.files[$k].size' version.json)
+            aws s3 cp "s3://$R2_BUCKET/$name" f.bin --endpoint-url "$endpoint" --only-show-errors
+            got=$(stat -c %s f.bin)
+            if [ "$got" != "$size" ]; then echo "::error::$name is $got bytes but version.json says $size"; exit 1; fi
+            sum=$(sha256sum f.bin | cut -d' ' -f1)
+            jq --arg k "$key" --arg s "$sum" '.files[$k].sha256 = $s' version.json > t.json && mv t.json version.json
+            echo "$name $size $sum"
+            rm f.bin
+          done
+          jq -e '.version and (.files | to_entries | all(.value.sha256 | test("^[0-9a-f]{64}$")))' version.json > /dev/null
+          aws s3 cp version.json "s3://$R2_BUCKET/version.json" --endpoint-url "$endpoint" --only-show-errors \
+            --content-type application/json --cache-control "no-cache, max-age=0"
+          echo "Uploaded:"; cat version.json
+  launcher:
+    needs: fingerprints
+    runs-on: windows-latest
+    steps:
+      - name: irm mendkit.github.io/win | iex, checked but not started (Windows PowerShell 5.1, then PowerShell 7)
+        shell: pwsh
+        run: |
+          $env:MENDKIT_LAUNCH_TEST = '1'
+          $a = powershell.exe -NoProfile -NonInteractive -Command 'irm mendkit.github.io/win | iex' 2>&1 | Out-String
+          Write-Host $a
+          if ($a -notmatch 'matches the published fingerprint') { throw 'Windows PowerShell 5.1: MendKit was not downloaded and checked' }
+          $b = pwsh -NoProfile -NonInteractive -Command 'irm mendkit.github.io/win | iex' 2>&1 | Out-String
+          Write-Host $b
+          if ($b -notmatch 'already downloaded and checked') { throw 'PowerShell 7: the checked copy was not reused' }
+          Get-ChildItem "$env:LOCALAPPDATA\MendKit\Portable" | Format-Table Name, Length
+      - name: irm mendkit.github.io/win | iex starts MendKit
+        shell: pwsh
+        run: |
+          $c = powershell.exe -NoProfile -NonInteractive -Command 'irm mendkit.github.io/win | iex' 2>&1 | Out-String
+          Write-Host $c
+          if ($c -notmatch 'MendKit is starting') { throw 'MendKit was not started' }
+          $seen = $null
+          for ($i = 0; $i -lt 45 -and -not $seen; $i++) { Start-Sleep 2; $seen = Get-Process | Where-Object { $_.ProcessName -like 'MendKit*' } }
+          if (-not $seen) { throw 'No MendKit process appeared within 90 seconds' }
+          $seen | Format-Table ProcessName, Id, Path -AutoSize
+          Start-Sleep 10
+          $still = Get-Process | Where-Object { $_.ProcessName -eq 'MendKit' }
+          if (-not $still) { throw 'MendKit started but did not keep running' }
+          Write-Host 'MendKit is running from the launcher.'
+          Get-Process | Where-Object { $_.ProcessName -like 'MendKit*' } | Stop-Process -Force
+          Get-ChildItem "$env:LOCALAPPDATA\MendKit\Portable" | Format-Table Name, Length
