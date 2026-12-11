@@ -725,7 +725,12 @@ export const median = (xs: number[]): number | null => {
 export async function timeDns(server: string, label: string, names: string[], lookup: (server: string, name: string) => Promise<unknown>, clock: () => number = () => performance.now(), limit = 2000): Promise<DnsTiming> {
   const samples: number[] = [];
   let failures = 0;
-  for (const name of names) {
+  for (const [i, name] of names.entries()) {
+    // A server that answers nothing at all: stop after three tries rather than wait out every name.
+    if (failures >= 3 && !samples.length) {
+      failures += names.length - i;
+      break;
+    }
     const t0 = clock();
     try {
       await Promise.race([lookup(server, name), new Promise((_r, rej) => setTimeout(() => rej(new Error('timeout')), limit))]);

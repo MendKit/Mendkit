@@ -314,5 +314,11 @@ contextBridge.exposeInMainWorld('mendkit', {
   netRouterOpen: () => ipcRenderer.invoke('net-router-open'),
   netPortCheck: (ip: string, ports: number[]) => ipcRenderer.invoke('net-port-check', ip, ports),
   netReport: (what: string) => ipcRenderer.invoke('net-report', what),
+  uninstallList: () => ipcRenderer.invoke('uninstall-list'),
+  uninstallRun: (id: string, quiet: boolean, confirmed?: boolean) => ipcRenderer.invoke('uninstall-run', id, quiet, confirmed),
+  uninstallLeftovers: (id: string) => ipcRenderer.invoke('uninstall-leftovers', id),
+  uninstallClean: (ids: string[], confirmed?: boolean) => ipcRenderer.invoke('uninstall-clean', ids, confirmed),
+  uninstallQuarantineList: () => ipcRenderer.invoke('uninstall-quarantine-list'),
+  uninstallPutback: (id: string, confirmed?: boolean) => ipcRenderer.invoke('uninstall-putback', id, confirmed),
   // ---- end agent/security-tools ----
 });

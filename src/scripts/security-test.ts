@@ -13,6 +13,7 @@ import * as N from '../engine/nettools';
 import * as S from '../engine/signin';
 import * as V from '../engine/virus';
 import { resultSteps } from '../main/seclib';
+import { uninstallTests } from './uninstall-test';
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`security test: ${msg}`);
@@ -424,13 +425,19 @@ async function networkTests(): Promise<void> {
     notListed = true;
   }
   assert(notListed && N.dnsChangeProblems({ id: 'x', when: '', platform: 'linux', title: '', target: { kind: 'nm', uuid: 'x; reboot', device: 'a', name: '', dns: '', ignoreAuto: 'no' }, set: ['1.1.1.1'] }, 'linux').length > 0, 'DNS servers outside the list, or a tampered record, were accepted');
+  // The remote access audit (used by the virus job) no longer takes a library whose name contains a product's.
+  const { loadRemoteTools, matchScan } = require('../engine/remote');
+  const rdefs = loadRemoteTools(path.join(__dirname, '..', '..', 'definitions'));
+  const pk = (n: string) => ({ DisplayName: n, UninstallString: `pkg:apt:${n}` });
+  const ids = matchScan({ programs: [pk('libsuitesparseconfig7'), pk('literate-tools'), pk('parsec'), pk('anydesk'), { DisplayName: 'com.parsecgaming.parsec', UninstallString: 'flatpak:user:com.parsecgaming.parsec' }, { DisplayName: 'Parsec', UninstallString: 'C:\\x\\uninst.exe' }], processes: [], services: [], files: [] }, rdefs).map((f: { id: string; installed: unknown[] }) => `${f.id}:${f.installed.length}`);
+  assert(ids.join() === 'anydesk:1,parsec:3', `remote access matching on package names: ${ids}`);
   console.log('network tools: local subnets and sweep limits (never public or outside), address tables (3 systems), OUI makers and private addresses, mDNS, SSDP, UPnP, device kinds, Wi-Fi (netsh, Mac, nmcli) and channel advice, DNS timing and advice, DNS set and undo OK');
 }
 
 /** The screens pass the confirmation for these only from inside a question. */
 function screenChecks(root: string): void {
-  const ui = ['security.js', 'network.js'].map((f) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8')).join('\n');
-  for (const call of ['virusRun(s.id, true', 'virusOfflineStart(true', 'virusAdwClean(true', 'virusClamQuarantine(files, true', 'remoteRemove(chosen.map((c) => c.id), true', 'hijackFix(chosen.map((p) => p.fd.id), true', 'signinReset(a.id, authId, pw.value, pw2.value, ack.checked, true', 'signinAddAdmin(name.value.trim(), full.value, authId, pw.value, pw2.value, true', 'signinAddedRemove(rec.id, true', 'netDnsSet(p.id, true', 'netDnsUndo(rec.id, true']) {
+  const ui = ['security.js', 'network.js', 'uninstall.js'].map((f) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8')).join('\n');
+  for (const call of ['virusRun(s.id, true', 'virusOfflineStart(true', 'virusAdwClean(true', 'virusClamQuarantine(files, true', 'remoteRemove(chosen.map((c) => c.id), true', 'hijackFix(chosen.map((p) => p.fd.id), true', 'signinReset(a.id, authId, pw.value, pw2.value, ack.checked, true', 'signinAddAdmin(name.value.trim(), full.value, authId, pw.value, pw2.value, true', 'signinAddedRemove(rec.id, true', 'netDnsSet(p.id, true', 'netDnsUndo(rec.id, true', 'uninstallRun(p.id, quiet.checked, true', 'uninstallClean(chosen.map((i) => i.id), true', 'uninstallPutback(rec.id, true']) {
     const at = ui.indexOf(`api.${call}`);
     assert(at >= 0, `the screen no longer calls api.${call}`);
     assert(/confirmFirst\(/.test(ui.slice(Math.max(0, at - 1200), at)), `api.${call} is not behind a question`);
@@ -449,6 +456,7 @@ export async function securityTests(root: string): Promise<void> {
     await signinTests();
     await networkTests();
     screenChecks(root);
+    await uninstallTests(root);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

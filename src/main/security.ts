@@ -3,6 +3,7 @@ import { Engine } from '../engine/runner';
 import { Catalog, RunSummary } from '../engine/types';
 import { registerNetTools } from './nettools';
 import { registerSignin } from './signin';
+import { registerUninstall } from './uninstall';
 import { registerVirus } from './virus';
 
 /**
@@ -13,4 +14,5 @@ export function registerSecurity(ctx: { engine: Engine; catalog: Catalog; getWin
   registerVirus(ctx);
   registerSignin(ctx);
   registerNetTools(ctx);
+  registerUninstall(ctx);
 }
