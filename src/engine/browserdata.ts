@@ -422,3 +422,49 @@ export function undoPlaced(list: Placed[], backupDir: string): void {
     } else if (fs.existsSync(p.path)) moveFile(p.path, path.join(backupDir, 'put back', `${path.basename(p.path)}-${crypto.randomBytes(3).toString('hex')}`));
   }
 }
+
+/**
+ * After a move to a new computer replaced Firefox's (or Thunderbird's) profiles.ini with the old computer's: a copy
+ * of the program installed here that the old file does not name (installed in another folder than on the old
+ * computer, so Firefox gives it another install id) is pointed at the old computer's default profile too, so it
+ * opens that one and does not make a new, empty profile. `mineIni` and `mineInstalls` are this computer's own files
+ * as the move kept them (MendKit Replaced). Returns how many installs were pointed at the old profile.
+ */
+export function adoptInstalls(root: string, mineIni: string | null, mineInstalls: string | null): number {
+  const iniFile = path.join(root, 'profiles.ini');
+  let ini: string;
+  try {
+    ini = fs.readFileSync(iniFile, 'utf8');
+  } catch {
+    return 0;
+  }
+  const want = defaultProfile(ini);
+  if (!want || !safeRel(want) || !fs.existsSync(path.join(root, want))) return 0;
+  const read = (f: string | null) => {
+    try {
+      return f ? fs.readFileSync(f, 'utf8') : '';
+    } catch {
+      return '';
+    }
+  };
+  const eol = ini.includes('\r\n') ? '\r\n' : '\n';
+  let added = 0;
+  const have = new Set(iniSections(ini).map((x) => x.name.toLowerCase()));
+  let more = '';
+  for (const sec of iniSections(read(mineIni))) {
+    if (!/^Install[0-9A-F]+$/i.test(sec.name) || have.has(sec.name.toLowerCase())) continue;
+    more += `${eol}[${sec.name}]${eol}Default=${want}${eol}Locked=1${eol}`;
+    added++;
+  }
+  if (more) writeWhole(iniFile, `${ini.replace(/\s*$/, '')}${eol}${more}`);
+  const instFile = path.join(root, 'installs.ini');
+  const inst = read(instFile);
+  const haveI = new Set(iniSections(inst).map((x) => x.name.toLowerCase()));
+  let moreI = '';
+  for (const sec of iniSections(read(mineInstalls))) {
+    if (!/^[0-9A-F]+$/i.test(sec.name) || haveI.has(sec.name.toLowerCase())) continue;
+    moreI += `${eol}[${sec.name}]${eol}Default=${want}${eol}Locked=1${eol}`;
+  }
+  if (moreI) writeWhole(instFile, `${inst.replace(/\s*$/, '')}${eol}${moreI}`);
+  return added;
+}

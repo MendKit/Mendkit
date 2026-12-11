@@ -1149,12 +1149,17 @@
      "Before anything moves, the pre-move report shows what will move, its size, the time it should take, what stays behind and why, and what to do before and after (see \"The pre-move report\").",
      "Does not move: programs themselves (they are reinstalled from the list), and saved passwords (see \"Moving saved passwords\").",
      "Works between any two of Windows, macOS and Linux. Folders land in the matching place.",
-     "Nothing on the new computer is overwritten. A different file with the same name is kept beside it as \"name (migrated)\". A shortcut already on the new computer (the program is installed there) is not added a second time."
+     "A file already on the new computer with the same name is replaced by the old computer's, so there are no duplicates. The one replaced is not deleted: it is kept in a MendKit Replaced folder on the new computer, and the results say where. Identical files are left alone and a program shortcut already there is kept. This covers app data too: a browser or mail program already installed on the new computer opens the old computer's profile, with its bookmarks, history and settings, instead of its own empty one.",
+     "For a computer that is already in use, choose Keep both on the Receive screen: then nothing there is replaced, and the old computer's file is saved beside it as \"name (migrated)\". To bring files onto a computer someone already uses, a backup to a drive and a restore never replaces anything either."
     ]
    },
    {
     "heading": "On the new computer",
     "steps": [
+     {
+      "t": "Close the web browsers and mail on the new computer too.",
+      "tip": "Open programs lock their files, so their data cannot be replaced. Edge can keep running after its window is closed: right-click its icon by the clock and choose Close. The Receive screen says which are still open."
+     },
      {
       "t": "Install and open MendKit. Click Migrate, then Receive on this computer.",
       "see": "A six-digit code in large numbers and \"Waiting for the old computer\".",
@@ -1231,7 +1236,7 @@
       "see": "The apps that could be matched are installed from official sources. Apps with no match are listed so you can install them yourself."
      },
      {
-      "t": "If the results say a browser already had its own bookmarks and history here (Edge always has, on a new Windows computer), close that browser and click Put browser data in place.",
+      "t": "If you chose Keep both, or a browser was open during the move, the results may say a browser already had its own bookmarks and history here. Close that browser and click Put browser data in place.",
       "see": "The old computer's bookmarks added to the ones here, in a folder \"From the old computer\" where there were some already; its history, most visited sites and address bar suggestions in place of this computer's; Firefox opening the old computer's profile.",
       "tip": "Edge can keep running after its window is closed: right-click its icon by the clock and choose Close. Migrate, Undo Center puts a browser back as it was."
      },

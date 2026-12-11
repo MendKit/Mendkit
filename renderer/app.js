@@ -3472,7 +3472,7 @@ function renderMigrate(view) {
     };
     view.append(el('h2', { textContent: 'Over the network' }), el('div', { className: 'cards' },
       pick('send', 'Send from this computer', 'This is the OLD computer. Its files are copied to the new one. Nothing is deleted here.'),
-      pick('receive', 'Receive on this computer', 'This is the NEW computer. Files arrive here. Nothing already here is overwritten.')));
+      pick('receive', 'Receive on this computer', 'This is the NEW computer. Files arrive here. A file already here with the same name is replaced (the one replaced is kept aside), so there are no duplicates.')));
     view.append(el('h2', { textContent: 'With an external drive' }), el('div', { className: 'cards' },
       pick('backup', 'Back up to a drive', 'Copies this computer\'s files, settings and app list to an external drive or USB stick.'),
       pick('restore', 'Restore from a drive', 'Copies a MendKit backup from a drive onto this computer. Nothing already here is overwritten.')));
@@ -3598,6 +3598,13 @@ async function renderReceive(view) {
     view.insertBefore(el('div', { className: 'notice info' }, el('span', { textContent: `Paired with ${live.receivePaired.join(', ')}. It can send again (the programs after the files, or a move that stopped part-way) without a new code, until MendKit is closed here or you choose Stop receiving.` })), mig.status);
   }
   if (mig.last && mig.last.role === 'receive') view.insertBefore(migLastCard(), mig.status);
+  // Open browsers and mail hold their files: on a new computer their data could not be replaced while they run.
+  const open = r.keepBoth ? [] : await api.moveOpenPrograms().catch(() => []);
+  if (state.screen !== 'migrate' || mig.role !== 'receive') return;
+  if (open.length) {
+    const names = open.join(', ');
+    view.insertBefore(el('div', { className: 'notice' }, el('span', { textContent: `Close ${names} on this computer before the old computer sends. While ${open.length === 1 ? 'it is' : 'they are'} open, ${open.length === 1 ? 'its' : 'their'} files are locked and the old computer's bookmarks, history and settings cannot replace them (send again after closing to pick them up).${open.includes('Edge') ? ' Edge can keep running after its window is closed: right-click its icon by the clock and choose Close.' : ''}` })), mig.status);
+  }
   if (live && live.arriving) return; // the progress keeps coming in below
   if (!state.running) setProgress(null); // a finished move's bar is not left at 100% while waiting for the next
   migStatus(r.topUp ? 'Waiting for the old computer to send again (top up)...' : 'Waiting for the old computer...');

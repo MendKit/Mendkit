@@ -94,6 +94,8 @@ export interface MigrateSummary {
   topUp?: TopUpSummary;
   /** Who sent it (destination side), when the other MendKit says. */
   from?: PeerInfo;
+  /** Files that were already on the new computer and were replaced; each one replaced is kept at keptAt. */
+  replaced?: { file: string; keptAt: string }[];
   /**
    * Shortcuts (.lnk, .url and the like) whose name was already taken here, usually by the same program installed
    * on this computer: the old computer's copy was not added beside it as "(migrated)".
@@ -1136,6 +1138,12 @@ export interface DestinationOptions {
   ownFolder?: string;
   /** Pairings kept in memory, so the next move from a computer that paired here needs no new code. */
   pairings?: KeptPairings;
+  /**
+   * Moving to a new computer: a different file already at a file's place is replaced instead of keeping both
+   * ("name (migrated)"). The file replaced is moved into this folder first (item/relative path), never deleted.
+   * Not on the older pairing, and not in a top-up (which has its own rules for files changed here).
+   */
+  replaceKeepIn?: string;
   /** Every file put in place (or found already here), for the move record. */
   onArrived?: (peer: PeerInfo, f: ArrivedFile) => void;
   /** The settings bundle (Wi-Fi, printers and the rest). Held in memory by the caller; it may hold Wi-Fi passwords. */
@@ -1185,6 +1193,8 @@ interface Session {
   lastEmit: number;
   /** Targets being written right now, so two files in flight never pick the same name. */
   reserved: Set<string>;
+  /** Files this move put in place, so replacing a database never moves aside a journal file that came with it. */
+  placed: Set<string>;
   workers: Set<Channel>;
   control: Channel;
 }
@@ -1244,6 +1254,39 @@ function inside(dir: string, p: string): boolean {
   const b = path.resolve(p);
   const r = win ? path.relative(a.toLowerCase(), b.toLowerCase()) : path.relative(a, b);
   return !r.startsWith('..') && !path.isAbsolute(r);
+}
+
+/** An item id as a folder name ("u1:documents" becomes "u1-documents"). */
+const safeRelPath = (id: string) => id.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 64) || 'item';
+
+/** Moves a file, across drives too (copied, then removed). */
+async function moveAny(from: string, to: string): Promise<void> {
+  await fs.promises.mkdir(path.dirname(to), { recursive: true });
+  try {
+    await fs.promises.rename(from, to);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    await fs.promises.copyFile(from, to, fs.constants.COPYFILE_EXCL);
+    await fs.promises.unlink(from);
+  }
+}
+
+/** Moves the file at `target` into the folder for replaced files, under a free name there. Returns where it went. */
+async function keepReplaced(target: string, want: string): Promise<string> {
+  const ext = path.extname(want);
+  const stem = want.slice(0, want.length - ext.length);
+  for (let n = 1; n < 1000; n++) {
+    const to = n === 1 ? want : `${stem} (${n})${ext}`;
+    try {
+      await fs.promises.lstat(to);
+      continue; // taken (an earlier move): the next name
+    } catch {
+      /* free */
+    }
+    await moveAny(target, to);
+    return to;
+  }
+  throw new Error('Too many earlier copies are kept for this file');
 }
 
 /** The same folder, by name (Windows ignores capitals). */
@@ -1449,7 +1492,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     if (topUp) summary.topUp = { added: [], updated: [], keptBoth: [], unchanged: 0, deletedHere: [] };
     // An ordinary move uses what earlier moves from this computer put here; never on the weaker pairing.
     const prior = !legacy && !topUp && opts.movedBeforeFor ? opts.movedBeforeFor(peer) : null;
-    const s: Session = { keys, legacy, peer, peerHashes, roots, topUp, prior, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
+    const s: Session = { keys, legacy, peer, peerHashes, roots, topUp, prior, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), placed: new Set(), workers: new Set(), control: ch };
     session = s;
     // Kept in memory so the next move from this computer needs no new code (only on the 0.21 pairing).
     if (keys && opts.pairings && features.includes('resume')) opts.pairings.remember({ id: keys.pairId, key: keys.pairKey }, peer.name);
@@ -1613,6 +1656,8 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     // Decided by where the item lands, never by the file's own path: a user folder that happens to hold MendKit's
     // data folder (MendKit run from Downloads) is still the customer's.
     const own = !replace && !!opts.ownFolder && inside(opts.ownFolder, root);
+    // A move to a new computer replaces what is at the file's place (the one replaced is kept first, see below).
+    const replacing = !replace && !own && !!opts.replaceKeepIn && !s.topUp && !s.legacy;
     let overwrite = false;
     if (!replace && !own && SHORTCUT.test(target)) {
       const st = await fs.promises.lstat(target).catch(() => null);
@@ -1626,7 +1671,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
 
     let place: { target: string; exists: boolean; same: string[] };
     if (replace) place = { target: replace.target, exists: false, same: [] };
-    else if (own && !s.reserved.has(reserveKey(target))) {
+    else if ((own || replacing) && !s.reserved.has(reserveKey(target))) {
       const st = await fs.promises.lstat(target).catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : undefined));
       if (st === null) place = { target, exists: false, same: [] };
       else if (st && st.isFile()) {
@@ -1761,8 +1806,31 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
               const m = new Date(mtime);
               await fs.promises.utimes(target, m, m);
             } else if (overwrite) {
-              // MendKit's own earlier copy, from a move run before: the newer one takes its place.
-              await fs.promises.rename(part, target);
+              // MendKit's own earlier copy (a move run before), or, on a move to a new computer, the file that was
+              // there: kept first in the folder for replaced files, then the new one takes its place.
+              let kept: string | null = null;
+              const sides: { at: string; keptAt: string }[] = [];
+              const isFile = (p: string) => fs.promises.lstat(p).then((st) => st.isFile(), () => false);
+              if (replacing && (await isFile(target))) {
+                const keepAt = path.join(opts.replaceKeepIn!, safeRelPath(item), ...rel.split('/').filter((x) => x && x !== '.' && x !== '..'));
+                kept = await keepReplaced(target, keepAt);
+                // A database's journal files beside it belong to the one replaced (SQLite would apply them to the new
+                // one): they go aside with it, unless this move brought them.
+                for (const ext of ['-journal', '-wal', '-shm']) {
+                  const side = `${target}${ext}`;
+                  if (s.placed.has(reserveKey(side)) || !(await isFile(side))) continue;
+                  sides.push({ at: side, keptAt: await keepReplaced(side, `${keepAt}${ext}`) });
+                }
+              }
+              try {
+                await fs.promises.rename(part, target);
+              } catch (err) {
+                // Put what was there back where it was, so nothing is lost.
+                if (kept) await moveAny(kept, target).catch(() => undefined);
+                for (const x of sides) await moveAny(x.keptAt, x.at).catch(() => undefined);
+                throw err;
+              }
+              if (kept) (summary.replaced ??= []).push({ file: label, keptAt: kept }, ...sides.map((x) => ({ file: `${label}${x.at.slice(target.length)}`, keptAt: x.keptAt })));
               const m = new Date(mtime);
               await fs.promises.utimes(target, m, m);
             } else if (await ch.busyWhile(sameContent(place.same, got), s.peerHashes)) {
@@ -1788,6 +1856,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
         } else {
           summary.copied++;
           summary.copiedBytes += size;
+          s.placed.add(reserveKey(target));
           if (renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${item}/${path.relative(root, target).split(path.sep).join('/')}` });
           if (summary.topUp) {
             if (how === 'updated') summary.topUp.updated.push(label);

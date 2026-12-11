@@ -163,7 +163,15 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     return r;
   };
   /** Options for startDestination: where things land, the top-up, the move record and the settings. */
-  const destinationOptions = (opts: { topUp?: string | null; account?: string | null }) => {
+  /**
+   * Where files a move replaced are kept: on this computer's own disk (never a portable MendKit's USB stick), out of
+   * the customer's way, one folder per receive.
+   */
+  const replacedDir = () => {
+    const base = platform === 'win32' ? process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local') : platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : path.join(home, '.local', 'share');
+    return path.join(base, 'MendKit Replaced', new Date().toISOString().replace(/[:.]/g, '-'));
+  };
+  const destinationOptions = (opts: { topUp?: string | null; account?: string | null; keepBoth?: boolean }) => {
     topUpPeer = opts.topUp ?? null;
     receiveAccount = opts.account ?? null;
     for (const r of records.values()) r.flush();
@@ -199,6 +207,8 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       movedBeforeFor: (peer: PeerInfo) => recordFor(peer),
       // The programs and settings that come with a move land in MendKit's own folder: a newer copy replaces the older.
       ownFolder: data,
+      // A new computer: a file already at a file's place is replaced, and the one replaced kept (unless Keep both).
+      ...(opts.keepBoth === true ? {} : { replaceKeepIn: replacedDir() }),
       topUpFor: (peer: PeerInfo) => {
         if (!topUpPeer) return null;
         const id = peer.machine ?? `name-${peer.name}`;
@@ -606,6 +616,13 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     const list = browsersWaiting();
     const run = list.length ? runningNow() : new Set<string>();
     return list.map((s) => ({ id: s.id, name: s.name, open: browserOpen(s, run), note: browserOpen(s, run) ? closeFirstNote(s, run === null) : '' }));
+  });
+  // The Receive screen: browsers and mail open on this computer lock their files, so a move could not replace them.
+  ipcMain.handle('move-open-programs', () => {
+    const run = runningNow();
+    if (!run) return [];
+    const progs = [...spotsHere().map((s) => ({ name: s.name, processes: s.processes })), { name: 'Thunderbird', processes: ['thunderbird', 'thunderbird-bin'] }];
+    return progs.filter((p) => p.processes.some((x) => run.has(x.toLowerCase()))).map((p) => p.name);
   });
   ipcMain.handle('browser-place', async (_e, ids: string[], confirmed?: boolean) => {
     requireConfirmed(confirmed, 'Putting the browser data from the old computer in place');

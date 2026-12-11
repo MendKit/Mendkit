@@ -275,8 +275,8 @@
   {
    "file": "src/engine/migrate.ts",
    "kind": "fs-delete",
-   "lines": 7,
-   "reason": "Removes only its own unfinished \".mendkit-part\" file (one this transfer created with \"wx\", never a name that was taken): after a failed or dropped transfer, when a sender sends far more than it announced, when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first), and the temporary name after the finished file was linked into place (settle). Also MendKit's own list of apps from the other computer (and the note of which computer sent it) when a move from a different computer arrives, so one customer's list is never offered for another's."
+   "lines": 8,
+   "reason": "Removes only its own unfinished \".mendkit-part\" file (one this transfer created with \"wx\", never a name that was taken): after a failed or dropped transfer, when a sender sends far more than it announced, when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first), and the temporary name after the finished file was linked into place (settle). Also MendKit's own list of apps from the other computer (and the note of which computer sent it) when a move from a different computer arrives, so one customer's list is never offered for another's. And, on a move to a new computer, the original of a file being moved aside into MendKit Replaced when it is on another drive: copied there first (never over an existing file), only then removed."
   },
   {
    "file": "src/engine/browserdata.ts",
@@ -1121,6 +1121,7 @@
     "mig-stop",
     "mig-live",
     "browser-waiting",
+    "move-open-programs",
     "hijack-scan",
     "hijack-undo-list",
     "encryption-scan",

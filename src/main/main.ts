@@ -38,7 +38,7 @@ import { registerCopyCheck } from './copycheck';
 import { registerUpdater } from './updater';
 import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './offline';
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
-import { browserSpots, CHROMIUM_FILES } from '../engine/browserdata';
+import { adoptInstalls, browserSpots, CHROMIUM_FILES } from '../engine/browserdata';
 import { addressesForDisplay, DestinationHandle, discover, failureAdvice, ItemSpec, KEEP_PAIRING_MS, KeptPairing, KeptPairings, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, ScannedItem, SourceHandle, startDestination } from '../engine/migrate';
 import { getSpecs, getDrives, getSystemInfo, getTemps, isElevated } from './system';
 import { MoveCore, registerMoveCore } from './movecore';
@@ -501,10 +501,22 @@ function registerIpc(): void {
   };
 
   /** After files arrive: list migrated Firefox and Thunderbird profiles, and turn clashing bookmark files into something importable. */
-  const finishArrival = (): string[] => {
+  const finishArrival = (m: MigrateSummary): string[] => {
     const notes: string[] = [];
     const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
     for (const [id, name] of [['firefox', 'Firefox'], ['thunderbird', 'Thunderbird']] as const) {
+      // A new computer: the old computer's profiles.ini replaced this one's, so the program opens the old profile.
+      // A copy installed in another folder here is pointed at it too (it would otherwise start an empty profile).
+      const ini = (m.replaced ?? []).find((r) => r.file === `${id}/profiles.ini`);
+      if (ini && roots[id]) {
+        try {
+          adoptInstalls(roots[id], ini.keptAt, (m.replaced ?? []).find((r) => r.file === `${id}/installs.ini`)?.keptAt ?? null);
+        } catch {
+          /* the old computer's file stays as it arrived */
+        }
+        notes.push(`${name} opens the old computer's profile. This computer's own (new, empty) profile is left in its folder, unused.`);
+        continue;
+      }
       try {
         const added = roots[id] ? registerMozillaProfiles(roots[id]) : [];
         // Firefox: "Put browser data in place" makes it the profile Firefox opens. Thunderbird: switched by hand.
@@ -527,6 +539,15 @@ function registerIpc(): void {
     const steps: StepResult[] = [step('copied', 'Files copied', 'good', `${m.copied.toLocaleString()} files (${size(m.copiedBytes)}) were copied and checked.`)];
     const where = m.role === 'backup' ? 'in the backup' : m.role === 'restore' ? 'on this computer' : 'on the new computer';
     if (m.skipped) steps.push(step('skipped', 'Already there', 'info', `${m.skipped.toLocaleString()} files were already ${where} and were left alone.`));
+    if (m.replaced?.length) {
+      const n = m.replaced.length;
+      // The receive's own folder: ...\MendKit Replaced\<time>.
+      const parts = m.replaced[0].keptAt.split(path.sep);
+      const at = parts.indexOf('MendKit Replaced');
+      const dir = at >= 0 ? parts.slice(0, at + 2).join(path.sep) : path.dirname(m.replaced[0].keptAt);
+      steps.push(step('replaced', 'Replaced', 'info', `${n.toLocaleString()} ${n === 1 ? 'file was' : 'files were'} already on this computer under the same name and ${n === 1 ? 'was' : 'were'} replaced by the old computer's. The ${n === 1 ? 'one' : 'ones'} replaced ${n === 1 ? 'is' : 'are'} kept in ${dir}; delete that folder once the customer is happy.`));
+      lines.push('', 'Replaced (the earlier file kept):', ...m.replaced.map((r) => `  ${r.file}  ->  kept at ${r.keptAt}`));
+    }
     if (m.shortcutsHere?.length) {
       const n = m.shortcutsHere.length;
       steps.push(step('shortcuts', 'Shortcuts', 'info', `${n.toLocaleString()} ${n === 1 ? 'shortcut was' : 'shortcuts were'} already here under the same name (the programs are installed on this computer), so the old computer's ${n === 1 ? 'was' : 'were'} not added beside ${n === 1 ? 'it' : 'them'}. The log lists them.`));
@@ -549,7 +570,7 @@ function registerIpc(): void {
     if (m.speed && m.role !== 'destination') steps.push(step('speed', 'Speed', 'info', `${Math.max(1, Math.round(m.speed / 1e6))} MB/s${m.parallel && m.parallel > 1 ? `, ${m.parallel} files at a time` : ''}.`));
     for (const [i, note] of extraNotes.entries()) steps.push(step(`more-${i}`, 'Note', /older MendKit/.test(note) ? 'attention' : 'info', note));
     const arriving = m.role === 'destination' || m.role === 'restore';
-    if (arriving) for (const [i, note] of finishArrival().entries()) steps.push(step(`note-${i}`, 'App settings', 'info', note));
+    if (arriving) for (const [i, note] of finishArrival(m).entries()) steps.push(step(`note-${i}`, 'App settings', 'info', note));
     if (m.appsListed) {
       let text = m.role === 'source' ? 'was sent.' : 'was saved with the backup.';
       const p = arriving ? appPlan() : null;
@@ -607,7 +628,7 @@ function registerIpc(): void {
 
   // Receiving: listening for the old computer. A move that already arrived keeps its app list until a move from
   // another computer arrives (the engine handles that), so starting to receive again loses nothing.
-  ipcMain.handle('mig-receive', async (_e, opts?: { topUp?: string; account?: string; allowOlder?: boolean }) => {
+  ipcMain.handle('mig-receive', async (_e, opts?: { topUp?: string; account?: string; allowOlder?: boolean; keepBoth?: boolean }) => {
     if (dest?.busy) throw new Error('A move is arriving right now. Wait for it to finish, or stop it first.');
     // Never cancels other work: a send from this computer, or a backup, restore or copy, finishes first.
     if (source || sendBusy) throw new Error('This computer is sending a move right now. Wait for it to finish (or cancel it) before receiving here.');
@@ -625,7 +646,7 @@ function registerIpc(): void {
       appsFile,
       allowLegacy,
       pairings: receivePairings,
-      ...core.destinationOptions({ topUp, account }),
+      ...core.destinationOptions({ topUp, account, keepBoth: opts?.keepBoth === true }),
       onEvent: (e: MigrateEvent) => {
         if (e.phase === 'paired') started = new Date();
         if (e.phase === 'error') core.flushRecords();
@@ -634,7 +655,7 @@ function registerIpc(): void {
         } else mig(e);
       },
     });
-    return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses(), direct: addressesForDisplay(), topUp, allowOlder: allowLegacy };
+    return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses(), direct: addressesForDisplay(), topUp, allowOlder: allowLegacy, keepBoth: opts?.keepBoth === true };
   });
   // Stop receiving: also forgets the pairings, so the old computer needs a new code after this. With keepPairing
   // (a new code, another account, a top-up), only the listening starts again. Nothing else is stopped.

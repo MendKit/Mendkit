@@ -19,7 +19,7 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
-import { arrivedBeside, chromiumWaiting, firefoxWaiting, mergeBookmarks, placeChromium, placeFirefox, undoPlaced } from '../engine/browserdata';
+import { adoptInstalls, arrivedBeside, chromiumWaiting, firefoxWaiting, mergeBookmarks, placeChromium, placeFirefox, undoPlaced } from '../engine/browserdata';
 import { Channel, KeptPairing, KeptPairings, MigrateEvent, MigrateSummary, resumeSecrets, runSource, stagedFiles, startDestination, walk } from '../engine/migrate';
 import { MoveRecord } from '../engine/topup';
 
@@ -36,6 +36,7 @@ export async function stayPairedTests(): Promise<void> {
     await impostors(tmp);
     await movedAgain(tmp);
     await reviewFixes(tmp);
+    await replaceOnNew(tmp);
     stagedCopies(tmp);
     browsers(tmp);
   } finally {
@@ -414,4 +415,98 @@ async function reviewFixes(tmp: string): Promise<void> {
   }
   must(ffThrew && fs.readFileSync(path.join(ff, 'profiles.ini'), 'utf8') === mine, 'Firefox\'s profiles.ini was changed although it could not be kept first');
   console.log('stay paired: review fixes (own folder by landing place, own data never sent, fractional dates skipped unread, bookmarks only over the older pairing, rollback record, unreadable bookmarks, Firefox not changed without a copy) OK');
+}
+
+/** A move to a new computer replaces a file already there (no "(migrated)" copies), keeping the one replaced. */
+async function replaceOnNew(tmp: string): Promise<void> {
+  const src = path.join(tmp, 'n-old');
+  const dst = path.join(tmp, 'n-new');
+  const kept = path.join(tmp, 'n-replaced');
+  fs.mkdirSync(path.join(src, 'Work'), { recursive: true });
+  fs.mkdirSync(path.join(dst, 'Work'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'Work', 'budget.xlsx'), 'the customer\'s budget');
+  fs.writeFileSync(path.join(dst, 'Work', 'budget.xlsx'), 'a sample file the new computer came with');
+  fs.writeFileSync(path.join(src, 'same.txt'), 'identical');
+  fs.writeFileSync(path.join(dst, 'same.txt'), 'identical');
+  fs.writeFileSync(path.join(src, 'thing'), 'a file');
+  fs.mkdirSync(path.join(dst, 'thing')); // a folder of that name here: never replaced by a file
+  fs.writeFileSync(path.join(dst, 'thing', 'inside.txt'), 'keep');
+  fs.writeFileSync(path.join(src, 'Edge.lnk'), 'old shortcut');
+  fs.writeFileSync(path.join(dst, 'Edge.lnk'), 'new shortcut');
+  let summary: MigrateSummary | null = null;
+  const dest = await startDestination({ name: 'new', roots: { documents: dst }, replaceKeepIn: kept, onEvent: (e) => e.phase === 'done' && (summary = e.summary), port: 0, beacon: false });
+  await runSource({ host: LOCAL, port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, probeBytes: 0, onEvent: () => undefined }).done;
+  await sleep(50);
+  const names = fs.readdirSync(dst).sort();
+  must(fs.readFileSync(path.join(dst, 'Work', 'budget.xlsx'), 'utf8') === 'the customer\'s budget', 'the file here was not replaced');
+  must(!names.some((n) => /migrated/.test(n) && n !== 'thing (migrated)') && !fs.readdirSync(path.join(dst, 'Work')).some((n) => /migrated/.test(n)), `duplicates on a new computer: ${names.join(', ')}`);
+  must(fs.readFileSync(path.join(kept, 'documents', 'Work', 'budget.xlsx'), 'utf8') === 'a sample file the new computer came with', 'the file replaced was not kept');
+  must(summary!.replaced?.length === 1 && summary!.replaced[0].keptAt === path.join(kept, 'documents', 'Work', 'budget.xlsx'), `replaced list: ${JSON.stringify(summary!.replaced)}`);
+  must(!fs.existsSync(path.join(kept, 'documents', 'same.txt')), 'an identical file was replaced (it should be left alone)');
+  must(fs.statSync(path.join(dst, 'thing')).isDirectory() && fs.readFileSync(path.join(dst, 'thing (migrated)'), 'utf8') === 'a file', 'a folder was replaced by a file, or the file was lost');
+  must(fs.readFileSync(path.join(dst, 'Edge.lnk'), 'utf8') === 'new shortcut', 'the new computer\'s program shortcut was replaced');
+
+  // Moved again after the customer's budget changed on the old computer: replaced again, the earlier one kept too.
+  fs.writeFileSync(path.join(src, 'Work', 'budget.xlsx'), 'the customer\'s budget, version 2');
+  const t = new Date(Date.now() + 60000);
+  fs.utimesSync(path.join(src, 'Work', 'budget.xlsx'), t, t);
+  await runSource({ host: LOCAL, port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, probeBytes: 0, onEvent: () => undefined }).done;
+  must(fs.readFileSync(path.join(dst, 'Work', 'budget.xlsx'), 'utf8') === 'the customer\'s budget, version 2' && fs.readFileSync(path.join(kept, 'documents', 'Work', 'budget (2).xlsx'), 'utf8') === 'the customer\'s budget', 'a second replacement lost the first one kept');
+
+  // The new file cannot be put in place (locked): the one that was there goes back where it was.
+  fs.writeFileSync(path.join(src, 'locked.txt'), 'old version');
+  fs.writeFileSync(path.join(dst, 'locked.txt'), 'in use here');
+  const realFs = require('fs');
+  const realRename = realFs.promises.rename;
+  realFs.promises.rename = async (a: fs.PathLike, b: fs.PathLike) => {
+    if (String(a).endsWith('locked.txt.mendkit-part')) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    return realRename(a, b);
+  };
+  let r: MigrateSummary;
+  try {
+    r = await runSource({ host: LOCAL, port: dest.port, code: dest.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, probeBytes: 0, onEvent: () => undefined }).done;
+  } finally {
+    realFs.promises.rename = realRename;
+  }
+  dest.stop();
+  must(fs.readFileSync(path.join(dst, 'locked.txt'), 'utf8') === 'in use here' && r!.failed.some((f) => /locked/.test(f.file)), `a failed replacement lost the file that was there: ${JSON.stringify(r!.failed)}`);
+  must(!fs.existsSync(path.join(kept, 'documents', 'locked.txt')), 'the file put back is still in the kept folder too');
+
+  // A browser's database is replaced with its journal files moved aside (SQLite must not apply them to the new one).
+  const prof = path.join(tmp, 'n-chrome-new');
+  const profOld = path.join(tmp, 'n-chrome-old');
+  fs.mkdirSync(prof, { recursive: true });
+  fs.mkdirSync(profOld, { recursive: true });
+  fs.writeFileSync(path.join(prof, 'History'), 'the new computer\'s history');
+  fs.writeFileSync(path.join(prof, 'History-journal'), 'the new computer\'s journal');
+  fs.writeFileSync(path.join(profOld, 'History'), 'the old history');
+  const d3 = await startDestination({ name: 'new', roots: { 'chrome-bookmarks': prof }, replaceKeepIn: kept, onEvent: () => undefined, port: 0, beacon: false });
+  await runSource({ host: LOCAL, port: d3.port, code: d3.code, name: 'old', items: [{ id: 'chrome-bookmarks', label: 'Chrome', root: profOld, only: ['History'] }], apps: null, probeBytes: 0, onEvent: () => undefined }).done;
+  d3.stop();
+  must(fs.readFileSync(path.join(prof, 'History'), 'utf8') === 'the old history' && !fs.existsSync(path.join(prof, 'History-journal')), `the history was not replaced cleanly: ${fs.readdirSync(prof).join(', ')}`);
+  must(fs.readFileSync(path.join(kept, 'chrome-bookmarks', 'History-journal'), 'utf8') === 'the new computer\'s journal', 'the journal moved aside was not kept');
+
+  // Firefox: the old profiles.ini replaced the new one; a Firefox installed in another folder here opens the old profile too.
+  const ffr = path.join(tmp, 'n-ff');
+  fs.mkdirSync(path.join(ffr, 'Profiles', 'old.default-release'), { recursive: true });
+  fs.writeFileSync(path.join(ffr, 'profiles.ini'), '[Install1111]\nDefault=Profiles/old.default-release\nLocked=1\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/old.default-release\nDefault=1\n');
+  fs.writeFileSync(path.join(ffr, 'installs.ini'), '[1111]\nDefault=Profiles/old.default-release\nLocked=1\n');
+  const mineIni = path.join(tmp, 'n-ff-mine-profiles.ini');
+  const mineInst = path.join(tmp, 'n-ff-mine-installs.ini');
+  fs.writeFileSync(mineIni, '[Install2222]\nDefault=Profiles/new.default-release\nLocked=1\n\n[Install1111]\nDefault=Profiles/x\n');
+  fs.writeFileSync(mineInst, '[2222]\nDefault=Profiles/new.default-release\nLocked=1\n');
+  must(adoptInstalls(ffr, mineIni, mineInst) === 1, 'the install here was not pointed at the old profile');
+  const after = fs.readFileSync(path.join(ffr, 'profiles.ini'), 'utf8');
+  must(/\[Install2222\]\nDefault=Profiles\/old\.default-release/.test(after) && (after.match(/\[Install1111\]/g) || []).length === 1, `profiles.ini after: ${after}`);
+  must(/\[2222\]\nDefault=Profiles\/old\.default-release/.test(fs.readFileSync(path.join(ffr, 'installs.ini'), 'utf8')), 'installs.ini was not pointed at the old profile');
+
+  // Keep both (no replaceKeepIn), the older pairing and a top-up never replace.
+  const dst2 = path.join(tmp, 'n-new-legacy');
+  fs.mkdirSync(dst2, { recursive: true });
+  fs.writeFileSync(path.join(dst2, 'same.txt'), 'different here');
+  const d2 = await startDestination({ name: 'new', roots: { documents: dst2 }, replaceKeepIn: kept, allowLegacy: true, onEvent: () => undefined, port: 0, beacon: false });
+  await runSource({ host: LOCAL, port: d2.port, code: d2.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, probeBytes: 0, legacyPeer: true, onEvent: () => undefined }).done;
+  d2.stop();
+  must(fs.readFileSync(path.join(dst2, 'same.txt'), 'utf8') === 'different here' && fs.existsSync(path.join(dst2, 'same (migrated).txt')), 'the older pairing replaced a file');
+  console.log('stay paired: a move to a new computer replaces files (no duplicates), keeps each one replaced, leaves identical files, folders and program shortcuts, puts a file back if the new one cannot go in place; never over the older pairing OK');
 }

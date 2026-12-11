@@ -272,6 +272,15 @@ movePlus.receiveOptions = async function receiveOptions(view) {
     };
     box.append(el('strong', { textContent: 'Put the files in this account' }), el('p', { className: 'lead note', textContent: 'The person\'s name may differ on the new computer. Settings that mention the old folder are changed to the new one where that is safe.' }), sel);
   }
+  // A new computer: replace what is already here (no duplicates). A computer already in use: keep both.
+  const same = el('select', { className: 'text' },
+    el('option', { value: 'replace', textContent: 'Replace them (a new computer): the old computer\'s file takes the place, the one replaced is kept aside', selected: !mig.recvOpts.keepBoth }),
+    el('option', { value: 'both', textContent: 'Keep both (a computer already in use): the old computer\'s is saved beside it as "name (migrated)"', selected: !!mig.recvOpts.keepBoth }));
+  same.onchange = () => {
+    mig.recvOpts.keepBoth = same.value === 'both' || undefined;
+    restart();
+  };
+  box.append(el('strong', { textContent: 'Files already on this computer with the same name' }), el('p', { className: 'lead note', textContent: 'Replaced files are kept in a "MendKit Replaced" folder on this computer (the results say where), never deleted. Program shortcuts already here are kept, and a top-up never replaces a file changed here.' }), same);
   if (tops.length) {
     const sel = el('select', { className: 'text' }, el('option', { value: '', textContent: 'No: an ordinary move' }), ...tops.map((t) => el('option', { value: t.peer, textContent: `Yes: top up from ${t.name} (moved ${new Date(t.last).toLocaleString()}, ${t.files.toLocaleString()} files)`, selected: mig.recvOpts.topUp === t.peer })));
     sel.onchange = () => {
