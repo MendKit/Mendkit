@@ -235,11 +235,20 @@ export async function drivesReal(root: string, o: Opts): Promise<void> {
       }
     }
     try {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    } catch {
+      // Retries cover a virus scan or a just-detached disk image still holding a file for a moment.
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    } catch (e) {
       // Files a root step left in this run's own scratch folder.
       if (plat !== 'win32' && !isRoot && sudo) sh('sudo', ['-n', 'rm', '-rf', '--', tmp]);
-      if (fs.existsSync(tmp)) fail(`the scratch folder ${tmp} could not be removed`);
+      if (fs.existsSync(tmp)) {
+        let left: string[] = [];
+        try {
+          left = fs.readdirSync(tmp, { recursive: true }).map(String).slice(0, 20);
+        } catch {
+          /* listing is only for the message */
+        }
+        fail(`the scratch folder ${tmp} could not be removed (${(e as Error).message}); still there: ${left.join(', ') || 'nothing listed'}`);
+      }
     }
   }
 }
@@ -344,8 +353,12 @@ $fsi.Root.AddTree('${isoDir.replace(/'/g, "''")}', $false)
   fs.writeFileSync(dp, `create vdisk file="${vhd}" maximum=600 type=expandable\nselect vdisk file="${vhd}"\nattach vdisk\n`);
   const made = sh('diskpart.exe', ['/s', dp], { timeout: 120000 });
   cleanups.push(() => {
-    fs.writeFileSync(dp, `select vdisk file="${vhd}"\ndetach vdisk\n`);
-    sh('diskpart.exe', ['/s', dp]);
+    // Detach the stand-in stick; diskpart only if Windows' own dismount left it attached.
+    const left = sh('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Dismount-DiskImage -ImagePath '${vhd.replace(/'/g, "''")}' | Out-Null; (Get-DiskImage -ImagePath '${vhd.replace(/'/g, "''")}').Attached`]).out.trim();
+    if (left !== 'False') {
+      fs.writeFileSync(dp, `select vdisk file="${vhd}"\ndetach vdisk\n`);
+      sh('diskpart.exe', ['/s', dp]);
+    }
   });
   const d = JSON.parse(sh('powershell.exe', ['-NoProfile', '-Command', `Get-Disk | Where-Object { $_.Location -like '*stick.vhd*' } | Select-Object Number,FriendlyName,SerialNumber,Size,BusType | ConvertTo-Json -Compress`]).out.trim() || 'null');
   if (!d || d.Number === undefined) return fail(`the stand-in stick (VHD) did not attach: ${made.out}`);
