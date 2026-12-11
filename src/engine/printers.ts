@@ -144,7 +144,7 @@ export function printbrmRestoreCommand(file: string): CommandDef {
     "$before = @(Get-Printer -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })",
     "& (Join-Path $env:windir 'System32\\spool\\tools\\PrintBrm.exe') -R -F $f -NOACL 2>&1 | Out-String",
     "$added = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Name } | ForEach-Object { $_.Name })",
-    "'MK_ADDED_PRINTERS ' + ($added | ConvertTo-Json -Compress)",
+    "'MK_ADDED_PRINTERS ' + (ConvertTo-Json -InputObject $added -Compress)",
   ].join('\n');
   return { id: 'move-printers-printbrm', name: 'Put back the printers (PrintBrm)', description: '', exec: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', script], admin: true, literalArgs: true, typicalMinutes: 5, timeoutMinutes: 30, safety: PRINTER_SAFETY, friendly: { title: 'Printers from the old computer', ok: 'The printers were put back with their drivers.', problem: 'Windows could not put the printers back. Add them from Settings, Printers & scanners.' } };
 }

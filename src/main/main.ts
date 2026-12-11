@@ -690,7 +690,7 @@ function registerIpc(): void {
         fs.writeFileSync(path.join(backupDir, 'settings.json'), JSON.stringify(bundleForDrive(cap.bundle, keysOnDrive), null, 2));
       }
       let sentItems: ScannedItem[] = [];
-      const handle = runBackup({ dir: backupDir, computer: os.hostname(), items, apps, onEvent: (e) => {
+      const handle = runBackup({ dir: backupDir, computer: os.hostname(), items, apps, home: os.homedir(), onEvent: (e) => {
         if (e.phase === 'manifest') sentItems = e.items;
         mig(e);
       } });
@@ -728,16 +728,24 @@ function registerIpc(): void {
     const roots = { ...core.extraRoots('restore', arrival, { platform: m0.platform }), ...Object.fromEntries(migrateItems().map((i) => [i.id, i.root])) };
     const started = new Date();
     const want = Array.isArray(ids) ? ids.map(String) : [];
-    const handle = runRestore({ dir: restoreDir, roots, itemIds: [...want, ...(fs.existsSync(path.join(restoreDir, 'settings.json')) ? [SETTINGS_ITEM] : [])], appsFile, onEvent: mig });
+    const arrived: string[] = [];
+    const handle = runRestore({ dir: restoreDir, roots, itemIds: [...want, ...(fs.existsSync(path.join(restoreDir, 'settings.json')) ? [SETTINGS_ITEM] : [])], appsFile, onEvent: mig, onArrived: (item, t) => !USER_FOLDERS.has(item) && arrived.push(t) });
     job = handle;
     try {
       const m = await handle.done;
+      // Settings that mention the backed-up account's folder point at this account's (same kind of computer only).
+      const notes: string[] = [];
+      if (m0.home) {
+        const done = await rewriteArrived(arrived, { home: m0.home, platform: m0.platform }, { home: os.homedir(), platform: process.platform as 'win32' | 'darwin' | 'linux' });
+        const c = done.reduce((a, d) => a + d.count, 0);
+        if (c) notes.push(`${c} mention${c === 1 ? '' : 's'} of the old account's folder (${m0.home}) in settings now point to ${os.homedir()}.`);
+      }
       try {
         core.setPending(readBundle(JSON.parse(fs.readFileSync(path.join(restoreDir, 'settings.json'), 'utf8'))), arrival, `the backup of ${m0.computer}`);
       } catch {
         /* no settings in this backup */
       }
-      return { summary: saveMigration(m, started), canInstallApps: canInstallApps(), canApplySettings: core.hasPending() };
+      return { summary: saveMigration(m, started, notes), canInstallApps: canInstallApps(), canApplySettings: core.hasPending() };
     } finally {
       if (job === handle) job = null;
     }

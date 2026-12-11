@@ -29,6 +29,8 @@ export interface BackupManifest {
   createdAt: string;
   items: ScannedItem[];
   apps: unknown | null;
+  /** The home folder of the account backed up, so settings that mention it can be pointed at the new one. */
+  home?: string;
 }
 
 interface IndexLine {
@@ -117,7 +119,7 @@ function progressor(onEvent: (e: MigrateEvent) => void, totalBytes: number, tota
 }
 
 /** Copies the chosen items into `dir`. Running it again on the same folder only copies what changed. */
-export function runBackup(opts: { dir: string; computer: string; items: ItemSpec[]; apps: unknown | null; onEvent: (e: MigrateEvent) => void }): JobHandle {
+export function runBackup(opts: { dir: string; computer: string; items: ItemSpec[]; apps: unknown | null; onEvent: (e: MigrateEvent) => void; home?: string }): JobHandle {
   let cancelled = false;
   const done = (async (): Promise<MigrateSummary> => {
     const t0 = Date.now();
@@ -246,7 +248,7 @@ export function runBackup(opts: { dir: string; computer: string; items: ItemSpec
         throw err;
       }
     };
-    const manifest: BackupManifest = { mendkit: 'backup', version: 1, computer: opts.computer, platform: process.platform, createdAt: new Date().toISOString(), items: [...scanned, ...kept], apps: opts.apps ?? oldManifest?.apps ?? null };
+    const manifest: BackupManifest = { mendkit: 'backup', version: 1, computer: opts.computer, platform: process.platform, createdAt: new Date().toISOString(), items: [...scanned, ...kept], apps: opts.apps ?? oldManifest?.apps ?? null, ...(opts.home ? { home: opts.home } : {}) };
     try {
       swapIn(indexFile, lines.join('\n') + (lines.length ? '\n' : ''));
       swapIn(path.join(opts.dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
@@ -301,7 +303,7 @@ async function arrive(
 }
 
 /** Copies items from a backup into this computer's folders. Existing files are never overwritten. */
-export function runRestore(opts: { dir: string; roots: Record<string, string>; itemIds: string[]; appsFile?: string; onEvent: (e: MigrateEvent) => void }): JobHandle {
+export function runRestore(opts: { dir: string; roots: Record<string, string>; itemIds: string[]; appsFile?: string; onEvent: (e: MigrateEvent) => void; onArrived?: (item: string, target: string) => void }): JobHandle {
   let cancelled = false;
   const done = (async (): Promise<MigrateSummary> => {
     const t0 = Date.now();
@@ -343,6 +345,7 @@ export function runRestore(opts: { dir: string; roots: Record<string, string>; i
           }
           const m = new Date(e.mtime);
           await fs.promises.utimes(r.to, m, m);
+          opts.onArrived?.(e.item, r.to);
           summary.copied++;
           summary.copiedBytes += e.size;
           if (r.renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${e.item}/${path.relative(root, r.to).split(path.sep).join('/')}` });

@@ -488,8 +488,13 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       const r = recs.find((x) => x.step === st.command);
       let list = r?.recs ?? [];
       if (st.command === 'move-printers-printbrm') {
-        const m = /MK_ADDED_PRINTERS (\[.*\]|"[^"]*"|null)/.exec(log);
-        const names: string[] = m ? ([] as string[]).concat(JSON.parse(m[1]) ?? []) : [];
+        const m = /MK_ADDED_PRINTERS ([^\r\n]*)/.exec(log);
+        let names: string[] = [];
+        try {
+          names = m && m[1].trim() ? ([] as unknown[]).concat(JSON.parse(m[1]) ?? []).map(String) : [];
+        } catch {
+          names = [];
+        }
         list = names.map((name) => ({ kind: 'printer', platform, name }));
       }
       for (const rec of list) journal.push({ ...rec, id: crypto.randomBytes(6).toString('hex'), when, from });

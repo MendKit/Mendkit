@@ -15,7 +15,7 @@ import * as path from 'path';
 import { HIVE_SWEEP_SCRIPT, hiveLoadScript, readOldHive } from '../engine/olddrive';
 import { printbrmRestoreCommand, printersFromCups, removePrinterCommand, windowsAddPrinterCommand } from '../engine/printers';
 import { dumpHive, dumpText, Hive } from '../engine/regf';
-import { Engine } from '../engine/runner';
+import { childEnv, Engine } from '../engine/runner';
 import { certImportCommand, undoCommand, wallpaperCommand, windowsDriveCommand, windowsFontsCommand, linuxFontCacheCommand } from '../engine/sysmove';
 import { Catalog, CommandDef, Platform, RunSummary } from '../engine/types';
 import { TEST_CERT_B64 } from './test-cert';
@@ -27,7 +27,8 @@ const fail = (m: string) => {
 };
 const say = (m: string) => console.log(`  ${m}`);
 const sh = (exec: string, args: string[], timeout = 120000) => spawnSync(exec, args, { encoding: 'utf8', timeout });
-const ps = (script: string, timeout = 300000) => sh('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], timeout);
+// Without PowerShell 7's module path (GitHub's machines start steps from pwsh), as MendKit itself runs it.
+const ps = (script: string, timeout = 300000) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8', timeout, env: childEnv('powershell.exe') });
 
 export interface MigrateRealOptions {
   root: string;
@@ -118,7 +119,7 @@ async function windows(o: MigrateRealOptions): Promise<void> {
       if (b.printbrm) {
         const pb = await eng.runSteps('t', 'PrintBrm restore', 'command', [printbrmRestoreCommand(path.join(staging, ...b.printbrm.split('/')))], { elevated: o.elevated });
         const log = fs.readFileSync(pb.logFile, 'utf8');
-        if (!/MK_ADDED_PRINTERS (\[\]|null|"")/.test(log)) fail(`PrintBrm restore replaced or added printers that were already there: ${log.slice(-600)}`);
+        if (!/MK_ADDED_PRINTERS \[\]/.test(log)) fail(`PrintBrm restore replaced or added printers that were already there: ${log.slice(-600)}`);
       }
       const undo = await eng.runSteps('t', 'Remove printer', 'command', [removePrinterCommand('win32', copyName)], { elevated: o.elevated });
       if (!ok(undo) || ps(`[bool](Get-Printer -Name '${copyName}' -ErrorAction SilentlyContinue)`).stdout.trim() === 'True') fail(`the printer undo did not remove it: ${why(undo)}`);

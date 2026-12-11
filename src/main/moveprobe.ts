@@ -19,10 +19,12 @@ import { Platform } from '../engine/types';
 import { nmcliAddArgs, nmFieldsTerse, parseNmcliShow, parseWindowsProfile, WifiProfile, windowsProfileXml } from '../engine/wifi';
 import { exportWlanXml } from './sysinfoprobe';
 import { powershellScript } from './system';
+import { childEnv } from '../engine/runner';
 
+// Windows PowerShell 5.1 cannot load its own modules (the certificate cmdlets) with PowerShell 7's module path.
 const run = (cmd: string, args: string[], opts: { timeout?: number; env?: NodeJS.ProcessEnv; cwd?: string } = {}): Promise<{ code: number; out: string; err: string }> =>
   new Promise((resolve) => {
-    execFile(cmd, args, { windowsHide: true, timeout: opts.timeout ?? 60000, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8', env: opts.env, cwd: opts.cwd }, (err: any, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(stdout ?? ''), err: String(stderr ?? '') }));
+    execFile(cmd, args, { windowsHide: true, timeout: opts.timeout ?? 60000, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8', env: childEnv(cmd, opts.env ?? process.env), cwd: opts.cwd }, (err: any, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(stdout ?? ''), err: String(stderr ?? '') }));
   });
 
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
