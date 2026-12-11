@@ -1,0 +1,215 @@
+{
+ "note": "Programs whose licence must be deactivated, released or signed out of on the old computer before it is used on the new one. match: case-insensitive patterns for the program's name as Windows, macOS or Linux lists it. before and after: the exact steps, one sentence each. key: where MendKit can read a product key on a click (office-msi), or null when the program keeps none on the computer. Loaded by src/engine/licenses.ts and checked by src/scripts/programs-test.ts.",
+ "licenses": [
+  {
+   "id": "adobe-cc",
+   "name": "Adobe Creative Cloud and its apps",
+   "match": ["^Adobe Creative Cloud", "^Adobe (Photoshop|Illustrator|InDesign|Premiere Pro|After Effects|Lightroom|Lightroom Classic|Audition|Animate|Dreamweaver|XD|Media Encoder|Character Animator|Bridge|InCopy|Dimension|Substance)( \\d{4}| CC| 20\\d\\d)?\\b", "^Adobe Acrobat( DC| Pro| Standard| \\(64-bit\\))?$"],
+   "kind": "sign-out",
+   "before": ["Open the Creative Cloud app, click the account picture at the top right and click Sign out. In a single app, use Help, Sign Out.", "Adobe lets one account be signed in on two computers at a time; signing out of the old one frees a place for the new one."],
+   "after": ["On the new computer, download Creative Cloud from adobe.com/download/creative-cloud and sign in with the same Adobe account.", "Install the apps from the Creative Cloud app. Presets and settings can be brought across from the old version with each app's own migration prompt."],
+   "key": null,
+   "keyNote": "Creative Cloud is a subscription tied to the Adobe account; no key is stored on the computer."
+  },
+  {
+   "id": "office-365",
+   "name": "Microsoft 365 (subscription)",
+   "match": ["^Microsoft 365", "^Microsoft Office 365"],
+   "kind": "sign-out",
+   "before": ["In Word, click File, Account, and note the email address under User Information.", "Sign in at account.microsoft.com, open Services & subscriptions, and under Microsoft 365 choose Manage devices (or Install and devices). Sign out of the old computer there, or in Word click File, Account, Sign out."],
+   "after": ["On the new computer, sign in at office.com with the same account and click Install apps.", "Open Word and sign in when asked; the other apps activate with it."],
+   "key": null,
+   "keyNote": "Microsoft 365 is a subscription tied to the Microsoft account; no key is stored on the computer."
+  },
+  {
+   "id": "office-retail",
+   "name": "Microsoft Office (one-time purchase: 2016, 2019, 2021, 2024)",
+   "match": ["^Microsoft Office (Home|Professional|Standard|Small Business|Home and Business|Home & Business|Home and Student|Home & Student|Professional Plus|LTSC)", "^Microsoft (Word|Excel|PowerPoint|Outlook|Visio|Project|Publisher|Access) (20\\d\\d|LTSC)", "^Microsoft Office \\d{4}$", "^Microsoft Office (2003|2007|2010|2013|2016|2019|2021|2024)", "^Microsoft Visio", "^Microsoft Project"],
+   "kind": "key",
+   "before": ["Office 2016 and later bought from Microsoft or a shop are linked to a Microsoft account: sign in at account.microsoft.com and check Services & subscriptions lists it.", "Office 2013 and older, and copies with a printed key card, need the 25-character key: click Show key below to see it where MendKit can read it, and write it down.", "One-time purchase licences allow one computer: uninstall Office from the old computer once it works on the new one."],
+   "after": ["Office 2016 and later: sign in at account.microsoft.com, Services & subscriptions, and click Install.", "Older versions: install from the original disc or download, and enter the key when asked. If activation is refused, use the phone activation the activation window offers."],
+   "key": "office-msi",
+   "keyNote": "MendKit can show the full key of Office 2003, 2007 and 2010 installed from a disc. Office 2013 and later keep only the last five characters of the key on the computer, and Click-to-Run copies tied to an account keep none: find the key on the card, the box or the order email, or in the Microsoft account."
+  },
+  {
+   "id": "quickbooks",
+   "name": "QuickBooks Desktop",
+   "match": ["^QuickBooks", "^Intuit QuickBooks"],
+   "kind": "activation",
+   "before": ["Open QuickBooks and press F2 to see Product Information: write down the License number and the Product number.", "Make a backup of each company file: File, Back Up Company, Create Local Backup.", "QuickBooks 2020 and later can also move itself and its files with File, Utilities, Move QuickBooks to another computer (it uses a USB stick and a one-time password)."],
+   "after": ["Download the same year's QuickBooks from downloads.quickbooks.com and install it with the licence and product numbers.", "Open the company files from where MendKit placed them (or restore the backup with File, Open or Restore Company).", "If activation says the licence is in use, call Intuit support to reset it; they move licences between computers."],
+   "key": null,
+   "keyNote": "The licence number is shown by QuickBooks itself (F2, Product Information), not stored in a form MendKit reads."
+  },
+  {
+   "id": "quicken",
+   "name": "Quicken",
+   "match": ["^Quicken"],
+   "kind": "sign-out",
+   "before": ["In Quicken, click File, Backup and Restore, Backup Quicken File, and save the backup to Documents or a USB stick.", "Note the Quicken ID (the email address used to sign in)."],
+   "after": ["Install Quicken from quicken.com (sign in to My Account, Downloads) and sign in with the same Quicken ID.", "Open the data file MendKit moved with Documents (Documents\\Quicken), or use File, Backup and Restore, Restore from Backup File.", "Online banking may ask for each bank's password once: that is normal, as passwords are never moved."],
+   "key": null,
+   "keyNote": "Quicken is a subscription tied to the Quicken ID; no key is stored on the computer."
+  },
+  {
+   "id": "turbotax",
+   "name": "TurboTax, H&R Block and TaxAct desktop",
+   "match": ["^TurboTax", "^H&R Block", "^HRBlock", "^TaxAct"],
+   "kind": "activation",
+   "before": ["Each tax year is its own program. Note which years are installed.", "Find the licence code: on the CD sleeve, or in the order email for a download. TurboTax: sign in at turbotax.intuit.com, Downloads, for the download and the code."],
+   "after": ["Install each year from the original download or disc and enter the licence code.", "The tax return files move with Documents (TurboTax keeps them in Documents\\TurboTax); open them from the program's File menu."],
+   "key": null,
+   "keyNote": "The licence code is on the CD sleeve or the order email; the programs do not keep it in a form MendKit reads."
+  },
+  {
+   "id": "autodesk",
+   "name": "Autodesk (AutoCAD, Revit, 3ds Max, Maya, Inventor, Fusion)",
+   "match": ["^Autodesk", "^AutoCAD", "^Revit", "^3ds Max", "^Maya \\d", "^Inventor", "^Fusion 360", "^Autodesk Fusion"],
+   "kind": "sign-out",
+   "before": ["Subscription (named user): in the program, click your name at the top right and Sign Out.", "Older serial-number licences: open the program, Help, About, Manage License, and click Release (or run the License Transfer Utility from the Start menu)."],
+   "after": ["Sign in at manage.autodesk.com, find the product and download it, then install and sign in with the same Autodesk account."],
+   "key": null,
+   "keyNote": "Current Autodesk licences are tied to the Autodesk account; serial numbers are listed at manage.autodesk.com."
+  },
+  {
+   "id": "corel",
+   "name": "CorelDRAW and Corel PaintShop Pro",
+   "match": ["^CorelDRAW", "^Corel (PaintShop|VideoStudio|WinDVD|Painter)", "^PaintShop Pro"],
+   "kind": "activation",
+   "before": ["Subscription: in CorelDRAW click Help, Account settings and Sign out.", "Perpetual licence: note the serial number (Help, About, or the order email). Corel allows a set number of installs; uninstalling on the old computer frees one."],
+   "after": ["Install from the download in the Corel account (corel.com, My Account) and sign in, or enter the serial number."],
+   "key": null,
+   "keyNote": "Corel keeps the serial number in the Corel account and the order email."
+  },
+  {
+   "id": "kofax",
+   "name": "Kofax (formerly Nuance) Power PDF and Dragon",
+   "match": ["^(Kofax|Nuance|Tungsten) ", "^Power PDF", "^Dragon (NaturallySpeaking|Professional|Home|Legal)", "^PaperPort"],
+   "kind": "activation",
+   "before": ["Find the serial number: Help, About in the program, or the order email.", "Uninstall it on the old computer once the new one works: the uninstaller offers to release (deactivate) the activation, which frees it for the new computer."],
+   "after": ["Install from the original download or disc and enter the serial number. If activation is refused because the limit is reached, Kofax support resets it."],
+   "key": null,
+   "keyNote": "The serial number is shown in Help, About and in the order email."
+  },
+  {
+   "id": "techsmith",
+   "name": "TechSmith Snagit and Camtasia",
+   "match": ["^Snagit", "^Camtasia", "^TechSmith"],
+   "kind": "sign-out",
+   "before": ["Newer versions: Help, Sign Out (the licence follows the TechSmith account).", "Versions with a software key: Help, Deactivate, or note the key from the order email."],
+   "after": ["Install from techsmith.com and sign in with the same TechSmith account, or enter the key."],
+   "key": null,
+   "keyNote": "The key is in the TechSmith account and the order email."
+  },
+  {
+   "id": "winrar",
+   "name": "WinRAR",
+   "match": ["^WinRAR"],
+   "kind": "key-file",
+   "before": ["A registered WinRAR has a file called rarreg.key in its folder (C:\\Program Files\\WinRAR). MendKit never moves licence files: copy it to a USB stick by hand if the customer owns the licence."],
+   "after": ["Install WinRAR, then copy rarreg.key into its folder on the new computer (or drag it onto the WinRAR window)."],
+   "key": null,
+   "keyNote": "The licence is the rarreg.key file in the WinRAR folder."
+  },
+  {
+   "id": "parallels",
+   "name": "Parallels Desktop (Mac)",
+   "match": ["^Parallels Desktop"],
+   "kind": "activation",
+   "before": ["Open Parallels Desktop, click the Parallels Desktop menu, Account & License, and Deactivate (or Sign out for a subscription)."],
+   "after": ["Install Parallels Desktop on the new Mac and sign in to the same Parallels account. The virtual machine files move with the user's folders."],
+   "key": null,
+   "keyNote": "The licence is tied to the Parallels account."
+  },
+  {
+   "id": "audio-licences",
+   "name": "Music software licences (iLok, Steinberg, Native Instruments, Waves)",
+   "match": ["^iLok License Manager", "^Steinberg", "^Cubase", "^Nuendo", "^Native Access", "^Native Instruments", "^Waves Central", "^Pro Tools", "^Ableton Live", "^FL Studio", "^Image-Line"],
+   "kind": "activation",
+   "before": ["iLok: open iLok License Manager and drag each computer-based licence from this computer to the iLok account (or a USB iLok).", "Waves: open Waves Central, Licenses, and move the licences to the cloud or a USB stick.", "Steinberg: open Steinberg Activation Manager and deactivate this computer.", "Native Instruments and Ableton: sign in on the new computer; the old one can be removed from the account page."],
+   "after": ["Install each manager on the new computer, sign in, and activate the licences there."],
+   "key": null,
+   "keyNote": "These licences live in each maker's licence manager and account."
+  },
+  {
+   "id": "norton",
+   "name": "Norton",
+   "match": ["^Norton"],
+   "kind": "subscription",
+   "before": ["Sign in at my.norton.com, open Device Security, and remove the old computer to free its place in the subscription."],
+   "after": ["Sign in at my.norton.com on the new computer and click Download Norton."],
+   "key": null,
+   "keyNote": "Norton is tied to the Norton account."
+  },
+  {
+   "id": "mcafee",
+   "name": "McAfee",
+   "match": ["^McAfee"],
+   "kind": "subscription",
+   "before": ["Sign in at home.mcafee.com, My Account, and under Devices remove (deactivate) the old computer."],
+   "after": ["Sign in at home.mcafee.com on the new computer and download McAfee for this device."],
+   "key": null,
+   "keyNote": "McAfee is tied to the McAfee account."
+  },
+  {
+   "id": "bitdefender",
+   "name": "Bitdefender",
+   "match": ["^Bitdefender"],
+   "kind": "subscription",
+   "before": ["Sign in at central.bitdefender.com, open My Devices, and remove the old computer."],
+   "after": ["In Bitdefender Central on the new computer, click Install protection and sign in with the same account."],
+   "key": null,
+   "keyNote": "Bitdefender is tied to the Bitdefender Central account."
+  },
+  {
+   "id": "kaspersky",
+   "name": "Kaspersky",
+   "match": ["^Kaspersky"],
+   "kind": "subscription",
+   "before": ["Sign in at my.kaspersky.com, open Devices, and disconnect the old computer (or remove the licence from it)."],
+   "after": ["Download Kaspersky from my.kaspersky.com on the new computer and sign in."],
+   "key": null,
+   "keyNote": "Kaspersky is tied to the My Kaspersky account; the activation code is in the order email."
+  },
+  {
+   "id": "eset",
+   "name": "ESET",
+   "match": ["^ESET"],
+   "kind": "subscription",
+   "before": ["Sign in at home.eset.com, open Devices, and deactivate the old computer."],
+   "after": ["Install ESET on the new computer and sign in with the ESET HOME account, or enter the licence key from the order email."],
+   "key": null,
+   "keyNote": "The licence key is in the order email and the ESET HOME account."
+  },
+  {
+   "id": "malwarebytes",
+   "name": "Malwarebytes Premium",
+   "match": ["^Malwarebytes"],
+   "kind": "subscription",
+   "before": ["Open Malwarebytes, click Settings, Account, and Deactivate this device. Or sign in at my.malwarebytes.com, Devices, and deactivate it there."],
+   "after": ["Install Malwarebytes on the new computer and sign in to the same account (or enter the licence key from the order email)."],
+   "key": null,
+   "keyNote": "The key is in the Malwarebytes account and the order email."
+  },
+  {
+   "id": "avast-avg",
+   "name": "Avast and AVG paid versions",
+   "match": ["^Avast", "^AVG"],
+   "kind": "subscription",
+   "before": ["Sign in at id.avast.com (or the AVG account), open Subscriptions, and remove the old computer from the devices list."],
+   "after": ["Install the paid version on the new computer and sign in to the same account to activate it."],
+   "key": null,
+   "keyNote": "The subscription is tied to the Avast or AVG account."
+  },
+  {
+   "id": "webroot-trend",
+   "name": "Webroot and Trend Micro",
+   "match": ["^Webroot", "^Trend Micro"],
+   "kind": "subscription",
+   "before": ["Webroot: sign in at my.webrootanywhere.com and remove the old computer. Trend Micro: open the program, click the account icon, Deactivate, or remove the device at account.trendmicro.com."],
+   "after": ["Install it on the new computer and enter the keycode or sign in to the same account."],
+   "key": null,
+   "keyNote": "The keycode is in the order email and the account page."
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+   -    \ Name                                   Id                                   Version          Available      Source
+--------------------------------------------------------------------------------------------------------------------
+7-Zip 24.08 (x64)                      7zip.7zip                            24.08                           winget
+Google Chrome                          Google.Chrome                        131.0.6778.86    131.0.6778.109 winget
+Mozilla Firefox (x64 en-US)            Mozilla.Firefox                      133.0                           winget
+Notepad++ (64-bit x64)                 Notepad++.Notepad++                  8.7.1                           winget
+Microsoft Visual C++ 2015-2022 Redist… Microsoft.VCRedist.2015+.x64         14.40.33810.0    14.42.34433.0  winget
+Malwarebytes version 5.2.4.155         Malwarebytes.Malwarebytes            5.2.4.155                       winget
+NordVPN                                NordSecurity.NordVPN                 7.33.4.0                        winget
+Microsoft 365 - en-us                  Microsoft.Office                     16.0.18129.20158                winget
+Steam                                  Valve.Steam                          2.10.91.91                      winget
+FileZilla 3.68.1                       ARP\Machine\X64\FileZilla Client     3.68.1
+MusicBee 3.5                           ARP\Machine\X86\MusicBee             3.5.8698
+Spotify Music                          9NCBCSZSJRSB                         1.252.474.0                     msstore
+WhatsApp                               9NKSQGP7F2NH                         2.2450.6.0                      msstore
+Odd App                                MSIX\AcmeCorp.OddApp_3.0.0.0_x64__x1 3.0.0.0
+Zoom Workplace (64-bit)                Zoom.Zoom                            6.2.11 (49370)                  winget
+Visual Studio Code                     Microsoft.VisualStudioCo…            1.95.3                          winget

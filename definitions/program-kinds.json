@@ -1,0 +1,71 @@
+{
+ "note": "How the Programs report sorts installed programs that are not decided by an installer match. Checked in order; the first kind whose names (or publishers) pattern matches wins. Patterns are case-insensitive regular expressions on the name (and publisher) Windows, macOS or Linux shows. verdict is a premove.ts Verdict. Loaded by src/engine/programs.ts, checked by src/scripts/programs-test.ts.",
+ "kinds": [
+  {
+   "id": "update",
+   "verdict": "skip",
+   "names": ["^(Security )?Update for ", "\\(KB\\d{6,}\\)", "^Hotfix for ", "^Service Pack \\d+ for "],
+   "why": "An update to another program, not a program of its own. It comes with that program."
+  },
+  {
+   "id": "runtime",
+   "verdict": "skip",
+   "names": ["^Microsoft Visual C\\+\\+ \\d{4}", "^Microsoft Visual C\\+\\+ .*(Redistributable|Runtime)", "^Microsoft \\.NET( Framework| Runtime| Desktop Runtime| Host| AppHost| Targeting Pack| SDK| Core)", "^Microsoft ASP\\.NET", "^Microsoft Windows Desktop Runtime", "^Microsoft Edge WebView2", "^Java(\\(TM\\))?( SE)? (Runtime|Development Kit|\\d+ Update \\d+)", "^Java \\d+( Update \\d+)?( \\(64-bit\\))?$", "^Java Auto Updater", "^Microsoft XNA Framework", "^DirectX", "^Microsoft GameInput", "^Python Launcher", "^(Microsoft )?Windows App Runtime", "^Microsoft Windows App SDK", "^Universal CRT", "^Microsoft Update Health Tools", "^Windows PC Health Check", "^Microsoft Access database engine", "^Bonjour$", "^Apple (Mobile Device Support|Application Support)", "^Adobe AIR$", "^Microsoft Silverlight", "^OpenAL$", "^NVIDIA PhysX System Software", "^Vulkan Run ?Time", "^Visual Studio .*(Redistributable|Runtime)", "^(Microsoft )?Windows (Software Development Kit|SDK)", "^Microsoft Visual Studio (Tools for Applications|Installer)", "^Microsoft VSTO .*Runtime", "^Microsoft Office \\d+ Primary Interop", "^Microsoft Analysis Services OLE DB", "^Microsoft ODBC Driver", "^Microsoft OLE DB Driver", "^Microsoft SQL Server (Compact|\\d{4} (Native Client|T-SQL Language Service|Setup Support|Management Objects|CLR Types|Express LocalDB))", "^Microsoft System CLR Types", "^MSXML", "^Windows Subsystem for Linux( Update)?$", "^Intel\\(R\\) (C\\+\\+|Fortran) Redistributables", "^Microsoft Windows Driver Framework", "^WebView2", "^CefSharp", "^Electron$", "^Microsoft Teams Meeting Add-in", "^Teams Machine-Wide Installer", "^Office 16 Click-to-Run", "^Microsoft Office Click-to-Run", "^Microsoft 365 Apps Licensing", "^Microsoft Search in Bing$", "^Microsoft (Policy|Intune) Platform", "^Microsoft Web Deploy", "^IIS (URL Rewrite|Application Request Routing)", "^Npcap$", "^WinPcap", "^Visual Studio Community \\d{4} Prerequisites"],
+   "why": "A runtime or support package other programs use. Each program's own installer puts back what it needs."
+  },
+  {
+   "id": "updater",
+   "verdict": "skip",
+   "names": ["^Google Update", "^Google Chrome Update", "^Microsoft Edge Update", "^Adobe (Genuine Service|Refresh Manager|Acrobat Update Service|Update|Creative Cloud Update)", "^Mozilla Maintenance Service$", "^Apple Software Update$", "^Oracle Java Update", "^Opera (Browser )?Assistant$", "^Microsoft Office Update", "Auto ?Updater$", " Update Service$", " Update Helper$", "^Update Assistant", "^Dropbox Update Helper$", "^Zoom Outlook Plugin$"],
+   "why": "Keeps another program up to date. It comes back when that program is installed."
+  },
+  {
+   "id": "windows-part",
+   "verdict": "skip",
+   "on": ["win32"],
+   "names": ["^Microsoft Edge$", "^Microsoft OneDrive$", "^Microsoft Update Health", "^Windows Feature Experience Pack", "^Microsoft (Clipchamp|Teams \\(work or school\\)|To Do|Sticky Notes|Photos|Paint|Snipping Tool|Store|Calculator)$", "^Windows (Terminal|Notepad|Media Player|Security)$", "^Windows PowerShell", "^Microsoft Windows Desktop Runtime", "^Remote Desktop Connection$"],
+   "why": "Part of Windows, already on the new computer. Its settings move separately where MendKit has a rule for them."
+  },
+  {
+   "id": "driver",
+   "verdict": "manual",
+   "names": ["\\bdrivers?\\b", "^Windows Driver Package", "^(Intel|Realtek|NVIDIA|AMD|Synaptics|ELAN|Conexant|Dolby|DTS|Waves|Qualcomm|MediaTek|Broadcom|Killer|Marvell|ASMedia|Cirrus|IDT|Alps|Goodix|Validity|Fingerprint|Wacom|Huion|XP-Pen)\\b", "^NVIDIA ", "^AMD (Software|Chipset|Ryzen Master|Settings|Install Manager)", "^Intel\\(R\\)", "^Thunderbolt", "^HP (Audio|Smart Array|Hotkey|Wolf|Sure|Support|System|Wireless|Connection|Documentation|Performance|Notifications|PC Hardware|Easy Clean|Display|Collaboration|Device Access|Insights|Telemetry)", "^Dell (SupportAssist|Command|Digital Delivery|Update|Power Manager|Optimizer|Peripheral|Pair|Audio|Display)", "^Lenovo (Vantage|System Update|Hotkeys|Service Bridge|Power Management|Utility|Pen|Smart|Commercial|Now|Welcome)", "^ASUS ", "^ArmouryCrate", "^MyASUS", "^Acer (Care Center|Quick Access|Jumpstart|Collection|Product Registration|Purified)", "^MSI (Center|Dragon|Afterburner|SDK)", "^Razer (Synapse|Central|Cortex)", "^Logi(tech)? (Options|G HUB|Gaming|Setpoint|Unifying|Capture)", "^Corsair iCUE", "^SteelSeries GG", "^Microsoft Mouse and Keyboard", "^Realtek ", "^Samsung (Magician|Settings|Update|Recovery|Printer)", "^(Epson|Canon|Brother|Xerox|Lexmark|Kyocera|Ricoh|Konica|Sharp|OKI)\\b", "^HP (Smart|LaserJet|OfficeJet|DeskJet|ENVY|Photosmart|Scan|Print)", "^Microsoft Surface"],
+   "why": "A driver or maker's tool for the old computer's hardware. The new computer needs its own, from its maker.",
+   "before": "Nothing to do on the old computer.",
+   "after": "On the new computer, use MendKit's Updates screen (drivers) or the maker's own update tool. For a printer or scanner, install the maker's software for that model."
+  },
+  {
+   "id": "security",
+   "verdict": "manual",
+   "names": ["^(Norton|McAfee|Avast|AVG|Avira|Bitdefender|Kaspersky|ESET|Malwarebytes|Sophos|Trend Micro|Webroot|Panda|F-Secure|Comodo|ZoneAlarm|TotalAV|Total ?Defense|Emsisoft|G DATA|BullGuard|Vipre|Intego|Spybot|SUPERAntiSpyware|HitmanPro|Cylance|CrowdStrike|SentinelOne|Carbon Black|Huntress|Bitdefender Agent|Windows Defender|Microsoft Defender|K7|Quick Heal|360 Total Security|Avast One|PC Matic|Malwarebytes Browser Guard|Surfshark Antivirus|Aura|LifeLock|Trellix)\\b"],
+   "publishers": ["^(NortonLifeLock|Gen Digital|McAfee|Avast|AVG|Avira|Bitdefender|Kaspersky|ESET|Malwarebytes|Sophos|Trend Micro|Webroot|Open Text|Emsisoft|G DATA|Comodo|Check Point)\\b"],
+   "why": "Security software works deep inside the system, with drivers and services, and is tied to its subscription, so it is installed fresh, never moved.",
+   "before": "Note which subscription it is and sign in to its account page. If the plan covers a set number of computers, remove the old computer from the account (the Licenses list has the steps for the common ones).",
+   "after": "Install it from the maker's website on the new computer and sign in with the same account. Run only one antivirus program at a time; Microsoft Defender turns itself off when another is installed."
+  },
+  {
+   "id": "vpn",
+   "verdict": "manual",
+   "names": ["\\bVPN\\b", "^(NordVPN|ExpressVPN|Surfshark|CyberGhost|Private Internet Access|IPVanish|Windscribe|TunnelBear|Hotspot Shield|Mullvad|OpenVPN|WireGuard|Cisco (AnyConnect|Secure Client)|GlobalProtect|FortiClient|Pulse Secure|Ivanti Secure Access|Check Point Endpoint|SonicWall|NetExtender|Tailscale|ZeroTier|Hamachi|LogMeIn Hamachi|Zscaler|Cloudflare WARP|Proton ?VPN|Atlas VPN|PureVPN|VyprVPN|Hide\\.me|Twingate|Palo Alto)\\b"],
+   "why": "A VPN installs its own network driver and service, and its sign-in belongs to the person, so it is installed fresh.",
+   "before": "Make sure the sign-in details for the VPN account are known. A work VPN may need its IT department.",
+   "after": "Install it from the maker's website or the workplace's instructions, then sign in."
+  },
+  {
+   "id": "backup",
+   "verdict": "manual",
+   "names": ["^(Carbonite|Backblaze|Acronis|Macrium|Veeam|IDrive|CrashPlan|Code42|EaseUS Todo Backup|AOMEI (Backupper|Partition)|Paragon (Backup|Hard Disk)|Genie Timeline|SpiderOak|Cobian|SyncBack|Seagate (Toolkit|DiscWizard)|WD (Backup|Discovery|Sync)|Mozy|Datto|Duplicati|Arq|Iperius|NovaBACKUP|Unitrends|Retrospect|Western Digital)\\b"],
+   "why": "A backup program runs as a background service tied to its account and its backup sets, so it is installed fresh and pointed at the new computer.",
+   "before": "Check the last backup finished, and note the account and what it backs up. Some plans cover one computer: the old one may need removing from the account or the backup moved over (the maker calls it 'transfer' or 'inherit').",
+   "after": "Install it from the maker's website, sign in, and choose the folders to back up again. Do not let it delete the old computer's backup until the new one has a full backup."
+  },
+  {
+   "id": "server",
+   "verdict": "manual",
+   "names": ["^Microsoft SQL Server \\d{4}( \\(\\d+-bit\\))?$", "^SQL Server \\d{4}", "^Microsoft SQL Server .*(Database Engine|Express)", "^Microsoft Exchange Server", "^Internet Information Services", "^IIS \\d", "^IIS Express", "^MySQL Server", "^MariaDB", "^PostgreSQL", "^MongoDB", "^Apache (HTTP Server|Tomcat)", "^XAMPP", "^WampServer", "^Docker Desktop", "^VMware (Workstation|Player|Tools|vSphere)", "^Oracle VM VirtualBox", "^VirtualBox$", "^Hyper-V", "^Plex Media Server", "^Emby Server", "^Jellyfin Server", "^Microsoft Dynamics", "^Sage (50|100|300)\\b", "^QuickBooks Database Server Manager", "^Ubiquiti UniFi", "^Microsoft Message Queue", "^Windows Server"],
+   "why": "Server software keeps its data in its own databases and services. It is moved with its own backup and restore tools, never by copying files.",
+   "before": "Make a backup with the program's own tools (a database backup, an export or its migration wizard), and note its version and settings.",
+   "after": "Install the same version on the new computer, then restore the backup with its own tools."
+  }
+ ]
+}

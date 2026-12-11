@@ -26,6 +26,7 @@ import { features2Real } from './features2-real';
 import { jobsReal } from './jobs-real';
 import { winsuiteReal } from './winsuite-real';
 import { migrateReal } from './migrate-real';
+import { programsReal } from './programs-real';
 
 const root = path.join(__dirname, '..', '..');
 const defs = path.join(root, 'definitions');
@@ -553,5 +554,7 @@ async function main() {
   if (process.env.CI) await winsuiteReal(root);
   // Migrate's settings: read here, and with CI planted, changed and undone for real.
   await migrateReal({ root, elevated: windowsElevated(), change: !!process.env.CI });
+  // Programs (Migrate): verdicts, registry, learn mode, copy across and settings restore. Changes only on CI machines.
+  await programsReal(root, { change: !!process.env.CI });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

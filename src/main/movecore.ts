@@ -97,9 +97,11 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   // ----- items -----
   const supplierCtx = (role: MoveRole, extra: Partial<MoveContext> = {}): MoveContext => ({ role, platform, home, ...extra });
   /** Everything this computer can send: its own folders and settings, Outlook, fonts, games, and the plugged-in suppliers. */
+  /** Ids of items the plugged-in parts gave: their own report sections list them, so Files and app settings does not. [migrate-apps] */
+  const supplied = new Set<string>();
   const sendItems = async (role: MoveRole, settingsDir?: string | null): Promise<ItemSpec[]> => {
     const out = [...ctx.baseItems(), ...moreItems(dirs(), games, settingsDir)];
-    for (const s of ITEM_SUPPLIERS) if (s.items) out.push(...(await s.items(supplierCtx(role))));
+    for (const s of ITEM_SUPPLIERS) if (s.items) for (const it of await s.items(supplierCtx(role))) out.push(it), supplied.add(it.id);
     const seen = new Set<string>();
     return out.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
   };
@@ -282,7 +284,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     const root = new Map(items.map((i) => [i.id, i.root]));
     const bundle = old ? old.bundle : (await capture([...SETTINGS_PARTS], { keys: false, light: true }).then((c) => (dropStaging(c.dir), c.bundle)));
     const providers: { id: string; title: string; run: () => Promise<ReportSection | null> }[] = [
-      { id: 'files', title: 'Files and app settings', run: async () => ({ id: 'files', title: 'Files and app settings', items: scanned.filter((s) => !outlookIds.has(s.id) && !s.id.startsWith('game-') && s.id !== SETTINGS_ITEM).map((s) => fileItem(s, root.get(s.id) ?? '')) }) },
+      { id: 'files', title: 'Files and app settings', run: async () => ({ id: 'files', title: 'Files and app settings', items: scanned.filter((s) => !outlookIds.has(s.id) && !s.id.startsWith('game-') && s.id !== SETTINGS_ITEM && !supplied.has(s.id)).map((s) => fileItem(s, root.get(s.id) ?? '')) }) },
       { id: 'apps', title: 'Apps', run: async () => ({ id: 'apps', title: 'Apps', items: [{ id: 'app-list', name: old ? `App list (${old.apps.length} found on the old drive)` : 'List of installed apps', verdict: 'reinstall', selected: old ? old.apps.length > 0 : true, detail: old ? `A best guess from the old program folders: ${old.apps.slice(0, 10).join(', ')}${old.apps.length > 10 ? ' and more' : ''}.` : 'The new computer reinstalls the apps it can match, even on a different system.', after: 'On the new computer, click "Reinstall apps from the old computer" on the results screen.' }] }) },
       { id: 'settings', title: 'Settings', run: async () => (bundle ? settingsSection(bundle, role) : null) },
       {
