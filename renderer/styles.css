@@ -397,3 +397,16 @@ button.symptom[aria-pressed="true"] { border-color: var(--teal); background: col
 /* Rows that tick their box when clicked look clickable. */
 tr:has(> td.chk > input:not(:disabled)), .result:has(> .chk > input:not(:disabled)) { cursor: pointer; }
 tr:has(> td.chk > input:checked) > td { background: rgba(47, 181, 166, 0.05); }
+
+/* Migrate: the pre-move report (renderer/moveplus.js) */
+.mv-report h3 { font-size: 14px; margin: 16px 0 4px; }
+.mv-total { font-weight: 600; }
+.mv-table small { color: var(--dim); }
+.mv-tech { margin: 4px 0 0; font-size: 11.5px; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tag.mv-move, .tag.mv-reinstall, .tag.mv-copy { color: var(--good); border-color: color-mix(in srgb, var(--good) 50%, transparent); }
+.tag.mv-manual { color: var(--info); border-color: color-mix(in srgb, var(--info) 50%, transparent); }
+.mv-compare tr.mv-failed td.act, .mv-compare tr.mv-partly td.act, .mv-compare tr.mv-not-run td.act { color: var(--attention); font-weight: 600; }
+.mv-compare tr.mv-moved td.act, .mv-compare tr.mv-skipped td.act { color: var(--good); }
+.mv-options { margin: 10px 0; display: grid; gap: 6px; }
+.mv-opt { display: block; margin: 6px 0; }
+.mv-opt input { margin-right: 6px; }

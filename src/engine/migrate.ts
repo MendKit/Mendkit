@@ -31,6 +31,8 @@ export interface ItemSpec {
   exclude?: string[];
   /** If set, only these files directly under the root are moved. */
   only?: string[];
+  /** If set, only files whose names end with one of these (".pst", ".oft") are moved, anywhere under the root. */
+  ext?: string[];
 }
 
 export interface ScannedItem {
@@ -52,12 +54,49 @@ export interface MigrateSummary {
   seconds: number;
   appsListed: number;
   cancelled: boolean;
+  /** Items the other computer has no place for (an older MendKit there), left out of the transfer. */
+  skippedItems?: { id: string; label: string; reason: string }[];
+  /** The speed measured on the link, in bytes per second. */
+  speed?: number;
+  /** How many files were in flight at once. */
+  parallel?: number;
+  /** Top up only: what changed since the main move. */
+  topUp?: TopUpSummary;
+  /** Who sent it (destination side), when the other MendKit says. */
+  from?: PeerInfo;
+}
+
+/** What a top-up did, file by file (relative names as "Documents/letter.docx"). */
+export interface TopUpSummary {
+  /** New on the old computer since the main move. */
+  added: string[];
+  /** Changed on the old computer and untouched here since the main move: the copy here was brought up to date. */
+  updated: string[];
+  /** Changed on the old computer AND changed or removed here: the new version was saved beside it ("(migrated)"). */
+  keptBoth: string[];
+  /** Not changed on the old computer since the main move (also when removed here since: it is not brought back). */
+  unchanged: number;
+}
+
+/** What a MendKit 0.21 or later tells the other side about the computer and account it runs on. */
+export interface PeerInfo {
+  name: string;
+  /** A random id kept by that copy of MendKit, so a top-up finds the main move it belongs to. */
+  machine?: string;
+  platform?: string;
+  user?: string;
+  home?: string;
+  version?: string;
+  /** Other accounts sent in the same move (their items have ids "u<n>:<item>"). */
+  accounts?: { n: number; name: string; home: string }[];
 }
 
 export type MigrateEvent =
   | { phase: 'waiting' | 'paired' | 'locked'; peer?: string }
   | { phase: 'manifest'; peer: string; items: ScannedItem[]; totalBytes: number; totalFiles: number }
-  | { phase: 'progress'; bytesDone: number; totalBytes: number; filesDone: number; totalFiles: number; current: string }
+  | { phase: 'progress'; bytesDone: number; totalBytes: number; filesDone: number; totalFiles: number; current: string; bytesPerSecond?: number; etaSeconds?: number }
+  | { phase: 'speed'; bytesPerSecond: number; parallel: number }
+  | { phase: 'older-peer'; message: string }
   | { phase: 'done'; summary: MigrateSummary }
   | { phase: 'error'; message: string };
 
@@ -234,13 +273,25 @@ export class Channel {
   }
 }
 
-/** What this copy of MendKit can do in a transfer, told to the other side in hello and welcome. */
-const FEATURES = ['hash'];
+/**
+ * What this copy of MendKit can do in a transfer, told to the other side in hello and welcome. A feature is
+ * only used when both sides list it, so a MendKit 0.20 on either side gets exactly the 0.20 protocol:
+ *  - hash: a file's SHA-256 can be asked for (0.20 and later).
+ *  - parallel: extra encrypted connections, joined with the session's token, carry files at the same time.
+ *  - settings: the settings bundle (Wi-Fi, printers and the rest) is sent once, after the manifest.
+ *  - probe: a short speed test after pairing, for the time estimate.
+ *  - info: the computer, account and home folder of each side.
+ */
+export const FEATURES = ['hash', 'parallel', 'settings', 'probe', 'info'];
+/** Files in flight at once when both sides can (one encrypted connection each). */
+export const DEFAULT_WORKERS = 4;
+const MAX_WORKERS = 8;
 
 // ---------- file walking ----------
 
 export async function* walk(spec: ItemSpec): AsyncGenerator<{ abs: string; rel: string }> {
   const exclude = new Set((spec.exclude ?? []).map((x) => x.toLowerCase()));
+  const ext = spec.ext?.map((x) => x.toLowerCase());
   if (spec.only) {
     for (const name of spec.only) {
       const abs = path.join(spec.root, name);
@@ -265,7 +316,7 @@ export async function* walk(spec: ItemSpec): AsyncGenerator<{ abs: string; rel: 
       if (exclude.has(e.name.toLowerCase())) continue;
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
       if (e.isDirectory()) stack.push(rel);
-      else if (e.isFile()) yield { abs: path.join(spec.root, rel), rel }; // links and special files are skipped
+      else if (e.isFile() && (!ext || ext.some((x) => e.name.toLowerCase().endsWith(x)))) yield { abs: path.join(spec.root, rel), rel }; // links and special files are skipped
     }
   }
 }
@@ -393,6 +444,9 @@ export function hashFile(file: string): Promise<string> {
   });
 }
 
+/** How a target is remembered while it is being written: Windows and Mac names ignore letter case, Linux names do not. */
+export const reserveKey = (p: string, platform: NodeJS.Platform = process.platform): string => (platform === 'linux' ? p : p.toLowerCase());
+
 /**
  * Where an arriving file goes without ever replacing a different file: its own name if that is free or already
  * holds the same content, else "name (restored)", "name (restored 2)" and so on.
@@ -401,7 +455,7 @@ export function hashFile(file: string): Promise<string> {
  * it cannot be had, a file of the same size is not taken as the same file: the arriving one goes beside it,
  * and `same` lists those files so the caller can compare once the copy has arrived.
  */
-export async function freeTarget(target: string, size: number, suffix: string, sha256?: string | (() => Promise<string | null>)): Promise<{ target: string; exists: boolean; same: string[] }> {
+export async function freeTarget(target: string, size: number, suffix: string, sha256?: string | (() => Promise<string | null>), reserved?: Set<string>): Promise<{ target: string; exists: boolean; same: string[] }> {
   let want: string | null | undefined = typeof sha256 === 'string' ? sha256 : sha256 ? undefined : null;
   const wanted = async (): Promise<string | null> => {
     if (want === undefined) want = typeof sha256 === 'function' ? await sha256() : null;
@@ -412,6 +466,8 @@ export async function freeTarget(target: string, size: number, suffix: string, s
   const stem = target.slice(0, target.length - ext.length);
   for (let n = 0; n < 10000; n++) {
     const cand = n === 0 ? target : `${stem} (${suffix}${n === 1 ? '' : ` ${n}`})${ext}`;
+    // Another file of the same transfer is being written there right now (files in flight at once).
+    if (reserved?.has(reserveKey(cand))) continue;
     let st: fs.Stats;
     try {
       st = await fs.promises.stat(cand);
@@ -452,11 +508,11 @@ export async function sameContent(files: string[], sha256: string): Promise<bool
  * Puts a finished temporary copy in its place without replacing anything: if something appeared at `target`
  * while the copy was being made, the next free "(suffix N)" name is used instead. Returns where it went.
  */
-export async function settle(part: string, target: string, suffix: string, size: number): Promise<string> {
+export async function settle(part: string, target: string, suffix: string, size: number, reserved?: Set<string>): Promise<string> {
   let to = target;
   try {
     await fs.promises.lstat(to);
-    to = (await freeTarget(target, size, suffix)).target;
+    to = (await freeTarget(target, size, suffix, undefined, reserved)).target;
   } catch {
     /* still free */
   }
@@ -465,6 +521,46 @@ export async function settle(part: string, target: string, suffix: string, size:
 }
 
 // ---------- discovery ----------
+
+/** True for an address that only reaches computers on the same cable or link (169.254.x.x and fe80::). */
+export function isLinkLocal(addr: string): boolean {
+  const a = addr.replace(/^::ffff:/i, '').toLowerCase();
+  return /^169\.254\./.test(a) || /^fe[89ab][0-9a-f]:/.test(a);
+}
+
+export interface LinkAddress {
+  iface: string;
+  address: string;
+  family: 'IPv4' | 'IPv6';
+  /** Only reachable over a cable straight to the other computer (or the same small network): 169.254.x.x, fe80::. */
+  linkLocal: boolean;
+}
+
+/** This computer's own addresses, without the loopback. */
+export function linkAddresses(ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): LinkAddress[] {
+  const out: LinkAddress[] = [];
+  for (const [iface, list] of Object.entries(ifaces)) {
+    for (const a of list ?? []) {
+      if (a.internal) continue;
+      const family = a.family === 'IPv6' || (a.family as unknown) === 6 ? 'IPv6' : 'IPv4';
+      out.push({ iface, address: a.address, family, linkLocal: isLinkLocal(a.address) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The addresses to show on the Receive screen: a direct cable first (Ethernet or USB-C/Thunderbolt networking
+ * between the two computers, where both give themselves a 169.254.x.x address, or on Linux only an fe80::
+ * address), then the home network.
+ */
+export function addressesForDisplay(ifaces?: NodeJS.Dict<os.NetworkInterfaceInfo[]>): { address: string; direct: boolean; iface: string }[] {
+  const all = linkAddresses(ifaces);
+  const v4 = all.filter((a) => a.family === 'IPv4').map((a) => ({ address: a.address, direct: a.linkLocal, iface: a.iface }));
+  // An fe80:: address is only shown for a link that has no IPv4 address at all (a Linux direct cable).
+  const v6 = all.filter((a) => a.family === 'IPv6' && a.linkLocal && !v4.some((x) => x.iface === a.iface)).map((a) => ({ address: `${a.address.split('%')[0]}%${a.iface}`, direct: true, iface: a.iface }));
+  return [...v4, ...v6].sort((a, b) => Number(b.direct) - Number(a.direct));
+}
 
 function broadcastAddresses(): string[] {
   const out = new Set<string>(['255.255.255.255']);
@@ -486,24 +582,67 @@ export function localAddresses(): string[] {
     .map((a) => a.address);
 }
 
-/** Source side: listens for Destination computers announcing themselves on the network. */
-export function discover(onPeer: (peer: { name: string; host: string; port: number }) => void): () => void {
-  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-  sock.on('error', () => undefined);
-  sock.on('message', (msg, rinfo) => {
+/** Interfaces that have an fe80:: address, for the IPv6 beacon on a Linux direct cable. */
+function ipv6LinkIfaces(): string[] {
+  return [...new Set(linkAddresses().filter((a) => a.family === 'IPv6' && a.linkLocal).map((a) => a.iface))];
+}
+
+export interface FoundPeer {
+  name: string;
+  host: string;
+  port: number;
+  /** The receiving MendKit's id for this wait, so the same computer seen on two links is listed once. */
+  id?: string;
+  /** Seen over a direct cable (a link-local address). */
+  direct: boolean;
+}
+
+/** Source side: listens for Destination computers announcing themselves on the network (and on a direct cable). */
+export function discover(onPeer: (peer: FoundPeer) => void): () => void {
+  const parse = (msg: Buffer, host: string) => {
     try {
       const m = JSON.parse(msg.toString('utf8'));
-      if (m.magic === MAGIC && typeof m.port === 'number') onPeer({ name: String(m.name).slice(0, 64), host: rinfo.address, port: m.port });
+      if (m.magic === MAGIC && typeof m.port === 'number') onPeer({ name: String(m.name).slice(0, 64), host, port: m.port, ...(typeof m.id === 'string' ? { id: m.id.slice(0, 32) } : {}), direct: isLinkLocal(host) });
     } catch {
       /* not ours */
     }
-  });
+  };
+  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  sock.on('error', () => undefined);
+  sock.on('message', (msg, rinfo) => parse(msg, rinfo.address));
   sock.bind(BEACON_PORT);
-  return () => {
+  // A Linux direct cable often has only fe80:: addresses: listen for the IPv6 beacon too.
+  let sock6: dgram.Socket | null = null;
+  const v6 = ipv6LinkIfaces();
+  if (v6.length) {
     try {
-      sock.close();
+      sock6 = dgram.createSocket({ type: 'udp6', reuseAddr: true });
+      sock6.on('error', () => undefined);
+      sock6.on('message', (msg, rinfo) => {
+        let host = rinfo.address;
+        if (isLinkLocal(host) && !host.includes('%') && v6.length === 1) host = `${host}%${v6[0]}`;
+        if (!isLinkLocal(host) || host.includes('%')) parse(msg, host);
+      });
+      sock6.bind(BEACON_PORT, () => {
+        for (const i of v6) {
+          try {
+            sock6!.addMembership('ff02::1', `::%${i}`);
+          } catch {
+            /* already a member, or not allowed here */
+          }
+        }
+      });
     } catch {
-      /* already closed */
+      sock6 = null;
+    }
+  }
+  return () => {
+    for (const s of [sock, sock6]) {
+      try {
+        s?.close();
+      } catch {
+        /* already closed */
+      }
     }
   };
 }
@@ -516,7 +655,29 @@ export interface DestinationHandle {
   stop(): void;
 }
 
-export async function startDestination(opts: {
+/** A file put in place on this computer by a transfer, for the move record that a top-up uses later. */
+export interface ArrivedFile {
+  item: string;
+  rel: string;
+  /** Where it is on this computer. */
+  target: string;
+  size: number;
+  /** The old computer's modified time, in milliseconds. */
+  mtime: number;
+  sha256: string;
+  /** new: saved under its own name or beside a different file; same: the same content was already there; updated: a top-up brought MendKit's own earlier copy up to date. */
+  how: 'new' | 'same' | 'updated';
+}
+
+/** The main move's record of one file, which a top-up compares against. */
+export interface MovedBefore {
+  target: string;
+  size: number;
+  mtime: number;
+  sha256: string;
+}
+
+export interface DestinationOptions {
   name: string;
   roots: Record<string, string>;
   /** Where to save the list of apps the old computer sends. */
@@ -524,140 +685,293 @@ export async function startDestination(opts: {
   onEvent: (e: MigrateEvent) => void;
   port?: number;
   beacon?: boolean;
-}): Promise<DestinationHandle> {
+  /** This computer and account, told to a MendKit that understands it. */
+  info?: Omit<PeerInfo, 'name'>;
+  /** Where each item lands for this sender (another account, a subfolder per old account). Defaults to roots. */
+  rootsFor?: (peer: PeerInfo) => Record<string, string>;
+  /** Top up: the main move's record for this sender, or null for an ordinary transfer. */
+  topUpFor?: (peer: PeerInfo) => { get(item: string, rel: string): MovedBefore | undefined } | null;
+  /** Every file put in place (or found already here), for the move record. */
+  onArrived?: (peer: PeerInfo, f: ArrivedFile) => void;
+  /** The settings bundle (Wi-Fi, printers and the rest). Held in memory by the caller; it may hold Wi-Fi passwords. */
+  onSettings?: (peer: PeerInfo, bundle: unknown) => void;
+  /** Most connections one sender may use at once. */
+  maxWorkers?: number;
+}
+
+const clean = (v: unknown, n = 260): string | undefined => (typeof v === 'string' && v.length && !/[\0]/.test(v) ? v.slice(0, n) : undefined);
+
+function peerFrom(hello: any): PeerInfo {
+  const accounts = Array.isArray(hello.accounts)
+    ? hello.accounts
+        .slice(0, 20)
+        .map((a: any) => ({ n: Number(a?.n), name: clean(a?.name, 128) ?? '', home: clean(a?.home) ?? '' }))
+        .filter((a: { n: number; name: string; home: string }) => Number.isInteger(a.n) && a.n > 0 && a.n < 100 && a.name && a.home)
+    : [];
+  return { name: String(hello.name ?? '').slice(0, 64), machine: clean(hello.machine, 64), platform: ['win32', 'darwin', 'linux'].includes(hello.platform) ? hello.platform : undefined, user: clean(hello.user, 128), home: clean(hello.home), version: clean(hello.version, 32), ...(accounts.length ? { accounts } : {}) };
+}
+
+interface Session {
+  token: string;
+  peer: PeerInfo;
+  peerHashes: boolean;
+  roots: Record<string, string>;
+  topUp: { get(item: string, rel: string): MovedBefore | undefined } | null;
+  summary: MigrateSummary;
+  bytesDone: number;
+  filesDone: number;
+  totalBytes: number;
+  totalFiles: number;
+  lastEmit: number;
+  /** Targets being written right now, so two files in flight never pick the same name. */
+  reserved: Set<string>;
+  workers: Set<Channel>;
+  control: Channel;
+}
+
+export async function startDestination(opts: DestinationOptions): Promise<DestinationHandle> {
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  const waitId = crypto.randomBytes(6).toString('hex');
+  const maxWorkers = Math.max(1, Math.min(MAX_WORKERS, opts.maxWorkers ?? MAX_WORKERS));
   let failures = 0;
-  let active: Channel | null = null;
+  let control: Channel | null = null;
+  let session: Session | null = null;
   let stopped = false;
+  const open = new Set<Channel>();
+
+  const progress = (s: Session, current: string, force = false) => {
+    const now = Date.now();
+    if (!force && now - s.lastEmit < 200) return;
+    s.lastEmit = now;
+    opts.onEvent({ phase: 'progress', bytesDone: s.bytesDone, totalBytes: s.totalBytes, filesDone: s.filesDone, totalFiles: s.totalFiles, current });
+  };
 
   const server = net.createServer((sock) => {
-    if (active || failures >= 5) {
+    // One sender at a time: extra connections are only for the sender already paired (it shows the session token).
+    if (failures >= 5 || (!session && control) || (session && session.workers.size + 1 >= maxWorkers)) {
       sock.destroy();
       return;
     }
     const ch = new Channel(sock);
-    active = ch;
+    open.add(ch);
     sock.setTimeout(120000, () => sock.destroy());
-    receive(ch)
+    const isControl = !session && !control;
+    if (isControl) control = ch;
+    handle(ch)
       .catch((err: Error) => {
         if (err.message === 'wrong-code') {
           failures++;
           opts.onEvent(failures >= 5 ? { phase: 'locked' } : { phase: 'error', message: 'Someone entered the wrong code. Check the six digits and try again.' });
-        } else if (!stopped) {
+        } else if (!stopped && err.message !== 'not-this-session') {
           opts.onEvent({ phase: 'error', message: err.message });
+          // One connection of a transfer failed: end the others too, so the old computer sees it and can start again.
+          if (session) for (const c of [session.control, ...session.workers]) if (c !== ch) c.close();
         }
       })
       .finally(() => {
         ch.close();
-        active = null;
+        open.delete(ch);
+        if (control === ch) {
+          control = null;
+          session = null;
+        }
       });
   });
 
-  async function receive(ch: Channel): Promise<void> {
+  async function handle(ch: Channel): Promise<void> {
     await ch.handshake('destination', code);
     const hello = await ch.recvJson('hello');
-    const peer = String(hello.name).slice(0, 64);
+    if (hello.join !== undefined) {
+      const s = session;
+      if (!s || ch === control || typeof hello.join !== 'string' || hello.join !== s.token) throw new Error('not-this-session');
+      return worker(ch, s);
+    }
+    if (ch !== control) throw new Error('not-this-session');
+    return receive(ch, hello);
+  }
+
+  async function worker(ch: Channel, s: Session): Promise<void> {
+    s.workers.add(ch);
+    try {
+      await ch.sendJson({ t: 'welcome', name: opts.name, roots: Object.keys(s.roots), features: FEATURES });
+      for (;;) {
+        const msg = await ch.recvJson();
+        if (msg.t === 'done') {
+          await ch.sendJson({ t: 'done-ack' });
+          return;
+        }
+        if (msg.t !== 'file') throw new Error('Unexpected message');
+        await receiveFile(ch, msg, s);
+      }
+    } finally {
+      s.workers.delete(ch);
+    }
+  }
+
+  async function receive(ch: Channel, hello: any): Promise<void> {
+    const peer = peerFrom(hello);
+    const features: string[] = Array.isArray(hello.features) ? hello.features.map(String) : [];
     // An older MendKit on the other computer cannot send a file's hash on request: then a file of the same size
     // is received anyway and compared once it has arrived.
-    const peerHashes = Array.isArray(hello.features) && hello.features.includes('hash');
-    await ch.sendJson({ t: 'welcome', name: opts.name, roots: Object.keys(opts.roots), features: FEATURES });
-    opts.onEvent({ phase: 'paired', peer });
+    const peerHashes = features.includes('hash');
+    const parallel = features.includes('parallel');
+    const roots = opts.rootsFor ? opts.rootsFor(peer) : opts.roots;
+    const summary: MigrateSummary = { role: 'destination', peer: peer.name, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed: 0, cancelled: false, ...(features.includes('info') ? { from: peer } : {}) };
+    const topUp = opts.topUpFor ? opts.topUpFor(peer) : null;
+    if (topUp) summary.topUp = { added: [], updated: [], keptBoth: [], unchanged: 0 };
+    const s: Session = { token: crypto.randomBytes(16).toString('hex'), peer, peerHashes, roots, topUp, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
+    session = s;
+    await ch.sendJson({ t: 'welcome', name: opts.name, roots: Object.keys(roots), features: FEATURES, ...(parallel ? { session: s.token, workers: maxWorkers } : {}), ...(features.includes('info') ? opts.info ?? {} : {}) });
+    opts.onEvent({ phase: 'paired', peer: peer.name });
 
     const manifest = await ch.recvJson('manifest');
-    const totalBytes = Number(manifest.totalBytes) || 0;
-    const totalFiles = Number(manifest.totalFiles) || 0;
-    let appsListed = 0;
+    s.totalBytes = Number(manifest.totalBytes) || 0;
+    s.totalFiles = Number(manifest.totalFiles) || 0;
     if (manifest.apps && opts.appsFile) {
       fs.writeFileSync(opts.appsFile, JSON.stringify(manifest.apps));
-      appsListed = countApps(manifest.apps);
+      summary.appsListed = countApps(manifest.apps);
     }
-    opts.onEvent({ phase: 'manifest', peer, items: manifest.items ?? [], totalBytes, totalFiles });
+    if (manifest.settings === true && features.includes('settings')) {
+      const m = await ch.recvJson('settings');
+      // Kept in memory by the caller only: it can hold Wi-Fi passwords, which never go to a file or the log.
+      opts.onSettings?.(peer, m.bundle);
+    }
+    opts.onEvent({ phase: 'manifest', peer: peer.name, items: manifest.items ?? [], totalBytes: s.totalBytes, totalFiles: s.totalFiles });
     await ch.sendJson({ t: 'ready' });
 
     const t0 = Date.now();
-    const summary: MigrateSummary = { role: 'destination', peer, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed, cancelled: false };
-    let bytesDone = 0;
-    let filesDone = 0;
-    let lastEmit = 0;
-    const progress = (current: string, force = false) => {
-      const now = Date.now();
-      if (!force && now - lastEmit < 200) return;
-      lastEmit = now;
-      opts.onEvent({ phase: 'progress', bytesDone, totalBytes, filesDone, totalFiles, current });
-    };
-
     for (;;) {
       const msg = await ch.recvJson();
       if (msg.t === 'done') break;
+      if (msg.t === 'probe') {
+        // A short speed test: the data is read and dropped.
+        for (;;) {
+          const f = await ch.recv();
+          if (f.type === T_CHUNK) continue;
+          const end = JSON.parse(f.payload.toString('utf8'));
+          if (end.t !== 'probe-end') throw new Error('Unexpected message');
+          break;
+        }
+        await ch.sendJson({ t: 'probe-ack' });
+        continue;
+      }
       if (msg.t !== 'file') throw new Error('Unexpected message');
-      const label = `${msg.item}/${msg.rel}`;
-      const size = Number(msg.size) || 0;
-      const rel = String(msg.rel);
-      const root = opts.roots[String(msg.item)];
-      const skip = async (why: string) => {
-        summary.failed.push({ file: label, reason: why });
-        await ch.sendJson({ t: 'file-reply', action: 'skip' });
-      };
-      if (!root) {
-        await skip('This computer has no matching folder');
-        continue;
-      }
-      let target: string;
-      try {
-        target = safeTarget(root, rel);
-      } catch (err) {
-        await skip(reason(err));
-        continue;
-      }
-      // On Windows a name such as "Invoice 1:2.pdf" from a Mac is saved with a look-alike character.
-      let renamed = localRel(rel) !== rel;
-      // Never overwrite, and never take a file of the same size for the same file: the content decides. A copy
-      // that can send its file's hash is asked for it only when a file of the same size is already here.
-      const askHash = peerHashes
-        ? async (): Promise<string | null> => {
-            await ch.sendJson({ t: 'file-reply', action: 'hash' });
-            const h = await ch.recvJson('file-hash');
-            return typeof h.sha256 === 'string' && /^[0-9a-f]{64}$/.test(h.sha256) ? h.sha256 : null;
-          }
-        : undefined;
-      let place: { target: string; exists: boolean; same: string[] };
-      try {
-        place = await ch.busyWhile(freeTarget(target, size, 'migrated', askHash), peerHashes);
-      } catch (err) {
-        await skip(reason(err));
-        continue;
-      }
-      if (place.exists) {
+      await receiveFile(ch, msg, s);
+    }
+    // The sender ends the extra connections first; give their last replies a moment to settle.
+    for (let i = 0; i < 100 && s.workers.size; i++) await new Promise((r) => setTimeout(r, 50));
+    summary.seconds = Math.round((Date.now() - t0) / 1000);
+    progress(s, '', true);
+    await ch.sendJson({ t: 'done-ack' });
+    opts.onEvent({ phase: 'done', summary });
+  }
+
+  async function receiveFile(ch: Channel, msg: any, s: Session): Promise<void> {
+    const { summary } = s;
+    const label = `${msg.item}/${msg.rel}`;
+    const item = String(msg.item);
+    const size = Number(msg.size) || 0;
+    const mtime = Number(msg.mtime) || Date.now();
+    const rel = String(msg.rel);
+    const root = s.roots[item];
+    const skip = async (why: string) => {
+      summary.failed.push({ file: label, reason: why });
+      await ch.sendJson({ t: 'file-reply', action: 'skip' });
+    };
+    if (!root) return skip('This computer has no matching folder');
+    let target: string;
+    try {
+      target = safeTarget(root, rel);
+    } catch (err) {
+      return skip(reason(err));
+    }
+    // On Windows a name such as "Invoice 1:2.pdf" from a Mac is saved with a look-alike character.
+    let renamed = localRel(rel) !== rel;
+    // The sender's hash, asked for only when it is needed and remembered for the move record.
+    let theirs: string | null = null;
+    const askHash = s.peerHashes
+      ? async (): Promise<string | null> => {
+          if (theirs) return theirs;
+          await ch.sendJson({ t: 'file-reply', action: 'hash' });
+          const h = await ch.recvJson('file-hash');
+          theirs = typeof h.sha256 === 'string' && /^[0-9a-f]{64}$/.test(h.sha256) ? h.sha256 : null;
+          return theirs;
+        }
+      : undefined;
+    const done = (how: 'skip' | 'copied', bytes: number) => {
+      s.filesDone++;
+      if (how === 'skip') s.bytesDone += bytes;
+      progress(s, label);
+    };
+
+    // Top up: compare with what the main move brought.
+    let replace: MovedBefore | null = null;
+    const before = s.topUp?.get(item, rel);
+    if (before) {
+      if (before.size === size && before.mtime === Math.floor(mtime)) {
+        // Not changed on the old computer since the main move. Also when it was removed here since: a top-up
+        // does not bring back what the customer deleted.
         summary.skipped++;
-        filesDone++;
-        bytesDone += size;
-        progress(label);
-        await ch.sendJson({ t: 'file-reply', action: 'skip' });
-        continue;
+        summary.topUp!.unchanged++;
+        done('skip', size);
+        return void (await ch.sendJson({ t: 'file-reply', action: 'skip' }));
       }
-      target = place.target;
+      // Changed on the old computer. If MendKit's copy here is exactly as it left it, that copy is brought up to date;
+      // if the customer changed or removed it here, the new version goes beside it.
+      let mine = false;
+      try {
+        mine = (await fs.promises.stat(before.target)).isFile() && (await ch.busyWhile(hashFile(before.target), s.peerHashes)) === before.sha256;
+      } catch {
+        mine = false;
+      }
+      if (mine && !s.reserved.has(reserveKey(before.target))) replace = before;
+    }
+
+    let place: { target: string; exists: boolean; same: string[] };
+    if (replace) place = { target: replace.target, exists: false, same: [] };
+    else {
+      try {
+        // Never overwrite, and never take a file of the same size for the same file: the content decides. A copy
+        // that can send its file's hash is asked for it only when a file of the same size is already here.
+        place = await ch.busyWhile(freeTarget(target, size, 'migrated', askHash, s.reserved), s.peerHashes);
+      } catch (err) {
+        return skip(reason(err));
+      }
+    }
+    if (place.exists) {
+      summary.skipped++;
+      done('skip', size);
+      if (theirs) opts.onArrived?.(s.peer, { item, rel, target: place.target, size, mtime, sha256: theirs, how: 'same' });
+      return void (await ch.sendJson({ t: 'file-reply', action: 'skip' }));
+    }
+    target = place.target;
+    const reservedName = reserveKey(target);
+    s.reserved.add(reservedName);
+    try {
       await ch.sendJson({ t: 'file-reply', action: 'send' });
       const hash = crypto.createHash('sha256');
       let fh: fs.promises.FileHandle | null = null;
       let error: string | null = null;
       let part = `${target}.mendkit-part`;
-      const open = async (t: string) => {
+      const openPart = async (t: string) => {
         await fs.promises.mkdir(path.dirname(t), { recursive: true });
         return fs.promises.open(`${t}.mendkit-part`, 'w');
       };
       try {
         try {
-          fh = await open(target);
+          fh = await openPart(target);
         } catch (err) {
           // A drive that cannot hold the name (a FAT, exFAT or NTFS drive given ":" on a Mac or Linux computer):
           // save it under a name Windows can hold instead, and say so.
-          if (process.platform === 'win32' || !nameRefused(err) || windowsRel(rel) === rel) throw err;
-          const alt = await freeTarget(safeTarget(root, windowsRel(rel)), size, 'migrated');
+          if (process.platform === 'win32' || replace || !nameRefused(err) || windowsRel(rel) === rel) throw err;
+          const alt = await freeTarget(safeTarget(root, windowsRel(rel)), size, 'migrated', undefined, s.reserved);
+          s.reserved.delete(reservedName);
           target = alt.target;
+          s.reserved.add(reserveKey(target));
           renamed = true;
           place.same = alt.same;
           part = `${target}.mendkit-part`;
-          fh = await open(target);
+          fh = await openPart(target);
         }
       } catch (err) {
         error = reason(err);
@@ -673,8 +987,8 @@ export async function startDestination(opts: {
           throw err;
         }
         if (f.type === T_CHUNK) {
-          bytesDone += f.payload.length;
-          progress(label);
+          s.bytesDone += f.payload.length;
+          progress(s, label);
           if (fh && !error) {
             try {
               hash.update(f.payload);
@@ -689,42 +1003,64 @@ export async function startDestination(opts: {
         if (end.t !== 'file-end') throw new Error('Unexpected message');
         await fh?.close();
         const got = hash.digest('hex');
+        let how: ArrivedFile['how'] = 'new';
         if (!error && end.aborted) error = 'The old computer could not finish reading this file';
         if (!error && got !== end.sha256) error = 'The copy did not match the original';
         if (!error) {
           try {
-            // An older MendKit could not be asked for the hash: compare with the files of the same size now.
-            if (await ch.busyWhile(sameContent(place.same, got), peerHashes)) {
+            if (replace) {
+              // The one case where a file here is replaced: MendKit's own earlier copy, checked again now that the new
+              // version is ready. If the customer changed it in the meantime, the new version goes beside it instead.
+              let still = false;
+              try {
+                still = (await hashFile(replace.target)) === replace.sha256;
+              } catch {
+                still = false;
+              }
+              if (still) {
+                await fs.promises.rename(part, replace.target);
+                how = 'updated';
+              } else target = await settle(part, (await freeTarget(replace.target, size, 'migrated', undefined, s.reserved)).target, 'migrated', size, s.reserved);
+              const m = new Date(mtime);
+              await fs.promises.utimes(target, m, m);
+            } else if (await ch.busyWhile(sameContent(place.same, got), s.peerHashes)) {
+              // An older MendKit could not be asked for the hash: compare with the files of the same size now.
               await fs.promises.unlink(part).catch(() => undefined);
-              target = '';
+              how = 'same';
             } else {
-              target = await settle(part, target, 'migrated', size);
-              const m = new Date(Number(msg.mtime) || Date.now());
+              target = await settle(part, target, 'migrated', size, s.reserved);
+              const m = new Date(mtime);
               await fs.promises.utimes(target, m, m);
             }
           } catch (err) {
             error = reason(err);
           }
         }
-        break;
+        s.filesDone++;
+        if (error) {
+          fs.promises.unlink(part).catch(() => undefined);
+          summary.failed.push({ file: label, reason: error });
+        } else if (how === 'same') {
+          summary.skipped++;
+          opts.onArrived?.(s.peer, { item, rel, target: place.same[0] ?? target, size, mtime, sha256: got, how });
+        } else {
+          summary.copied++;
+          summary.copiedBytes += size;
+          if (renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${item}/${path.relative(root, target).split(path.sep).join('/')}` });
+          if (summary.topUp) {
+            if (how === 'updated') summary.topUp.updated.push(label);
+            else if (before) summary.topUp.keptBoth.push(label);
+            else summary.topUp.added.push(label);
+          }
+          opts.onArrived?.(s.peer, { item, rel, target, size, mtime, sha256: got, how });
+        }
+        await ch.sendJson({ t: 'file-ack', ok: !error, error, already: !error && how === 'same' });
+        return;
       }
-      filesDone++;
-      if (error) {
-        fs.promises.unlink(part).catch(() => undefined);
-        summary.failed.push({ file: label, reason: error });
-      } else if (!target) {
-        summary.skipped++;
-      } else {
-        summary.copied++;
-        summary.copiedBytes += size;
-        if (renamed) (summary.renamed ??= []).push({ file: label, savedAs: `${msg.item}/${path.relative(root, target).split(path.sep).join('/')}` });
-      }
-      await ch.sendJson({ t: 'file-ack', ok: !error, error, already: !error && !target });
+    } finally {
+      s.reserved.delete(reservedName);
+      s.reserved.delete(reserveKey(target));
     }
-    summary.seconds = Math.round((Date.now() - t0) / 1000);
-    progress('', true);
-    await ch.sendJson({ t: 'done-ack' });
-    opts.onEvent({ phase: 'done', summary });
   }
 
   const port = await new Promise<number>((resolve, reject) => {
@@ -737,14 +1073,29 @@ export async function startDestination(opts: {
   });
 
   let beacon: dgram.Socket | null = null;
+  let beacon6: dgram.Socket | null = null;
   let timer: NodeJS.Timeout | null = null;
   if (opts.beacon !== false) {
+    const msg = Buffer.from(JSON.stringify({ magic: MAGIC, name: opts.name, port, id: waitId }));
     beacon = dgram.createSocket('udp4');
     beacon.on('error', () => undefined);
+    const v6 = ipv6LinkIfaces();
+    if (v6.length) {
+      try {
+        beacon6 = dgram.createSocket('udp6');
+        beacon6.on('error', () => undefined);
+        beacon6.bind();
+      } catch {
+        beacon6 = null;
+      }
+    }
     beacon.bind(() => {
       beacon!.setBroadcast(true);
-      const msg = Buffer.from(JSON.stringify({ magic: MAGIC, name: opts.name, port }));
-      const tick = () => broadcastAddresses().forEach((a) => beacon!.send(msg, BEACON_PORT, a, () => undefined));
+      const tick = () => {
+        broadcastAddresses().forEach((a) => beacon!.send(msg, BEACON_PORT, a, () => undefined));
+        // A Linux direct cable with only fe80:: addresses: the same announcement to every computer on that link.
+        for (const i of v6) beacon6?.send(msg, BEACON_PORT, `ff02::1%${i}`, () => undefined);
+      };
       tick();
       timer = setInterval(tick, 2000);
     });
@@ -757,12 +1108,14 @@ export async function startDestination(opts: {
     stop() {
       stopped = true;
       if (timer) clearInterval(timer);
-      try {
-        beacon?.close();
-      } catch {
-        /* already closed */
+      for (const b of [beacon, beacon6]) {
+        try {
+          b?.close();
+        } catch {
+          /* already closed */
+        }
       }
-      active?.close();
+      for (const c of open) c.close();
       server.close();
     },
   };
@@ -775,7 +1128,7 @@ export interface SourceHandle {
   cancel(): void;
 }
 
-export function runSource(opts: {
+export interface SourceOptions {
   host: string;
   port: number;
   code: string;
@@ -784,29 +1137,61 @@ export function runSource(opts: {
   /** The winget export of installed apps, or null. */
   apps: unknown | null;
   onEvent: (e: MigrateEvent) => void;
-}): SourceHandle {
+  /** This computer and account, told to a MendKit that understands it. */
+  info?: Omit<PeerInfo, 'name'>;
+  /** The settings bundle (Wi-Fi, printers and the rest), sent only to a MendKit that understands it. */
+  settings?: unknown | null;
+  /** Files in flight at once when the other side can (default 4; 1 keeps the 0.20 way). */
+  workers?: number;
+  /** Size of the speed test after pairing (default 16 MB; 0 for none). */
+  probeBytes?: number;
+  /** How often an idle first connection says the transfer is still going (default 20 seconds). */
+  keepAliveMs?: number;
+}
+
+function connect(host: string, port: number): Promise<net.Socket> {
+  return new Promise<net.Socket>((resolve, reject) => {
+    const s = net.connect({ host, port, timeout: 10000 });
+    s.once('connect', () => {
+      s.setTimeout(120000, () => s.destroy());
+      resolve(s);
+    });
+    s.once('timeout', () => {
+      s.destroy();
+      reject(new Error('The other computer did not answer. Check that it is waiting on the Receive screen and that its firewall allows MendKit.'));
+    });
+    s.once('error', () => reject(new Error('Could not reach the other computer. Check the address and that both computers are on the same network.')));
+  });
+}
+
+/** Bytes per second over the last few seconds, for the time left. */
+class Rate {
+  private points: [number, number][] = [];
+  add(bytes: number): void {
+    const now = Date.now();
+    this.points.push([now, bytes]);
+    while (this.points.length > 2 && now - this.points[0][0] > 8000) this.points.shift();
+  }
+  get(): number {
+    if (this.points.length < 2) return 0;
+    const [t0, b0] = this.points[0];
+    const [t1, b1] = this.points[this.points.length - 1];
+    return t1 > t0 ? ((b1 - b0) * 1000) / (t1 - t0) : 0;
+  }
+}
+
+export function runSource(opts: SourceOptions): SourceHandle {
   let cancelled = false;
-  let ch: Channel | null = null;
+  const channels = new Set<Channel>();
 
   const done = (async (): Promise<MigrateSummary> => {
     // Count everything first so the connection is not left idle during a long scan.
     const scanned = await scanItems(opts.items);
-    const sock = await new Promise<net.Socket>((resolve, reject) => {
-      const s = net.connect({ host: opts.host, port: opts.port, timeout: 10000 });
-      s.once('connect', () => {
-        s.setTimeout(120000, () => s.destroy());
-        resolve(s);
-      });
-      s.once('timeout', () => {
-        s.destroy();
-        reject(new Error('The other computer did not answer. Check that it is waiting on the Receive screen and that its firewall allows MendKit.'));
-      });
-      s.once('error', () => reject(new Error('Could not reach the other computer. Check the address and that both computers are on the same network.')));
-    });
-    ch = new Channel(sock);
+    const ch = new Channel(await connect(opts.host, opts.port));
+    channels.add(ch);
     try {
       await ch.handshake('source', opts.code);
-      await ch.sendJson({ t: 'hello', name: opts.name, features: FEATURES });
+      await ch.sendJson({ t: 'hello', name: opts.name, features: FEATURES, ...(opts.info ?? {}) });
       let welcome: any;
       try {
         welcome = await ch.recvJson('welcome');
@@ -814,109 +1199,187 @@ export function runSource(opts: {
         throw new Error('The code did not match. Check the six digits shown on the new computer.');
       }
       const peer = String(welcome.name).slice(0, 64);
-      const peerKnowsBusy = Array.isArray(welcome.features) && welcome.features.includes('hash');
+      const theirs: string[] = Array.isArray(welcome.features) ? welcome.features.map(String) : [];
+      const peerKnowsBusy = theirs.includes('hash');
       opts.onEvent({ phase: 'paired', peer });
+      if (!theirs.includes('parallel')) opts.onEvent({ phase: 'older-peer', message: 'The new computer has an older MendKit (0.20 or earlier). Files move one at a time, and Wi-Fi, printers and the other settings stay behind. Update MendKit on the new computer to move those too.' });
 
-      const totalBytes = scanned.reduce((n, i) => n + i.bytes, 0);
-      const totalFiles = scanned.reduce((n, i) => n + i.files, 0);
-      await ch.sendJson({ t: 'manifest', items: scanned, totalBytes, totalFiles, apps: opts.apps });
+      // Only items the other computer has a place for. An older MendKit there would refuse each file of a newer item.
+      const accepts = Array.isArray(welcome.roots) ? new Set(welcome.roots.map(String)) : null;
+      const items = accepts ? opts.items.filter((i) => accepts.has(i.id)) : opts.items;
+      const skippedItems = accepts ? opts.items.filter((i) => !accepts.has(i.id)).map((i) => ({ id: i.id, label: i.label, reason: theirs.includes('parallel') ? 'The new computer has no place for this.' : 'The new computer\'s MendKit is older and cannot take this. Update it and run Migrate again.' })) : [];
+      const sent = scanned.filter((s) => items.some((i) => i.id === s.id));
+      const totalBytes = sent.reduce((n, i) => n + i.bytes, 0);
+      const totalFiles = sent.reduce((n, i) => n + i.files, 0);
+      const withSettings = !!opts.settings && theirs.includes('settings');
+      await ch.sendJson({ t: 'manifest', items: sent, totalBytes, totalFiles, apps: opts.apps, ...(withSettings ? { settings: true } : {}) });
+      if (withSettings) await ch.sendJson({ t: 'settings', bundle: opts.settings });
       await ch.recvJson('ready');
-      opts.onEvent({ phase: 'manifest', peer, items: scanned, totalBytes, totalFiles });
+      opts.onEvent({ phase: 'manifest', peer, items: sent, totalBytes, totalFiles });
 
       const t0 = Date.now();
-      const appsListed = countApps(opts.apps);
-      const summary: MigrateSummary = { role: 'source', peer, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed, cancelled: false };
+      const summary: MigrateSummary = { role: 'source', peer, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed: countApps(opts.apps), cancelled: false, ...(skippedItems.length ? { skippedItems } : {}) };
+      // A short speed test, so the time left is right from the start.
+      const probe = opts.probeBytes ?? 16 * 1024 * 1024;
+      if (theirs.includes('probe') && probe > 0 && totalBytes > probe * 4) {
+        const p0 = Date.now();
+        await ch.sendJson({ t: 'probe' });
+        const block = crypto.randomBytes(CHUNK);
+        for (let n = 0; n < probe; n += CHUNK) await ch.send(T_CHUNK, block);
+        await ch.sendJson({ t: 'probe-end' });
+        await ch.recvJson('probe-ack');
+        summary.speed = Math.round(probe / Math.max(0.001, (Date.now() - p0) / 1000));
+      }
+
+      // Extra connections, each its own encrypted link with the same code, joined to this transfer.
+      const want = theirs.includes('parallel') && typeof welcome.session === 'string' ? Math.max(1, Math.min(opts.workers ?? DEFAULT_WORKERS, Number(welcome.workers) || 1, MAX_WORKERS)) : 1;
+      const lanes: Channel[] = [ch];
+      for (let i = 1; i < want; i++) {
+        try {
+          const w = new Channel(await connect(opts.host, opts.port));
+          channels.add(w);
+          await w.handshake('source', opts.code);
+          await w.sendJson({ t: 'hello', name: opts.name, features: FEATURES, join: welcome.session });
+          await w.recvJson('welcome');
+          lanes.push(w);
+        } catch {
+          break; // fewer lanes is fine
+        }
+      }
+      summary.parallel = lanes.length;
+      if (summary.speed) opts.onEvent({ phase: 'speed', bytesPerSecond: summary.speed, parallel: lanes.length });
+
       let bytesDone = 0;
       let filesDone = 0;
       let lastEmit = 0;
+      const rate = new Rate();
       const progress = (current: string, force = false) => {
         const now = Date.now();
         if (!force && now - lastEmit < 200) return;
         lastEmit = now;
-        opts.onEvent({ phase: 'progress', bytesDone, totalBytes, filesDone, totalFiles, current });
+        rate.add(bytesDone);
+        const bps = rate.get() || summary.speed || 0;
+        opts.onEvent({ phase: 'progress', bytesDone, totalBytes, filesDone, totalFiles, current, ...(bps ? { bytesPerSecond: Math.round(bps), etaSeconds: Math.round(Math.max(0, totalBytes - bytesDone) / bps) } : {}) });
       };
-      const buf = Buffer.allocUnsafe(CHUNK);
 
-      outer: for (const spec of opts.items) {
-        for await (const f of walk(spec)) {
-          if (cancelled) break outer;
-          const label = `${spec.label}/${f.rel}`;
-          let fh: fs.promises.FileHandle;
-          let st: fs.Stats;
-          try {
-            fh = await fs.promises.open(f.abs, 'r');
-            st = await fh.stat();
-          } catch (err) {
-            summary.failed.push({ file: label, reason: (err as NodeJS.ErrnoException).code === 'EBUSY' ? 'The file is open in another program' : 'The file could not be read' });
-            filesDone++;
-            continue;
-          }
-          try {
-            await ch.sendJson({ t: 'file', item: spec.id, rel: f.rel, size: st.size, mtime: st.mtimeMs });
-            let reply = await ch.recvJson('file-reply');
-            if (reply.action === 'hash') {
-              // A file of the same size is already there: the other computer compares content, not size.
-              let sha256: string | null = null;
-              try {
-                sha256 = await ch.busyWhile(hashFile(f.abs), peerKnowsBusy);
-              } catch {
-                /* unreadable now: the other side then keeps both */
-              }
-              await ch.sendJson({ t: 'file-hash', sha256 });
-              reply = await ch.recvJson('file-reply');
-            }
-            if (reply.action === 'skip') {
-              summary.skipped++;
-              bytesDone += st.size;
-              filesDone++;
-              progress(label);
-              continue;
-            }
-            const hash = crypto.createHash('sha256');
-            let aborted = false;
-            for (;;) {
-              let n: number;
-              try {
-                n = (await fh.read(buf, 0, CHUNK, null)).bytesRead;
-              } catch {
-                aborted = true;
-                break;
-              }
-              if (n === 0) break;
-              const chunk = buf.subarray(0, n);
-              hash.update(chunk);
-              await ch.send(T_CHUNK, chunk);
-              bytesDone += n;
-              progress(label);
-              if (cancelled) {
-                aborted = true;
-                break;
-              }
-            }
-            await ch.sendJson({ t: 'file-end', sha256: hash.digest('hex'), aborted });
-            const ack = await ch.recvJson('file-ack');
-            filesDone++;
-            if (ack.ok && ack.already) summary.skipped++;
-            else if (ack.ok) {
-              summary.copied++;
-              summary.copiedBytes += st.size;
-            } else if (!cancelled) {
-              summary.failed.push({ file: label, reason: String(ack.error ?? 'Not saved') });
-            }
-          } finally {
-            await fh.close();
-          }
-        }
+      // One shared list of files; each lane takes the next one when it is free.
+      async function* everything(): AsyncGenerator<{ spec: ItemSpec; f: { abs: string; rel: string } }> {
+        for (const spec of items) for await (const f of walk(spec)) yield { spec, f };
       }
+      const queue = everything();
+      let failure: Error | null = null;
+
+      const sendFile = async (lane: Channel, spec: ItemSpec, f: { abs: string; rel: string }) => {
+        const label = `${spec.label}/${f.rel}`;
+        let fh: fs.promises.FileHandle;
+        let st: fs.Stats;
+        try {
+          fh = await fs.promises.open(f.abs, 'r');
+          st = await fh.stat();
+        } catch (err) {
+          summary.failed.push({ file: label, reason: (err as NodeJS.ErrnoException).code === 'EBUSY' ? 'The file is open in another program' : 'The file could not be read' });
+          filesDone++;
+          return;
+        }
+        try {
+          await lane.sendJson({ t: 'file', item: spec.id, rel: f.rel, size: st.size, mtime: st.mtimeMs });
+          let reply = await lane.recvJson('file-reply');
+          if (reply.action === 'hash') {
+            // A file of the same size is already there: the other computer compares content, not size.
+            let sha256: string | null = null;
+            try {
+              sha256 = await lane.busyWhile(hashFile(f.abs), peerKnowsBusy);
+            } catch {
+              /* unreadable now: the other side then keeps both */
+            }
+            await lane.sendJson({ t: 'file-hash', sha256 });
+            reply = await lane.recvJson('file-reply');
+          }
+          if (reply.action === 'skip') {
+            summary.skipped++;
+            bytesDone += st.size;
+            filesDone++;
+            progress(label);
+            return;
+          }
+          const hash = crypto.createHash('sha256');
+          const buf = Buffer.allocUnsafe(CHUNK);
+          let aborted = false;
+          for (;;) {
+            let n: number;
+            try {
+              n = (await fh.read(buf, 0, CHUNK, null)).bytesRead;
+            } catch {
+              aborted = true;
+              break;
+            }
+            if (n === 0) break;
+            const chunk = buf.subarray(0, n);
+            hash.update(chunk);
+            await lane.send(T_CHUNK, chunk);
+            bytesDone += n;
+            progress(label);
+            if (cancelled || failure) {
+              aborted = true;
+              break;
+            }
+          }
+          await lane.sendJson({ t: 'file-end', sha256: hash.digest('hex'), aborted });
+          const ack = await lane.recvJson('file-ack');
+          filesDone++;
+          if (ack.ok && ack.already) summary.skipped++;
+          else if (ack.ok) {
+            summary.copied++;
+            summary.copiedBytes += st.size;
+          } else if (!cancelled) {
+            summary.failed.push({ file: label, reason: String(ack.error ?? 'Not saved') });
+          }
+        } finally {
+          await fh.close();
+        }
+      };
+
+      // The first connection may finish its share long before a lane still sending a large file: it then tells the
+      // other side every 20 seconds that the transfer is still going, so neither side gives up on a quiet link.
+      let keepAlive: NodeJS.Timeout | null = null;
+      const runLane = async (lane: Channel, extra: boolean) => {
+        try {
+          for (;;) {
+            if (cancelled || failure) break;
+            const next = await queue.next();
+            if (next.done) break;
+            await sendFile(lane, next.value.spec, next.value.f);
+          }
+          if (!extra && lanes.length > 1) keepAlive = setInterval(() => lane.sendJson({ t: 'busy' }).catch(() => undefined), opts.keepAliveMs ?? 20000);
+          if (extra && !failure) {
+            await lane.sendJson({ t: 'done' });
+            await lane.recvJson('done-ack');
+          }
+        } catch (err) {
+          // One lane failed (the connection dropped): stop the others, so the run ends and can be started again.
+          failure ??= err as Error;
+          for (const c of lanes) if (c !== lane) c.close();
+        } finally {
+          if (extra) lane.close();
+        }
+      };
+      try {
+        await Promise.all(lanes.map((lane, i) => runLane(lane, i > 0)));
+      } finally {
+        if (keepAlive) clearInterval(keepAlive);
+      }
+      if (failure) throw failure;
+
       summary.cancelled = cancelled;
       summary.seconds = Math.round((Date.now() - t0) / 1000);
+      if (!summary.speed && summary.seconds > 0) summary.speed = Math.round(summary.copiedBytes / summary.seconds);
       progress('', true);
       await ch.sendJson({ t: 'done' });
       await ch.recvJson('done-ack');
       opts.onEvent({ phase: 'done', summary });
       return summary;
     } finally {
-      ch.close();
+      for (const c of channels) c.close();
     }
   })();
 
