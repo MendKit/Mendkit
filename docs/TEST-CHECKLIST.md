@@ -47,6 +47,41 @@ things need a real computer and a person. Tick these on a bench machine before e
       for offline use. The save fails with a plain message and the folder is untouched.
 - [ ] Safety: with the weekly backup set to a USB drive, that drive is not in the "Erase a whole drive" list.
 - [ ] Migrate, network: pair two computers with the code and send a folder both ways.
+- [ ] Migrate, pre-move report: on the old computer, Send shows sizes, a time, what stays behind and before/after
+      lists. Untick Videos: the size and time drop. Save customer copy (PDF): shop heading, no paths in Simple
+      mode, paths in Technician mode, no passwords. After the move, Compare with the plan matches each item.
+- [ ] Migrate, Wi-Fi: send from a laptop with a WPA2 network, a hidden network and an open one; on the new
+      computer, Apply settings adds all three and they connect without typing a password. A work (802.1X) network
+      is listed under To do. Undo Center, Put back removes one. Back up to a drive without the Wi-Fi tick: the
+      backup's settings.json has no password; with the tick, the warning shows in the results.
+- [ ] Migrate, Wi-Fi on a Mac: with "Ask for the Wi-Fi passwords" ticked, macOS asks once per network; the new
+      computer joins them. Without it, only the names arrive.
+- [ ] Migrate, printers: Windows to Windows as administrator with a network printer whose driver is not on the
+      new computer: it arrives with its driver (PrintBrm) and prints a test page. Without administrator rights it
+      is listed with its driver name. Windows to Linux or Mac: the network printer is added driverless and prints.
+- [ ] Migrate, Outlook: classic Outlook with a POP account and a .pst, Outlook left open: the report says to close
+      it. After the move the .pst opens from Documents, Outlook Files; signatures show in classic Outlook. On a
+      computer with only the new Outlook, the signature line explains copying them by hand.
+- [ ] Migrate, mapped drive Z: to a NAS: on the new Windows computer it appears after signing out and in, asks for
+      the password, and Undo Center removes it.
+- [ ] Migrate, certificates: with "Also bring the private keys" and a password, a test certificate arrives with
+      its key; a wrong password is refused.
+- [ ] Migrate, game saves: a Minecraft world and a Steam game's save arrive and load in the game.
+- [ ] Migrate, old drive: a pulled Windows drive's printers, Wi-Fi names, Z: drive and Outlook account appear in
+      the report; the drive's NTUSER.DAT is unchanged afterwards (same date and size). With two people on the
+      drive copied into one account, each has a "From <name>" folder.
+- [ ] Migrate, BitLocker: a locked BitLocker drive on Windows: MendKit explains the recovery key; after unlocking,
+      the copy works. On Linux, the Files app unlocks it with the key.
+- [ ] Migrate, accounts: receive into an account with another name; Firefox's download folder setting points
+      to the new account's Downloads.
+- [ ] Migrate, top up: after a move, change one file on the old computer, change another on both, delete a third
+      on the new one, add a new one. Top up: the first is updated, the second arrives as "(migrated)" beside the
+      customer's, the third stays deleted, the fourth arrives; the results list each.
+- [ ] Migrate, direct cable: two laptops joined by an Ethernet cable (no router): Send lists the new computer as
+      "direct cable" and the speed is above 80 MB/s. Repeat with a Thunderbolt or USB4 cable between two Macs or
+      two Windows computers.
+- [ ] Migrate, older peer: send from this version to MendKit 0.20, and from 0.20 to this version: both finish,
+      and the results say the settings stayed behind.
 - [ ] Names: on a Mac, back up a file named "Invoice 1:2.pdf" to an exFAT USB stick and restore it on Windows.
       It arrives as "Invoice 1：2.pdf" and the summary lists it under "Saved under another name".
 - [ ] Self-update: install the previous version, open it, and confirm it offers and installs the new one.

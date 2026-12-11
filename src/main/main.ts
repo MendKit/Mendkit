@@ -37,11 +37,15 @@ import { registerCopyCheck } from './copycheck';
 import { registerUpdater } from './updater';
 import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './offline';
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
-import { DestinationHandle, discover, failureAdvice, ItemSpec, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, SourceHandle, startDestination } from '../engine/migrate';
+import { addressesForDisplay, DestinationHandle, discover, failureAdvice, ItemSpec, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, ScannedItem, SourceHandle, startDestination } from '../engine/migrate';
 import { getSpecs, getDrives, getSystemInfo, getTemps, isElevated } from './system';
+import { MoveCore, registerMoveCore } from './movecore';
+import { SETTINGS_ITEM } from '../engine/moveitems';
+import { bundleForDrive, readBundle } from '../engine/sysmove';
+import { planAccounts, rewriteArrived, rootsForPlan, USER_FOLDERS } from '../engine/accounts';
 import { selfTempFolder } from '../engine/wintools';
-// [migrate-apps] Programs step: program verdicts, settings, copy across and learn mode (src/main/programs.ts).
-import { isProgramItemId, programItemsForSend, programsArrivalNote, PROGRAMS_ITEM_ID, programScanRow, registerPrograms, withProgramRoots } from './programs';
+// [migrate-apps] Programs: verdicts, settings, copy across and learn mode (src/main/programs.ts; plugged into the move in movehooks.ts).
+import { registerPrograms } from './programs';
 
 type Mode = 'simple' | 'technician';
 interface Settings {
@@ -420,6 +424,8 @@ function registerIpc(): void {
   // The job behind a check-in (snapshots, hand-back checks, job report), Before and after, and Check a copy.
   registerJob({ catalog, logDir, tweakMgr, getWin: () => win, settings });
   registerCopyCheck({ getWin: () => win });
+  // Migrate's pre-move report, settings, Outlook, game saves, accounts, the old drive's registry and the top-up.
+  const core: MoveCore = registerMoveCore({ engine, getWin: () => win, settings, technician: () => settings.mode === 'technician', baseItems: () => migrateItems(), oldProfile: (i) => oldProfiles[i] });
   const receivedApps = (): AppList | null => {
     try {
       return normalizeAppList(JSON.parse(fs.readFileSync(appsFile, 'utf8')), appTable);
@@ -466,7 +472,7 @@ function registerIpc(): void {
     return notes;
   };
 
-  const saveMigration = (m: MigrateSummary, startedAt: Date): RunSummary => {
+  const saveMigration = (m: MigrateSummary, startedAt: Date, extraNotes: string[] = []): RunSummary => {
     const base = path.join(logDir, `${startedAt.toISOString().replace(/[:.]/g, '-')}_migration`);
     const lines: string[] = [];
     const step = (id: string, name: string, level: Level, message: string): StepResult => ({ command: id, name, status: level === 'attention' || level === 'problem' ? 'failed' : 'ok', exitCode: null, seconds: 0, friendly: { level, title: name, message } });
@@ -482,11 +488,15 @@ function registerIpc(): void {
     if (m.failed.length) {
       steps.push(step('failed', 'Not copied', 'attention', `${m.failed.length.toLocaleString()} ${m.failed.length === 1 ? 'file' : 'files'} could not be copied. ${failureAdvice(m.failed)}`));
     }
+    if (m.topUp) {
+      steps.push(step('topup', 'Top up', 'info', core.topUpWords(m.topUp)));
+      lines.push('', 'Top up:', ...m.topUp.added.map((f) => `  NEW      ${f}`), ...m.topUp.updated.map((f) => `  UPDATED  ${f}`), ...m.topUp.keptBoth.map((f) => `  BESIDE   ${f} (changed on both computers)`), `  ${m.topUp.unchanged} unchanged`);
+    }
+    if (m.skippedItems?.length) steps.push(step('left-out', 'Left out', 'attention', `${m.skippedItems.map((x) => x.label).join(', ')}: ${m.skippedItems[0].reason}`));
+    if (m.speed && m.role !== 'destination') steps.push(step('speed', 'Speed', 'info', `${Math.max(1, Math.round(m.speed / 1e6))} MB/s${m.parallel && m.parallel > 1 ? `, ${m.parallel} files at a time` : ''}.`));
+    for (const [i, note] of extraNotes.entries()) steps.push(step(`more-${i}`, 'Note', /older MendKit/.test(note) ? 'attention' : 'info', note));
     const arriving = m.role === 'destination' || m.role === 'restore';
     if (arriving) for (const [i, note] of finishArrival().entries()) steps.push(step(`note-${i}`, 'App settings', 'info', note));
-    // [migrate-apps] Program list and settings that arrived: finished in Migrate, Programs.
-    const progNote = arriving ? programsArrivalNote() : null;
-    if (progNote) steps.push(step('programs', 'Programs', 'info', progNote));
     if (m.appsListed) {
       let text = m.role === 'source' ? 'was sent.' : 'was saved with the backup.';
       const p = arriving ? appPlan() : null;
@@ -512,6 +522,8 @@ function registerIpc(): void {
       steps,
       logFile: `${base}.log`,
     };
+    const plan = core.reportText();
+    if (plan && (m.role === 'source' || m.role === 'backup' || / on the old drive$/.test(m.peer))) lines.push('', plan);
     lines.unshift(`MendKit migration: ${summary.title}`, `Started ${summary.startedAt}`, `Finished ${summary.finishedAt}${m.cancelled ? ' (stopped early)' : ''}`, `${m.copied} copied (${size(m.copiedBytes)}), ${m.skipped} already there, ${m.failed.length} failed, ${m.seconds}s`, '');
     for (const f of m.failed) lines.push(`FAILED ${f.file}: ${f.reason}`);
     fs.writeFileSync(summary.logFile, lines.join('\n') + '\n');
@@ -533,51 +545,73 @@ function registerIpc(): void {
     stopFind = null;
   };
 
-  ipcMain.handle('mig-receive', async () => {
+  ipcMain.handle('mig-receive', async (_e, opts?: { topUp?: string; account?: string }) => {
     stopMigration();
     fs.rmSync(appsFile, { force: true });
-    const roots = withProgramRoots(Object.fromEntries(migrateItems().map((i) => [i.id, i.root]))); // [migrate-apps] program items arrive too
+    const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
     let started = new Date();
+    const topUp = typeof opts?.topUp === 'string' ? opts.topUp : null;
+    const account = typeof opts?.account === 'string' && core.localAccounts().some((a) => a.home === opts.account) ? opts.account : null;
     dest = await startDestination({
       name: os.hostname(),
       roots,
       appsFile,
+      ...core.destinationOptions({ topUp, account }),
       onEvent: (e: MigrateEvent) => {
         if (e.phase === 'paired') started = new Date();
-        if (e.phase === 'done') mig({ phase: 'done', summary: saveMigration(e.summary, started), canInstallApps: canInstallApps() });
-        else mig(e);
+        if (e.phase === 'done') {
+          void core.afterReceive().then((notes) => mig({ phase: 'done', summary: saveMigration(e.summary, started, notes), canInstallApps: canInstallApps(), canApplySettings: core.hasPending() }));
+        } else mig(e);
       },
     });
-    return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses() };
+    return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses(), direct: addressesForDisplay(), topUp };
   });
   ipcMain.handle('mig-stop', () => stopMigration());
   ipcMain.handle('mig-find', () => {
     stopFind?.();
     stopFind = discover((peer) => mig({ phase: 'peer', ...peer }));
   });
-  ipcMain.handle('mig-scan', async () => {
-    // [migrate-apps] One line for what the Programs step chose, when it chose something.
-    const row = await programScanRow().catch(() => null);
-    return { items: [...(await scanItems(migrateItems())), ...(row ? [row] : [])], canApps: process.platform !== 'linux' || catalog.manager !== null || hasFlatpak };
-  });
-  ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean) => {
-    if (!/^[A-Za-z0-9.\-]{1,253}$/.test(String(host))) throw new Error('That does not look like a computer address');
+  ipcMain.handle('mig-scan', async () => ({ items: await scanItems(await core.sendItems('send')), canApps: process.platform !== 'linux' || catalog.manager !== null || hasFlatpak }));
+  /** An address typed or found: a name, IPv4, or IPv6 (a direct cable's fe80::...%interface). */
+  const goodHost = (h: string) => /^[A-Za-z0-9.\-]{1,253}$/.test(h) || /^[0-9A-Fa-f:]{2,45}(%[A-Za-z0-9_.\-]{1,32})?$/.test(h);
+  ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[] }) => {
+    if (!goodHost(String(host))) throw new Error('That does not look like a computer address');
     if (!/^\d{6}$/.test(String(code))) throw new Error('The code is six digits');
     const p = Number(port);
     if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error('Bad port');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
-    const items = migrateItems().filter((i) => want.has(i.id));
-    if (want.has(PROGRAMS_ITEM_ID)) items.push(...(await programItemsForSend())); // [migrate-apps]
-    if (!items.length && !includeApps) throw new Error('Choose at least one thing to move');
+    const parts = [...want].filter((i) => i.startsWith('set-'));
+    const pfx = typeof opts?.pfxPassword === 'string' && opts.pfxPassword.length >= 8 ? opts.pfxPassword : null;
     source?.cancel();
-    const apps = includeApps === true ? await exportApps() : null;
-    const started = new Date();
-    const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, onEvent: (e) => e.phase !== 'done' && mig(e) });
-    source = handle;
+    // The ticked settings are read now, with the Wi-Fi passwords: they travel only over this encrypted link.
+    const cap = parts.length ? await core.capture(parts, { keys: true, macAskWifi: opts?.macAskWifi === true, pfxPassword: pfx }) : null;
     try {
-      return saveMigration(await handle.done, started);
+      const items = (await core.sendItems('send', cap?.dir)).filter((i) => want.has(i.id) || (i.id === SETTINGS_ITEM && !!cap));
+      // Other people's accounts on this computer, in the same move (Windows as administrator only: elsewhere the
+      // system does not let MendKit read another person's folders). Their items carry "u<n>:" before the id.
+      const others = core.localAccounts().filter((a, i) => i > 0 && Array.isArray(opts?.accounts) && opts!.accounts.includes(a.home));
+      const accounts = others.map((a, k) => ({ n: k + 1, name: a.name, home: a.home }));
+      for (const a of accounts) items.push(...core.accountItems({ name: a.name, home: a.home, platform: process.platform as 'win32' | 'darwin' | 'linux' }).filter((i) => want.has(i.id)).map((i) => ({ ...i, id: `u${a.n}:${i.id}`, label: `${a.name}: ${i.label}` })));
+      if (!items.length && !includeApps) throw new Error('Choose at least one thing to move');
+      const apps = includeApps === true ? await exportApps() : null;
+      const started = new Date();
+      let sentItems: ScannedItem[] = [];
+      const notes: string[] = [];
+      const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, info: { ...core.info(), ...(accounts.length ? { accounts } : {}) }, settings: cap?.bundle ?? null, onEvent: (e) => {
+        if (e.phase === 'manifest') sentItems = e.items;
+        if (e.phase === 'older-peer') notes.push(e.message);
+        if (e.phase !== 'done') mig(e);
+      } });
+      source = handle;
+      try {
+        const m = await handle.done;
+        core.noteResults('send', m, sentItems, notes.length ? [] : parts);
+        return saveMigration(m, started, notes);
+      } finally {
+        if (source === handle) source = null;
+      }
     } finally {
-      if (source === handle) source = null;
+      core.dropStaging(cap?.dir ?? null);
     }
   });
   // ----- Passwords helper (guidance only; MendKit never reads or moves saved passwords) -----
@@ -641,20 +675,38 @@ function registerIpc(): void {
     backupDir = /^MendKit-Backup/i.test(path.basename(chosen)) ? chosen : path.join(chosen, `MendKit-Backup-${os.hostname()}`);
     return { dir: backupDir, freeGb: freeGb(chosen), exists: fs.existsSync(path.join(backupDir, 'manifest.json')) };
   });
-  ipcMain.handle('mig-backup', async (_e, ids: string[], includeApps: boolean) => {
+  ipcMain.handle('mig-backup', async (_e, ids: string[], includeApps: boolean, opts?: { wifiKeysOnDrive?: boolean; pfxPassword?: string }) => {
     if (!backupDir) throw new Error('Choose where to save the backup first');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
-    const items = migrateItems().filter((i) => want.has(i.id));
-    if (want.has(PROGRAMS_ITEM_ID)) items.push(...(await programItemsForSend())); // [migrate-apps]
-    if (!items.length) throw new Error('Choose at least one thing to back up');
-    const apps = includeApps === true ? await exportApps() : null;
-    const started = new Date();
-    const handle = runBackup({ dir: backupDir, computer: os.hostname(), items, apps, onEvent: mig });
-    job = handle;
+    const parts = [...want].filter((i) => i.startsWith('set-'));
+    // Wi-Fi passwords go on the drive only when the person ticked the box that says they will be readable there.
+    const keysOnDrive = opts?.wifiKeysOnDrive === true;
+    const pfx = typeof opts?.pfxPassword === 'string' && opts.pfxPassword.length >= 8 ? opts.pfxPassword : null;
+    const cap = parts.length ? await core.capture(parts, { keys: keysOnDrive, pfxPassword: pfx }) : null;
     try {
-      return saveMigration(await handle.done, started);
+      const items = (await core.sendItems('backup', cap?.dir)).filter((i) => want.has(i.id) || (i.id === SETTINGS_ITEM && !!cap));
+      if (!items.length) throw new Error('Choose at least one thing to back up');
+      const apps = includeApps === true ? await exportApps() : null;
+      const started = new Date();
+      if (cap) {
+        fs.mkdirSync(backupDir, { recursive: true });
+        fs.writeFileSync(path.join(backupDir, 'settings.json'), JSON.stringify(bundleForDrive(cap.bundle, keysOnDrive), null, 2));
+      }
+      let sentItems: ScannedItem[] = [];
+      const handle = runBackup({ dir: backupDir, computer: os.hostname(), items, apps, home: os.homedir(), onEvent: (e) => {
+        if (e.phase === 'manifest') sentItems = e.items;
+        mig(e);
+      } });
+      job = handle;
+      try {
+        const m = await handle.done;
+        core.noteResults('backup', m, sentItems, parts);
+        return saveMigration(m, started, keysOnDrive && cap?.bundle.wifiKeys ? ['The Wi-Fi passwords are on the backup drive, as you chose: anyone who has the drive can read them. Keep it somewhere safe.'] : []);
+      } finally {
+        if (job === handle) job = null;
+      }
     } finally {
-      if (job === handle) job = null;
+      core.dropStaging(cap?.dir ?? null);
     }
   });
   ipcMain.handle('mig-pick-restore', async () => {
@@ -668,18 +720,36 @@ function registerIpc(): void {
     }
     const m = readBackup(dir);
     restoreDir = dir;
-    const here = new Set(migrateItems().map((i) => i.id));
-    return { dir, computer: m.computer, platform: m.platform, createdAt: m.createdAt, items: m.items.map((i) => ({ ...i, available: here.has(i.id) || isProgramItemId(i.id) })), hasApps: !!m.apps }; // [migrate-apps]
+    const here = new Set([...migrateItems().map((i) => i.id), ...Object.keys(core.extraRoots('restore', os.tmpdir(), { platform: m.platform }))]);
+    return { dir, computer: m.computer, platform: m.platform, createdAt: m.createdAt, items: m.items.filter((i) => i.id !== SETTINGS_ITEM).map((i) => ({ ...i, available: here.has(i.id) })), hasApps: !!m.apps, hasSettings: fs.existsSync(path.join(dir, 'settings.json')) };
   });
   ipcMain.handle('mig-restore', async (_e, ids: string[]) => {
     if (!restoreDir) throw new Error('Choose the backup folder first');
     fs.rmSync(appsFile, { force: true });
-    const roots = withProgramRoots(Object.fromEntries(migrateItems().map((i) => [i.id, i.root]))); // [migrate-apps]
+    const m0 = readBackup(restoreDir);
+    const arrival = core.newArrivalDir();
+    const roots = { ...core.extraRoots('restore', arrival, { platform: m0.platform }), ...Object.fromEntries(migrateItems().map((i) => [i.id, i.root])) };
     const started = new Date();
-    const handle = runRestore({ dir: restoreDir, roots, itemIds: Array.isArray(ids) ? ids.map(String) : [], appsFile, onEvent: mig });
+    const want = Array.isArray(ids) ? ids.map(String) : [];
+    const arrived: string[] = [];
+    const handle = runRestore({ dir: restoreDir, roots, itemIds: [...want, ...(fs.existsSync(path.join(restoreDir, 'settings.json')) ? [SETTINGS_ITEM] : [])], appsFile, onEvent: mig, onArrived: (item, t) => !USER_FOLDERS.has(item) && arrived.push(t) });
     job = handle;
     try {
-      return { summary: saveMigration(await handle.done, started), canInstallApps: canInstallApps() };
+      const m = await handle.done;
+      // Settings that mention the backed-up account's folder point at this account's (same kind of computer only).
+      const notes: string[] = [];
+      if (m0.home) {
+        const done = await rewriteArrived(arrived, { home: m0.home, platform: m0.platform }, { home: os.homedir(), platform: process.platform as 'win32' | 'darwin' | 'linux' });
+        const c = done.reduce((a, d) => a + d.count, 0);
+        if (c) notes.push(`${c} mention${c === 1 ? '' : 's'} of the old account's folder (${m0.home}) in settings now point to ${os.homedir()}.`);
+      }
+      notes.push(...(await core.afterArrivalHooks('restore', arrived)));
+      try {
+        core.setPending(readBundle(JSON.parse(fs.readFileSync(path.join(restoreDir, 'settings.json'), 'utf8'))), arrival, `the backup of ${m0.computer}`);
+      } catch {
+        /* no settings in this backup */
+      }
+      return { summary: saveMigration(m, started, notes), canInstallApps: canInstallApps(), canApplySettings: core.hasPending() };
     } finally {
       if (job === handle) job = null;
     }
@@ -718,7 +788,8 @@ function registerIpc(): void {
       const now = started.toISOString();
       return { id: 'weekly-backup', title: 'Weekly backup', kind: 'migrate', startedAt: now, finishedAt: now, outcome: 'stopped', overall: 'attention', needsRestart: false, logFile: '', steps: [{ command: 'drive', name: 'Backup drive', status: 'failed', exitCode: null, seconds: 0, friendly: { level: 'attention', title: 'The backup drive is not connected', message: p ? `This week's backup was skipped because ${p.dir} could not be reached. Connect the drive, then use "Back up now" in Migrate.` : 'No backup drive has been chosen. Open Migrate to set one.' } }] };
     }
-    const handle = runBackup({ dir: p.dir, computer: os.hostname(), items: migrateItems(), apps: await exportApps().catch(() => null), onEvent: mig });
+    // The same items a backup made by hand offers (Outlook files, fonts, game saves too); settings need the person there.
+    const handle = runBackup({ dir: p.dir, computer: os.hostname(), items: (await core.sendItems('backup')).filter((i) => i.id !== SETTINGS_ITEM), apps: await exportApps().catch(() => null), onEvent: mig });
     job = handle;
     try {
       const s = saveMigration(await handle.done, started);
@@ -744,8 +815,8 @@ function registerIpc(): void {
   ipcMain.handle('old-scan', async (_e, index: number) => {
     const p = oldProfiles[Number(index)];
     if (!p) throw new Error('Choose the old drive first');
-    const here = new Set(migrateItems().map((i) => i.id));
-    const items = await scanItems(oldItems(p));
+    const here = new Set([...migrateItems().map((i) => i.id), ...Object.keys(core.extraRoots('olddrive', os.tmpdir(), { platform: p.platform }))]);
+    const items = await scanItems(core.oldSendItems(p));
     const apps = oldApps(p, appTable);
     return { items: items.map((i) => ({ ...i, available: here.has(i.id) })), apps: apps ? apps.apps.map((id) => appTable.find((a) => a.id === id)?.name ?? id) : [], locked: lockedFolders(p).map((d) => path.relative(p.home, d) || p.name), elevated: isElevated() };
   });
@@ -798,23 +869,64 @@ function registerIpc(): void {
     if (summary.steps[0]?.status === 'ok') fs.writeFileSync(grantsFile, JSON.stringify(readGrants().filter((x) => x.id !== g.id), null, 2));
     return summary;
   });
-  ipcMain.handle('old-import', async (_e, index: number, ids: string[], includeApps: boolean) => {
+  /**
+   * Copies one or several people's files from the old drive. `also` maps more old profiles (by index) to accounts
+   * on this computer (by home folder); several old accounts going into one account each get a "From <name>" folder.
+   */
+  ipcMain.handle('old-import', async (_e, index: number, ids: string[], includeApps: boolean, also?: { index: number; to: string }[], to?: string) => {
     const p = oldProfiles[Number(index)];
     if (!p) throw new Error('Choose the old drive first');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
-    const items = oldItems(p).filter((i) => want.has(i.id));
-    if (!items.length && !includeApps) throw new Error('Choose at least one thing to copy');
-    fs.rmSync(appsFile, { force: true });
-    const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
-    const started = new Date();
-    const handle = runImport({ peer: `${p.name}'s files on the old drive`, items, roots, apps: includeApps === true ? oldApps(p, appTable) : null, appsFile, onEvent: mig });
-    job = handle;
-    try {
-      return { summary: saveMigration(await handle.done, started), canInstallApps: canInstallApps() };
-    } finally {
-      if (job === handle) job = null;
+    const locals = core.localAccounts();
+    const target = (h?: string) => locals.find((a) => a.home === h) ?? locals[0];
+    const maps = [{ from: { name: p.name, home: p.home, platform: p.platform }, to: target(to), profile: p }];
+    for (const a of Array.isArray(also) ? also : []) {
+      const q = oldProfiles[Number(a?.index)];
+      if (q && !maps.some((m) => m.profile === q)) maps.push({ from: { name: q.name, home: q.home, platform: q.platform }, to: target(String(a.to ?? '')), profile: q });
     }
+    const plans = planAccounts(maps.map(({ from, to }) => ({ from, to })));
+    if (![...want].some((i) => core.oldSendItems(p).some((x) => x.id === i)) && !includeApps) throw new Error('Choose at least one thing to copy');
+    fs.rmSync(appsFile, { force: true });
+    const started = new Date();
+    const total: MigrateSummary = { role: 'restore', peer: `${p.name}'s files on the old drive`, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed: 0, cancelled: false };
+    const notes: string[] = [];
+    let first: ScannedItem[] = [];
+    for (const [n, plan] of plans.entries()) {
+      const prof = maps.find((m) => m.profile.home === plan.from.home)!.profile;
+      const items = core.oldSendItems(prof).filter((i) => want.has(i.id));
+      const roots = { ...core.extraRoots('olddrive', os.tmpdir(), { platform: prof.platform }), ...rootsForPlan(core.accountItems(plan.to), plan) };
+      const arrived: string[] = [];
+      const handle = runImport({ peer: `${prof.name}'s files on the old drive`, items: items.filter((i) => roots[i.id]), roots, apps: n === 0 && includeApps === true ? oldApps(prof, appTable) : null, appsFile, onEvent: (e) => {
+        if (e.phase === 'manifest' && n === 0) first = e.items;
+        mig(e);
+      }, onArrived: (item, t) => !USER_FOLDERS.has(item) && arrived.push(t) });
+      job = handle;
+      try {
+        const m = await handle.done;
+        total.copied += m.copied;
+        total.copiedBytes += m.copiedBytes;
+        total.skipped += m.skipped;
+        total.failed.push(...m.failed);
+        total.seconds += m.seconds;
+        total.appsListed += m.appsListed;
+        total.cancelled ||= m.cancelled;
+        if (m.renamed) (total.renamed ??= []).push(...m.renamed);
+        if (plan.note) notes.push(plan.note);
+        const done = await rewriteArrived(arrived, { home: windowsHomeOnOld(prof), platform: prof.platform }, { home: plan.to.home, platform: process.platform as 'win32' | 'darwin' | 'linux' });
+        const c = done.reduce((a, d) => a + d.count, 0);
+        if (c) notes.push(`${c} mention${c === 1 ? '' : 's'} of ${prof.name}'s old folder in settings now point to ${plan.to.home}.`);
+        notes.push(...(await core.afterArrivalHooks('olddrive', arrived)));
+        if (m.cancelled) break;
+      } finally {
+        if (job === handle) job = null;
+      }
+    }
+    if (plans.length > 1) total.peer = `${plans.map((x) => x.from.name).join(' and ')}'s files on the old drive`;
+    core.noteResults('olddrive', total, first, core.hasPending() ? ['set-wifi', 'set-printers', 'set-drives', 'set-desktop', 'set-certs'].filter((x) => want.has(x)) : []);
+    return { summary: saveMigration(total, started, notes), canInstallApps: canInstallApps(), canApplySettings: core.hasPending() };
   });
+  /** The old computer's own name for a profile's folder (C:\Users\Ann), for rewriting paths in its settings. */
+  const windowsHomeOnOld = (p: OldProfile): string => (p.platform === 'win32' ? `C:\\Users\\${path.basename(p.home)}` : p.platform === 'darwin' ? `/Users/${path.basename(p.home)}` : `/home/${path.basename(p.home)}`);
 
   ipcMain.handle('mig-install-apps', () => {
     const p = appPlan();
