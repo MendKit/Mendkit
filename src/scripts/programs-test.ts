@@ -7,6 +7,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { fromWinget, loadApps } from '../engine/apps';
 import {
   ChangeRecord, compatible, DEFAULT_EXCLUDE, expandTemplate, KNOWN_STORES, loadSettingsRules, locPaths, matchName, PathEnv, planCollection, readJournal, readRuleRegistry, recordProblems, resolveTemplate, restoreSettings, rewriteValue, ruleProblems, SANITIZERS, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, targetAllowed, targetFromTemplate, templateProblems, undoRecord,
@@ -308,6 +309,14 @@ function learnMode(fixtures: string, tmp: string): void {
   const saved = ruleFromLearn({ name: 'Notepad++', platform: 'win32', places: res.places.filter((p) => p.savable), existing: ['my-notepad'] });
   must(!saved.problems.length && saved.rule.id === 'my-notepad-2' && saved.rule.files?.some((f) => f.win32 === '%APPDATA%\\Notepad++') && saved.rule.registry?.some((g) => g.key === 'HKCU\\Software\\Notepad++'), `a learned rule must be a valid rule: ${saved.problems.join('; ')} ${JSON.stringify(saved.rule)}`);
   must(new RegExp(saved.rule.detect.win32!.arp![0], 'i').test('Notepad++ (64-bit x64)'), 'a learned rule must detect the program by its name');
+  // A real trace, recorded by the Windows check on a GitHub Windows machine: a tiny program that writes
+  // HKCU\Software\MendKit Tiny\TinyApp and %APPDATA%\TinyApp\settings.ini (every event it caused, as the reader keeps them).
+  const real = parseEtwLines(zlib.gunzipSync(fs.readFileSync(path.join(fixtures, 'learn-trace-windows-real.jsonl.gz'))).toString('utf8').split('\n'));
+  const renv: PathEnv = { platform: 'win32', home: 'C:\\Users\\runneradmin', appData: 'C:\\Users\\runneradmin\\AppData\\Roaming', localAppData: 'C:\\Users\\runneradmin\\AppData\\Local', programData: 'C:\\ProgramData', public: 'C:\\Users\\Public', documents: 'C:\\Users\\runneradmin\\Documents' };
+  const rres = summarizeLearn(real, { platform: 'win32', env: renv, name: 'TinyApp', publisher: 'MendKit Tiny', installDir: 'C:\\mk-programs\\old\\TinyApp' });
+  const rp = (p: string) => rres.places.find((x) => x.place.toLowerCase() === p.toLowerCase());
+  must(real.events > 1000 && rp('%APPDATA%\\TinyApp')?.wrote && rp('%APPDATA%\\TinyApp')?.savable && rres.places.some((x) => /^HKCU\\Software\\MendKit Tiny(\\TinyApp)?$/i.test(x.place) && x.wrote) && rp('C:\\mk-programs\\old\\TinyApp')?.savable === false, `the recorded Windows trace was read wrongly: ${JSON.stringify(rres.places.map((x) => `${x.place} ${x.wrote ? 'wrote' : 'read'}${x.savable ? '' : ' unsavable'}`))}`);
+  must(rres.places.length <= 4 && !rres.places.some((x) => /Microsoft|Windows|Nls|Temp|assembly|\.dll/i.test(x.place)) && rres.noise > 100, `the recorded Windows trace kept system noise: ${rres.places.map((x) => x.place).join(', ')} (noise ${rres.noise})`);
   const st = parseStrace(fs.readFileSync(path.join(fixtures, 'strace-vlc.txt'), 'utf8'));
   must(st.find((a) => a.path === '/home/pat/.local/share/vlc/ml.xspf')?.wrote && st.find((a) => a.path === '/home/pat/.config/vlc/vlcrc')?.read && !st.some((a) => /\.cache\/vlc\/art/.test(a.path)), `strace read wrongly: ${JSON.stringify(st)}`);
   const lres = summarizeLearn({ registry: [], files: st, events: 0 }, { platform: 'linux', env: { platform: 'linux', home: '/home/pat' }, name: 'VLC media player', publisher: '' });
@@ -325,7 +334,7 @@ function learnMode(fixtures: string, tmp: string): void {
   const ch = changedFiles(before, snapshot([d])).map((a) => path.basename(a.path)).sort();
   must(ch.join() === 'a.plist,b.plist', `changed files wrong: ${ch}`);
   must(etwStartArgs('C:\\t\\x.etl', 'C:\\t\\p.txt').includes('-ets') && /^\{70EB4F03/i.test(providersFile()) && providersFile().split('\r\n').filter(Boolean).length === 2 && straceArgs('/t/o', '/usr/bin/vlc').join(' ') === '-f -qq -y -e trace=%file -o /t/o -- /usr/bin/vlc', 'trace commands built wrongly');
-  console.log(`learn mode: recorded trace read (${facts.events} events: ${facts.registry.length} keys, ${facts.files.length} files), system noise left out (${res.noise}), saved as a valid rule; strace and changed-files OK`);
+  console.log(`learn mode: sample trace read (${facts.events} events: ${facts.registry.length} keys, ${facts.files.length} files), system noise left out (${res.noise}); real Windows trace (${real.events} events) reduced to ${rres.places.length} places, saved as a valid rule; strace and changed-files OK`);
 }
 
 function pathRewriting(): void {

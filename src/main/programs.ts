@@ -14,7 +14,7 @@ import { classify, Inventory, installPlanHere, loadProgramData, newTag, Program,
 import { windowsRegistryIO, RegistryIO, runPsJson } from '../engine/registry';
 import { applyCopy, COPY_PLAN_SCRIPT, copyItems, copyRecordProblems, CopyPlan, copyRefusals, planFrom, planNames, undoChanges } from '../engine/copyacross';
 import { describeOfficeKeys, loadLicenses, OFFICE_KEYS_SCRIPT } from '../engine/licenses';
-import { changedFiles, etwRead, etwStart, etwStopArgs, LEARN_MAX_MINUTES, LearnResult, parseStrace, PROCESS_WATCH_SCRIPT, ruleFromLearn, snapshot, Snapshot, straceArgs, summarizeLearn, WATCHDOG_SCRIPT, watchRoots } from '../engine/learn';
+import { changedFiles, etwRead, etwStart, etwStopArgs, LEARN_MAX_MINUTES, LearnResult, parseStrace, PROCESS_WATCH_SCRIPT, ruleFromLearn, snapshot, Snapshot, startWatchdog, straceArgs, summarizeLearn, watchRoots } from '../engine/learn';
 import { isElevated } from './system';
 import { psJson } from '../engine/programs';
 
@@ -180,7 +180,7 @@ interface LearnSession {
   installDir?: string;
   pids: Set<number>;
   watcher?: ChildProcess;
-  watchdog?: ChildProcess;
+  watchdog?: number;
   child?: ChildProcess;
   straceOut?: string;
   before?: Snapshot;
@@ -207,7 +207,7 @@ async function endLearn(keepTrace: boolean): Promise<void> {
     /* gone */
   }
   try {
-    s.watchdog?.kill();
+    if (s.watchdog) process.kill(s.watchdog);
   } catch {
     /* gone */
   }
@@ -495,8 +495,12 @@ export function registerPrograms(ctx: Ctx): void {
       learn = s;
       const enc = (script: string) => Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64');
       // The watchdog outlives MendKit: it stops the trace and deletes its folder at the time limit whatever happens.
-      s.watchdog = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', enc(WATCHDOG_SCRIPT)], { windowsHide: true, detached: true, stdio: 'ignore', env: { ...process.env, MK_WAIT: String(LEARN_MAX_MINUTES * 60), MK_DIR: dir } });
-      s.watchdog.unref();
+      try {
+        s.watchdog = await startWatchdog(dir, LEARN_MAX_MINUTES * 60, runPsJson);
+      } catch {
+        await endLearn(false);
+        throw new Error('The timer that stops the trace by itself could not be started, so the trace was stopped and deleted. Try again; if it happens again, restart MendKit.');
+      }
       s.child = spawn(exe, [], { cwd: path.dirname(exe), detached: true, stdio: 'ignore' });
       s.child.on('error', () => undefined);
       s.child.unref();

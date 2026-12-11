@@ -63,7 +63,7 @@ G('mk-learn-mode',MK,'Learn mode: teaching MendKit a program\'s settings','For a
   S('Under "Learn a program\'s settings", choose the program, or click Browse and pick its program file.'),
   S('Click Start recording, read the question and click Start.',see='The program opens, and MendKit shows a clock: it stops by itself after 10 minutes.'),
   S('Use the program for a minute: change a setting, open a file and close it, then close the program.',tip='Settings are often only written when a program closes, so close it before you stop.'),
-  S('Click Stop.',see='The places it used: folders such as %APPDATA%\\Program and registry keys such as HKCU\\Software\\Maker\\Program, each marked written or read, and "its name" when it carries the program\'s name. Windows, drivers and the system are left out and counted.'),
+  S('Click Stop.',see='The places it used: folders such as %APPDATA%\\Program and registry keys such as HKCU\\Software\\Maker\\Program, each marked written or read, and "its name" when it carries the program\'s name. What the system itself did is left out and counted.'),
   S('Tick the places that belong to the program, check the name, and click Save as my rule.',warn='Folders that look like password or sign-in stores cannot be ticked. Settings written inside the program\'s own folder in Program Files belong to the program and move when it is copied across, not in a rule.')],'steps'),
  sec('Your rules',[
   'Your rules are kept in MendKit\'s data folder (appsettings.user.json, beside MendKit\'s own rules) and used in every move from this computer. They are checked like MendKit\'s own: a rule that reaches a password store or a system folder is refused.',

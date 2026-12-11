@@ -382,7 +382,7 @@ function paintRecording(out, s, saved) {
 
 function paintLearned(out, r, saved) {
   out.replaceChildren();
-  out.append(el('p', { className: 'lead', textContent: `${r.name}: ${r.places.length} places it used, after leaving out ${r.noise.toLocaleString()} reads and writes by Windows, drivers and the system${r.kind === 'changes' ? ' (from the files that changed while it ran, so other programs\' changes can be mixed in: names that match it come first)' : ''}.` }));
+  out.append(el('p', { className: 'lead', textContent: `${r.name}: ${r.places.length} places it used, after leaving out ${r.noise.toLocaleString()} reads and writes by the system itself${r.kind === 'changes' ? ' (from the files that changed while it ran, so other programs\' changes can be mixed in: names that match it come first)' : ''}.` }));
   if (!r.places.length) return out.append(el('p', { className: 'lead note', textContent: 'Nothing that belongs to the program was seen. Use it longer, change a setting, and try again.' }));
   const t = el('table');
   const picks = [];

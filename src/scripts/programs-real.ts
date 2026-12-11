@@ -19,7 +19,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import { pathEnvFrom, readJournal, restoreSettings, SECRET_KEY, SECRET_VALUE, undoRecord } from '../engine/appsettings';
 import { applyCopy, COPY_EXTRAS_SCRIPT, COPY_EXTRAS_UNDO_SCRIPT, COPY_PLAN_SCRIPT, copyRecordProblems, copyRefusals, planFrom, planNames, TEST_START_SCRIPT, undoChanges } from '../engine/copyacross';
-import { changedFiles, etwRead, etwStart, etwStopArgs, parseStrace, PROCESS_WATCH_SCRIPT, snapshot, straceArgs, summarizeLearn, TRACE_READ_SCRIPT, WATCHDOG_SCRIPT, watchRoots } from '../engine/learn';
+import { changedFiles, etwRead, etwStart, etwStopArgs, parseStrace, PROCESS_WATCH_SCRIPT, snapshot, straceArgs, startWatchdog, summarizeLearn, TRACE_READ_SCRIPT, WATCHDOG_LAUNCH_SCRIPT, WATCHDOG_SCRIPT, watchRoots } from '../engine/learn';
 import { describeOfficeKeys, OFFICE_KEYS_SCRIPT } from '../engine/licenses';
 import { homePathMap } from '../engine/pathmap';
 import { classify, loadProgramData, programsSection, psJson, readLinuxInventory, readMacInventory, readWindowsInventory, setProgramsContext, WIN_INVENTORY_SCRIPT } from '../engine/programs';
@@ -82,7 +82,7 @@ class TinyApp {
 
 async function windows(defs: string, change: boolean): Promise<void> {
   section('PowerShell scripts parse');
-  const scripts: Record<string, string> = { WIN_INVENTORY_SCRIPT, REG_READ_SCRIPT, REG_APPLY_SCRIPT, REG_UNDO_SCRIPT, REG_EXISTS_SCRIPT, COPY_PLAN_SCRIPT, COPY_EXTRAS_SCRIPT, COPY_EXTRAS_UNDO_SCRIPT, TEST_START_SCRIPT, TRACE_READ_SCRIPT, PROCESS_WATCH_SCRIPT, WATCHDOG_SCRIPT, OFFICE_KEYS_SCRIPT };
+  const scripts: Record<string, string> = { WIN_INVENTORY_SCRIPT, REG_READ_SCRIPT, REG_APPLY_SCRIPT, REG_UNDO_SCRIPT, REG_EXISTS_SCRIPT, COPY_PLAN_SCRIPT, COPY_EXTRAS_SCRIPT, COPY_EXTRAS_UNDO_SCRIPT, TEST_START_SCRIPT, TRACE_READ_SCRIPT, PROCESS_WATCH_SCRIPT, WATCHDOG_SCRIPT, WATCHDOG_LAUNCH_SCRIPT, OFFICE_KEYS_SCRIPT };
   for (const [n, s] of Object.entries(scripts)) parse(n, s);
   say(`${Object.keys(scripts).length} scripts parsed`);
 
@@ -174,9 +174,9 @@ async function windows(defs: string, change: boolean): Promise<void> {
     const facts = await etwRead(dir, [child.pid!], runPsJson);
     const lines = fs.existsSync(path.join(dir, 'events.jsonl')) ? fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').split('\n') : [];
     say(`${facts.events} events (read by ${facts.mode}), ${facts.registry.length} keys, ${facts.files.length} files`);
-    // The whole real trace of the test program (only the fields learn mode keeps), compressed on one line, for
-    // test/fixtures/learn-trace-windows-real.jsonl.gz.
-    say(`TRACE-GZ ${zlib.gzipSync(lines.join('\n')).toString('base64')}`);
+    // With MK_RECORD_TRACE set, the whole trace of the test program (only the fields learn mode keeps) is printed
+    // compressed on one line: that is how test/fixtures/learn-trace-windows-real.jsonl.gz was made.
+    if (process.env.MK_RECORD_TRACE) say(`TRACE-GZ ${zlib.gzipSync(lines.join('\n')).toString('base64')}`);
     const env = pathEnvFrom('win32', os.homedir(), process.env);
     const res = summarizeLearn(facts, { platform: 'win32', env, name: 'TinyApp', publisher: 'MendKit Tiny', installDir: oldDir });
     for (const p of res.places) say(`${p.wrote ? 'wrote' : 'read '} ${p.place}${p.named ? ' (its name)' : ''}${p.savable ? '' : ' (not savable)'}`);
@@ -191,14 +191,10 @@ async function windows(defs: string, change: boolean): Promise<void> {
     const dir2 = path.join(tmp, `learn-dog-${Date.now()}`);
     fs.mkdirSync(dir2);
     await etwStart(dir2, run);
-    const enc = Buffer.from(`$ProgressPreference='SilentlyContinue';${WATCHDOG_SCRIPT}`, 'utf16le').toString('base64');
-    // As MendKit starts it (detached, hidden), with its output kept in a file for this check.
+    // As MendKit starts it, with its output kept in a file for this check.
     const dogLog = path.join(tmp, `watchdog-${Date.now()}.txt`);
-    const fd = fs.openSync(dogLog, 'w');
-    const dog = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', enc], { windowsHide: true, detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, MK_WAIT: '3', MK_DIR: dir2 } });
-    dog.on('error', (e) => fail(`the watchdog could not start: ${e.message}`));
-    dog.unref();
-    fs.closeSync(fd);
+    const dogPid = await startWatchdog(dir2, 3, runPsJson, dogLog);
+    must(dogPid > 0, 'the watchdog did not start');
     let stopped = false;
     for (let i = 0; i < 30 && !stopped; i++) {
       await sleep(2000);
@@ -206,7 +202,7 @@ async function windows(defs: string, change: boolean): Promise<void> {
     }
     if (!stopped) {
       const q = await run('logman.exe', ['query', 'MendKit-Learn', '-ets']);
-      fail(`the watchdog did not stop the trace and delete its folder: session ${q.code === 0 ? 'still running' : 'stopped'}, folder ${fs.existsSync(dir2) ? `still there (${fs.readdirSync(dir2).join(', ')})` : 'gone'}; its output: ${fs.existsSync(dogLog) ? fs.readFileSync(dogLog, 'utf8').trim() || '(none)' : '(no file)'}`);
+      fail(`the watchdog (process ${dogPid}) did not stop the trace and delete its folder: session ${q.code === 0 ? 'still running' : 'stopped'}, folder ${fs.existsSync(dir2) ? `still there (${fs.readdirSync(dir2).join(', ')})` : 'gone'}; its output: ${fs.existsSync(dogLog) ? fs.readFileSync(dogLog, 'utf8').trim() || '(none)' : '(no file)'}`);
       await run('logman.exe', etwStopArgs());
       fs.rmSync(dir2, { recursive: true, force: true });
     } else say('stopped and deleted by itself');

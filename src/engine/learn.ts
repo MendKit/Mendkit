@@ -63,6 +63,30 @@ if ($env:MK_DIR -and (Split-Path -Leaf $env:MK_DIR) -like 'learn-*') {
 `;
 
 /**
+ * Starts the watchdog through Windows' own Start-Process, from a short-lived PowerShell: a console program that
+ * Node starts detached has no console, and Windows PowerShell then runs nothing. A process started this way is
+ * not tied to MendKit, so it outlives it. The folder and wait go in its environment, never on a command line.
+ * MK_LOG (checks only) keeps its output in a file.
+ */
+export const WATCHDOG_LAUNCH_SCRIPT = String.raw`
+$in = Get-Content -LiteralPath $env:MK_IN -Raw -Encoding UTF8 | ConvertFrom-Json
+$env:MK_WAIT = [string][int]$in.wait
+$env:MK_DIR = [string]$in.dir
+$exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$a = @{ FilePath = $exe; ArgumentList = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', [string]$in.enc); WorkingDirectory = $env:SystemRoot; WindowStyle = 'Hidden'; PassThru = $true }
+if ($in.log) { $a.RedirectStandardOutput = [string]$in.log }
+$p = Start-Process @a
+[IO.File]::WriteAllText($env:MK_OUT, (@{ pid = $p.Id } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+`;
+
+/** Starts the watchdog for this trace folder; returns its process id (0 if Windows did not say). */
+export async function startWatchdog(dir: string, seconds: number, runPs: <T>(script: string, input: unknown, timeoutMs?: number) => Promise<T>, log?: string): Promise<number> {
+  const enc = Buffer.from(`$ProgressPreference='SilentlyContinue';${WATCHDOG_SCRIPT}`, 'utf16le').toString('base64');
+  const r = await runPs<{ pid?: number }>(WATCHDOG_LAUNCH_SCRIPT, { enc, wait: Math.max(1, Math.round(seconds)), dir, log: log ?? '' }, 60000);
+  return Number(r?.pid) || 0;
+}
+
+/**
  * Lists the program's processes every two seconds while the trace runs: the one MendKit started, its children,
  * and anything running from the program's own folder. One JSON line per check.
  */
