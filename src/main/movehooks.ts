@@ -68,3 +68,10 @@ export const REPORT_PROVIDERS: ReportProviderEntry[] = [];
 
 /** Extra migration items added by other parts of MendKit. */
 export const ITEM_SUPPLIERS: ItemSupplier[] = [];
+
+// ----- Plugged in -----
+// [migrate-apps] Programs: a verdict for every program, their settings, programs copied across (src/main/programs.ts).
+// Its report lines and items share ids ("prog-<n>"), so the report's ticks decide what goes.
+import { programsReportSection, programsSupplier } from './programs';
+REPORT_PROVIDERS.push({ id: 'programs', title: 'Programs', run: programsReportSection });
+ITEM_SUPPLIERS.push(programsSupplier);

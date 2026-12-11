@@ -7,10 +7,15 @@ import { onPath } from '../engine/catalog';
 import { ActionStep, Engine } from '../engine/runner';
 import { requireConfirmed } from '../engine/safety';
 import { Catalog, Platform } from '../engine/types';
-import { ItemSpec, ScannedItem, scanItems } from '../engine/migrate';
+import * as crypto from 'crypto';
+import { ItemSpec } from '../engine/migrate';
+import { ReportSection } from '../engine/premove';
+import { OldProfile } from '../engine/olddrive';
+import { oldProgramsPlan } from '../engine/oldprograms';
+import { ItemSupplier, MoveContext } from './movehooks';
 import { homePathMap, rewritePath } from '../engine/pathmap';
-import { ChangeRecord, CollectUnit, PathEnv, pathEnvFrom, planCollection, readJournal, readUserRules, recordProblems, restoreSettings, ruleProblems, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, undoRecord, writeJournal, writeUserRules } from '../engine/appsettings';
-import { classify, Inventory, installPlanHere, loadProgramData, newTag, Program, PROGRAM_ITEM, programItemRoot, programMigrationItems, ProgramData, programsReportSection, ProgramSelection, readIncoming, readInventory, restorePlan, setProgramsContext } from '../engine/programs';
+import { ChangeRecord, PathEnv, pathEnvFrom, readJournal, readUserRules, recordProblems, restoreSettings, ruleProblems, SECRET_FILE, SECRET_KEY, SECRET_VALUE, SettingsRule, undoRecord, writeJournal, writeUserRules } from '../engine/appsettings';
+import { arrivalNote, classify, copiesHere, CopyCheck, Inventory, installPlanHere, liveProgramsPlan, loadProgramData, planReportSection, Program, PROGRAM_SLOTS, ProgramData, ProgramsPlan, readIncoming, readInventory, restorePlan, setProgramsContext, slotItem, writeStaging } from '../engine/programs';
 import { windowsRegistryIO, RegistryIO, runPsJson } from '../engine/registry';
 import { applyCopy, COPY_PLAN_SCRIPT, copyItems, copyRecordProblems, CopyPlan, copyRefusals, planFrom, planNames, undoChanges } from '../engine/copyacross';
 import { describeOfficeKeys, loadLicenses, OFFICE_KEYS_SCRIPT } from '../engine/licenses';
@@ -19,15 +24,11 @@ import { isElevated } from './system';
 import { psJson } from '../engine/programs';
 
 /**
- * Programs (Migrate): the report and choices on the old computer, and reinstall, settings restore and copy
- * across on the new one; learn mode; the licences list and Office keys; and the Undo Center's records.
- *
- * MERGE NOTE (agent/migrate-apps): main.ts calls registerPrograms once, and uses programItemsForSend,
- * programScanRow, withProgramRoots, isProgramItemId and programsArrivalNote where migration items are built
- * and received. When the shared "extra migration items" place exists, move those calls there.
+ * Programs (Migrate): the Programs section of the move report and the items behind it on the old computer (or
+ * old drive); reinstall, settings restore and copy across on the new one; learn mode; the licences list and
+ * Office keys; and the Undo Center's records. main.ts calls registerPrograms once; the move itself reaches
+ * programsReportSection and programsSupplier through src/main/movehooks.ts.
  */
-
-export const PROGRAMS_ITEM_ID = 'programs';
 
 interface Ctx {
   engine: Engine;
@@ -54,103 +55,136 @@ const reg = (): RegistryIO | null => (platform === 'win32' ? windowsRegistryIO :
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
 // ---------------------------------------------------------------------------------------------------------
-// State of the old computer's report
+// The old computer: the plan behind the Programs section of the move report
 // ---------------------------------------------------------------------------------------------------------
 
 let data: ProgramData | null = null;
-let inv: Inventory | null = null;
-let programs: Program[] = [];
-let units: CollectUnit[] = [];
-let lastIds = new Set<string>();
+/** This computer's programs, read for learn mode, copy checks and the report. */
+let hereRead: { at: number; inv: Inventory; programs: Program[] } | null = null;
+/** The plan behind the last Programs section for this computer: the slots the report's ticks refer to. */
+let livePlan: { plan: ProgramsPlan; at: number; stagedAt: number; items: ItemSpec[] } | null = null;
+/** Plans for old drives, by the profile's folder. */
+const oldPlans = new Map<string, { plan: ProgramsPlan | null; items: ItemSpec[] | null }>();
 const plans = new Map<string, CopyPlan>();
+let catalogRef: Catalog | null = null;
+let technicianRef: () => boolean = () => false;
 
 const loadData = (): ProgramData => (data = loadProgramData(defs(), files.userRules()));
 
-function readSelection(): ProgramSelection | null {
-  try {
-    const s = JSON.parse(fs.readFileSync(files.selection(), 'utf8'));
-    if (typeof s.tag === 'string' && /^[0-9a-f]{10}$/.test(s.tag) && Array.isArray(s.ticked) && ['win32', 'darwin', 'linux'].includes(s.target)) return s;
-  } catch {
-    /* none */
-  }
-  return null;
-}
-
-async function ensureReport(target: Platform, catalog: Catalog): Promise<void> {
-  const d = loadData();
-  inv = await readInventory({ definitionsDir: defs(), manager: catalog.manager, tempDir: app.getPath('temp') });
-  programs = classify(inv, d, { target });
-  const used = new Set(programs.flatMap((p) => p.rules));
-  units = planCollection(d.rules.filter((r) => used.has(r.id) || (r.detect[platform] as { builtin?: boolean } | undefined)?.builtin), env());
+async function readHere(fresh = false): Promise<{ inv: Inventory; programs: Program[] }> {
+  if (!fresh && hereRead && Date.now() - hereRead.at < 120000) return hereRead;
+  const inv = await readInventory({ definitionsDir: defs(), manager: catalogRef?.manager ?? null, tempDir: app.getPath('temp') });
+  hereRead = { at: Date.now(), inv, programs: classify(inv, loadData(), {}) };
+  return hereRead;
 }
 
 /** The plan for copying one program across, read from this computer (Windows). */
-async function planCopy(p: Program): Promise<CopyPlan> {
+async function planCopy(p: Program, inv: Inventory): Promise<CopyPlan> {
   const cached = plans.get(p.id);
   if (cached) return cached;
   if (platform !== 'win32' || !p.entry || !p.location) throw new Error(`${p.name} cannot be copied across from this computer.`);
   const { names, makers } = planNames(p.name, p.publisher);
-  const e = inv?.win?.entries.find((x) => x.key === p.entry!.key && x.hive === p.entry!.hive && x.wow === p.entry!.wow);
+  const e = inv.win?.entries.find((x) => x.key === p.entry!.key && x.hive === p.entry!.hive && x.wow === p.entry!.wow);
   const raw = await runPsJson<any>(COPY_PLAN_SCRIPT, { name: p.name, version: p.version, publisher: p.publisher, folder: p.location, key: p.entry.key, hive: p.entry.hive, wow: p.entry.wow, icon: e?.icon ?? '', names, makers, secretValue: SECRET_VALUE.source, secretKey: SECRET_KEY.source }, 600000);
   const plan = planFrom(raw);
   plans.set(p.id, plan);
   return plan;
 }
 
-// ---------------------------------------------------------------------------------------------------------
-// Hooks for main.ts (send and receive)
-// ---------------------------------------------------------------------------------------------------------
+const copyCheck = async (p: Program, inv: Inventory): Promise<CopyCheck> => {
+  const plan = await planCopy(p, inv);
+  return { plan, folderBytes: plan.folderBytes, folderFiles: plan.folderFiles, refusals: copyRefusals(plan), items: copyItems(plan) };
+};
 
-let catalogRef: Catalog | null = null;
-
-/** The items the Programs step chose, for Send and Back up to a drive. Empty when nothing was chosen. */
-export async function programItemsForSend(): Promise<ItemSpec[]> {
-  const sel = readSelection();
-  if (!sel || !sel.ticked.length || !catalogRef) return [];
-  if (!inv || !data) await ensureReport(sel.target, catalogRef);
-  const copies: { programId: string; name: string; planFile: string; items: { spec: ItemSpec; part: string }[] }[] = [];
-  fs.mkdirSync(files.plans(), { recursive: true });
-  for (const p of programs.filter((x) => x.verdict === 'copy' && sel.ticked.includes(`program:${x.id}`))) {
-    const plan = await planCopy(p);
-    if (copyRefusals(plan).length) continue;
-    const planFile = path.join(files.plans(), `${p.id.replace(/[^A-Za-z0-9.-]/g, '_')}.json`);
-    fs.writeFileSync(planFile, JSON.stringify(plan));
-    copies.push({ programId: p.id, name: p.name, planFile, items: copyItems(plan) });
-  }
-  const r = await programMigrationItems({ selection: sel, programs, data: data!, env: env(), inv: inv!, reg: reg(), stagingRoot: files.outgoing(), copies });
-  return r.items;
+/** Builds the plan for this computer: its programs, their settings and registry values, and copy checks in Technician mode. */
+async function buildLivePlan(): Promise<NonNullable<typeof livePlan>> {
+  plans.clear();
+  const h = await readHere(true);
+  const plan = await liveProgramsPlan({ definitionsDir: defs(), userRulesFile: files.userRules(), manager: catalogRef?.manager ?? null, tempDir: app.getPath('temp'), technician: technicianRef(), reg: reg(), readInventory: async () => h.inv, copyCheck });
+  livePlan = { plan, at: Date.now(), stagedAt: 0, items: [] };
+  return livePlan;
 }
 
-/** One line for the Send and backup lists, when the Programs step has chosen something. */
-export async function programScanRow(): Promise<ScannedItem | null> {
-  const sel = readSelection();
-  if (!sel || !sel.ticked.length) return null;
-  const items = await programItemsForSend().catch(() => []);
-  if (!items.length) return null;
-  const scanned = await scanItems(items);
-  const n = sel.ticked.filter((t) => t.startsWith('settings:')).length;
-  const r = sel.ticked.filter((t) => t.startsWith('program:')).length;
-  return { id: PROGRAMS_ITEM_ID, label: `Programs: ${r} to reinstall or copy, settings for ${n} (chosen in Programs)`, files: scanned.reduce((x, i) => x + i.files, 0), bytes: scanned.reduce((x, i) => x + i.bytes, 0) };
-}
-
-export const isProgramItemId = (id: string): boolean => id === PROGRAMS_ITEM_ID || PROGRAM_ITEM.test(id);
+// ---------------------------------------------------------------------------------------------------------
+// Plugged into the move (src/main/movehooks.ts)
+// ---------------------------------------------------------------------------------------------------------
 
 /**
- * The receiving roots with program items added: an id "prog-<move>-<n>" goes into MendKit's incoming folder
- * for that move. A Proxy, so the transfer code (migrate.ts, backup.ts) needs no change to accept them.
+ * The Programs section of the pre-move report. On the old computer it reads this computer; for Copy from an old
+ * drive it reads the old drive's registry files. A plan made moments ago (by the items below, for the same
+ * report) is used again, so the report's lines and the items that travel are the same slots.
  */
-export function withProgramRoots<T extends Record<string, string>>(base: T): T {
-  const incoming = files.incoming();
-  return new Proxy(base, { get: (t, k) => (typeof k === 'string' && !(k in t) ? programItemRoot(incoming, k) : (t as any)[k]) });
+export async function programsReportSection(ctx?: MoveContext): Promise<ReportSection | null> {
+  if (!catalogRef) return null;
+  if (ctx?.old) {
+    const plan = oldPlan(ctx.old, true);
+    if (!plan) return { id: 'programs', title: 'Programs', items: [{ id: 'old-not-windows', name: 'Programs', verdict: 'skip', selected: false, detail: `Programs on an old ${ctx.old.platform === 'darwin' ? 'Mac' : 'Linux'} drive are not listed one by one. Reinstall them from the app list above, and their settings come with the app settings.` }] };
+    return planReportSection(plan);
+  }
+  const p = livePlan && Date.now() - livePlan.at < 90000 ? livePlan : await buildLivePlan();
+  return planReportSection(p.plan);
 }
 
-/** A note for the migration results when program data arrived. */
-export function programsArrivalNote(): string | null {
-  const got = readIncoming(files.incoming());
-  if (!got) return null;
-  const m = got.manifest;
-  return `The programs list from ${m.computer}${m.settings.length ? `, with settings for ${m.settings.length} program${m.settings.length === 1 ? '' : 's'},` : ''} arrived. Open Migrate, Programs, to reinstall them and put their settings back.`;
+/** The old drive's plan for this profile, made once (and again for a new report). */
+function oldPlan(p: OldProfile, fresh = false): ProgramsPlan | null {
+  const had = oldPlans.get(p.home);
+  if (had && !fresh) return had.plan;
+  let plan: ProgramsPlan | null = null;
+  try {
+    plan = oldProgramsPlan(p, loadData(), { workDir: app.getPath('temp'), here: platform, technician: technicianRef(), manager: catalogRef?.manager ?? null });
+  } catch {
+    plan = null;
+  }
+  oldPlans.set(p.home, { plan, items: null });
+  return plan;
 }
+
+/** Every slot of the plan as a migration item; the move sends the ones whose report line is ticked. */
+function liveItems(): ItemSpec[] | Promise<ItemSpec[]> {
+  const fresh = livePlan && Date.now() - livePlan.stagedAt < 300000 && livePlan.items.length ? livePlan : null;
+  if (fresh) return fresh.items;
+  return (async () => {
+    const lp = livePlan ?? (await buildLivePlan());
+    lp.items = writeStaging(lp.plan, files.outgoing()).items;
+    lp.stagedAt = Date.now();
+    return lp.items;
+  })();
+}
+
+function oldDriveItems(p: OldProfile): ItemSpec[] {
+  const had = oldPlans.get(p.home);
+  if (had?.items) return had.items;
+  const plan = had ? had.plan : oldPlan(p);
+  if (!plan) return [];
+  const items = writeStaging(plan, path.join(files.outgoing(), 'old-drive')).items;
+  oldPlans.set(p.home, { plan, items });
+  return items;
+}
+
+/** Where each slot lands here: one folder per sending computer (a top-up or a move run again finds it), a new one per backup or old drive. */
+function slotRoots(ctx: MoveContext): Record<string, string> {
+  const f = ctx.from;
+  const name = ctx.role === 'receive' && f?.home ? `from-${crypto.createHash('sha1').update(`${f.platform ?? ''}|${f.home}|${f.user ?? ''}`).digest('hex').slice(0, 12)}` : `${ctx.role}-${stamp()}-${crypto.randomBytes(3).toString('hex')}`;
+  const dir = path.join(files.incoming(), name);
+  const out: Record<string, string> = {};
+  for (let n = 0; n < PROGRAM_SLOTS; n++) out[slotItem(n)] = path.join(dir, String(n));
+  return out;
+}
+
+export const programsSupplier: ItemSupplier = {
+  id: 'programs',
+  items: (ctx) => {
+    if (!catalogRef) return [];
+    if (ctx.old) return oldDriveItems(ctx.old);
+    if (ctx.role !== 'send' && ctx.role !== 'backup') return [];
+    return liveItems();
+  },
+  roots: (ctx) => (catalogRef ? slotRoots(ctx) : {}),
+  afterArrival: async () => {
+    const note = arrivalNote(readIncoming(files.incoming()));
+    return note ? [note] : [];
+  },
+};
 
 // ---------------------------------------------------------------------------------------------------------
 // Small helpers
@@ -221,6 +255,7 @@ async function endLearn(keepTrace: boolean): Promise<void> {
 export function registerPrograms(ctx: Ctx): void {
   const { engine, catalog } = ctx;
   catalogRef = catalog;
+  technicianRef = ctx.technician;
   setProgramsContext({ definitionsDir: defs(), userRulesFile: files.userRules(), manager: catalog.manager, tempDir: app.getPath('temp') });
   const techOnly = (what: string) => {
     if (!ctx.technician()) throw new Error(`${what} needs Technician mode.`);
@@ -234,54 +269,21 @@ export function registerPrograms(ctx: Ctx): void {
     if (learn) fs.rmSync(learn.dir, { recursive: true, force: true });
   });
 
-  // ----- The old computer: the report and the choices -----
-  ipcMain.handle('programs-report', async (_e, target: string) => {
-    const t = (['win32', 'darwin', 'linux'].includes(target) ? target : platform) as Platform;
-    await ensureReport(t, catalog);
-    const section = programsReportSection(programs, data!, { from: inv!.platform, target: t, technician: ctx.technician(), units });
-    lastIds = new Set(section.items.map((i) => i.id));
-    const sel = readSelection();
-    return {
-      section,
-      platform,
-      target: t,
-      computer: inv!.computer,
-      technician: ctx.technician(),
-      problems: data!.ruleProblems,
-      kinds: Object.fromEntries(programs.map((p) => [`program:${p.id}`, { kind: p.kind, license: p.license, copy: p.verdict === 'copy' }])),
-      ticked: sel && sel.target === t ? sel.ticked.filter((x) => lastIds.has(x)) : null,
-    };
-  });
-
-  ipcMain.handle('programs-choose', (_e, ticked: string[], target: string) => {
-    if (!lastIds.size) throw new Error('Check the programs first.');
-    const t = (['win32', 'darwin', 'linux'].includes(target) ? target : platform) as Platform;
-    const list = [...new Set((Array.isArray(ticked) ? ticked : []).map(String).filter((x) => lastIds.has(x)))];
-    const copyIds = programs.filter((p) => p.verdict === 'copy' && list.includes(`program:${p.id}`));
-    if (copyIds.length && !ctx.technician()) throw new Error('Copying a program across needs Technician mode.');
-    for (const p of copyIds) {
-      const plan = plans.get(p.id);
-      if (!plan) throw new Error(`Click "Check what it needs" for ${p.name} before choosing to copy it.`);
-      if (copyRefusals(plan).length) throw new Error(`${p.name} cannot be copied across: ${copyRefusals(plan)[0]}`);
-    }
-    const old = readSelection();
-    const sel: ProgramSelection = { tag: old && old.target === t ? old.tag : newTag(), target: t, ticked: list };
-    fs.writeFileSync(files.selection(), JSON.stringify(sel, null, 1));
-    return { reinstall: list.filter((x) => x.startsWith('program:')).length - copyIds.length, copy: copyIds.length, settings: list.filter((x) => x.startsWith('settings:')).length, data: list.filter((x) => x.startsWith('data:')).length };
-  });
-
-  ipcMain.handle('programs-forget-choices', () => {
-    fs.rmSync(files.selection(), { force: true });
-    fs.rmSync(files.outgoing(), { recursive: true, force: true });
-    return true;
+  // ----- The old computer: what copying a program across needs (Technician mode) -----
+  ipcMain.handle('programs-copy-list', async () => {
+    techOnly('Copying a program across');
+    if (platform !== 'win32') return [];
+    const h = await readHere(true);
+    return h.programs.filter((p) => p.verdict === 'copy').map((p) => ({ id: p.id, name: p.name, version: p.version, why: p.why }));
   });
 
   ipcMain.handle('programs-copy-plan', async (_e, id: string) => {
     techOnly('Copying a program across');
-    const p = programs.find((x) => `program:${x.id}` === String(id) || x.id === String(id));
+    const h = await readHere();
+    const p = h.programs.find((x) => x.id === String(id));
     if (!p) throw new Error('Check the programs again first.');
     plans.delete(p.id);
-    const plan = await planCopy(p);
+    const plan = await planCopy(p, h.inv);
     const refusals = copyRefusals(plan);
     return {
       refusals,
@@ -322,15 +324,14 @@ export function registerPrograms(ctx: Ctx): void {
     const d = loadData();
     const h = await here(fresh);
     const m = got.manifest;
-    const installs = installPlanHere(m, h, d, catalog.manager);
-    const restore = restorePlan(m, got.dir, h, env(), d.rules);
-    const copies = m.copies.map((c) => {
-      const planFile = path.join(got.dir, '0', c.plan);
-      const arrived = fs.existsSync(planFile) && c.items.every((it) => fs.existsSync(programItemRoot(files.incoming(), it.item)!));
-      const status = platform !== 'win32' ? 'This computer is not running Windows.' : !arrived ? 'Its files have not all arrived. Run the migration again to finish it.' : '';
+    const installs = installPlanHere(got, h, d, catalog.manager);
+    const restore = restorePlan(got, h, env(), d.rules);
+    const arrivedCopies = copiesHere(got);
+    const copies = arrivedCopies.map((c) => {
+      const status = platform !== 'win32' ? 'This computer is not running Windows.' : !c.complete ? 'Its program folder did not arrive. Tick it in the move report and move again.' : '';
       return { id: c.programId, name: c.name, ok: !status, status };
     });
-    return { got, m, installs, restore, copies };
+    return { got, m, installs, restore, copies, arrivedCopies };
   };
 
   ipcMain.handle('programs-incoming', async (_e, fresh?: boolean) => {
@@ -403,8 +404,8 @@ export function registerPrograms(ctx: Ctx): void {
     const e = env();
     const failedTests: { name: string; recordId: string }[] = [];
     const steps: ActionStep[] = [];
-    for (const c of m.copies.filter((x) => want.has(x.programId))) {
-      const plan = planFrom(JSON.parse(fs.readFileSync(path.join(s.got.dir, '0', c.plan), 'utf8')));
+    for (const c of s.arrivedCopies.filter((x) => want.has(x.programId) && x.complete)) {
+      const plan = planFrom(c.plan);
       const recordId = `copy-${stamp()}-${steps.length}`;
       steps.push({
         id: `copy-${steps.length}`,
@@ -414,7 +415,7 @@ export function registerPrograms(ctx: Ctx): void {
         problem: `${c.name} was not copied across.`,
         action: async (write) => {
           const map = homePathMap({ from: 'win32', to: 'win32', fromHome: plan.home || m.home, toHome: e.home, extra: fs.existsSync(path.win32.parse(plan.folder).root) ? [] : [{ from: plan.folder, to: path.win32.join(e.programFiles ?? 'C:\\Program Files', path.win32.basename(plan.folder)) }] });
-          const staged = c.items.map((it) => ({ part: it.part, dir: programItemRoot(files.incoming(), it.item)! }));
+          const staged = c.staged.filter((x) => fs.existsSync(x.dir));
           const r = await applyCopy({ plan, staged, env: e, map, reg: windowsRegistryIO, journal: files.journal(), recordId, runPs: runPsJson, write });
           if (r.tested && !r.ok) failedTests.push({ name: c.name, recordId });
           return { ok: r.ok, note: r.note };
@@ -466,12 +467,13 @@ export function registerPrograms(ctx: Ctx): void {
     techOnly('Learn mode');
     requireConfirmed(confirmed, 'Starting learn mode');
     if (learn) throw new Error('Learn mode is already recording. Click Stop first.');
-    const p = programs.find((x) => x.id === String(opts?.programId ?? ''));
+    const h = opts?.programId ? await readHere() : null;
+    const p = h?.programs.find((x) => x.id === String(opts?.programId ?? ''));
     let exe = String(opts?.exe ?? '');
     if (!exe && p) {
       if (platform === 'darwin' && p.location) exe = p.location;
       else if (platform === 'win32' && p.location) {
-        const e = inv?.win?.entries.find((x) => p.entry && x.key === p.entry.key);
+        const e = h?.inv.win?.entries.find((x) => p.entry && x.key === p.entry.key);
         const icon = String(e?.icon ?? '').replace(/^"|"$/g, '').replace(/,-?\d+$/, '');
         exe = /\.exe$/i.test(icon) && fs.existsSync(icon) ? icon : (fs.readdirSync(p.location).filter((f) => /\.exe$/i.test(f) && !/unins|setup|update|crash/i.test(f)).map((f) => path.join(p.location!, f))[0] ?? '');
       } else if (platform === 'linux' && p.install) exe = p.install.manager === 'flatpak' ? `flatpak:${p.install.pkg}` : p.install.pkg;
@@ -636,7 +638,7 @@ export function registerPrograms(ctx: Ctx): void {
     return true;
   });
 
-  ipcMain.handle('programs-installed-list', () => programs.filter((p) => p.verdict !== 'skip').map((p) => ({ id: p.id, name: p.name, location: p.location ?? '' })));
+  ipcMain.handle('programs-installed-list', async () => (await readHere()).programs.filter((p) => p.verdict !== 'skip').map((p) => ({ id: p.id, name: p.name, location: p.location ?? '' })));
 
   ipcMain.handle('learn-pick-exe', async () => {
     techOnly('Learn mode');

@@ -1,3 +1,4 @@
+import { rewritePaths } from './accounts';
 import { Platform } from './types';
 
 /**
@@ -5,9 +6,10 @@ import { Platform } from './types';
  * (C:\Users\Ann to C:\Users\ann.smith), a program moved to another drive gets its new folder, and between
  * systems the user folders map to their counterparts (Videos to Movies on a Mac).
  *
- * MERGE NOTE (agent/migrate-apps): agent/migrate-core has its own account matching and path rewriting. This
- * is a small local helper so Programs works on its own; when the branches merge, keep one of the two and point
- * the other's callers at it. The behaviour this one guarantees is pinned by src/scripts/programs-test.ts.
+ * Text on the same kind of system goes through Migrate's own rewritePaths (accounts.ts), pair by pair, so
+ * settings files are rewritten the same way whichever part of Migrate brought them. What it does not cover is
+ * here: between different systems (separators and the user folders' names), and single path values (registry
+ * strings, shortcut targets) with a program folder that moved. Pinned by src/scripts/programs-test.ts.
  */
 
 export interface PathPair {
@@ -97,6 +99,16 @@ export function rewritePath(p: string, m: PathMap): string {
  */
 export function rewriteText(text: string, m: PathMap): { text: string; count: number } {
   if (!m.pairs.length || !text) return { text, count: 0 };
+  if (m.from === m.to) {
+    let count = 0;
+    let out = text;
+    for (const pair of m.pairs) {
+      const r = rewritePaths(out, pair.from, pair.to, m.from);
+      out = r.text;
+      count += r.count;
+    }
+    return { text: out, count };
+  }
   const win = m.from === 'win32';
   const alts: { re: string; pair: PathPair; style: 'back' | 'fwd' | 'esc' }[] = [];
   for (const pair of m.pairs) {

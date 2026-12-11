@@ -9,7 +9,7 @@ import { CollectUnit, compatible, expandTemplate, FileLoc, linuxVariant, loadSet
 import { LicenseDef, loadLicenses, matchLicense } from './licenses';
 import { ItemSpec } from './migrate';
 import { ReportItem, ReportSection, SectionProvider, Verdict } from './premove';
-import { RegistryIO, RegKeyDump } from './registry';
+import { RegistryIO, RegKeyDump, windowsRegistryIO } from './registry';
 import { loadRemoteTools, RemoteToolDef } from './remote';
 import { Equivalent } from './switch';
 import { PackageManager, Platform } from './types';
@@ -599,82 +599,6 @@ export function classify(inv: Inventory, data: ProgramData, o: ClassifyOptions =
 // The report section
 // ---------------------------------------------------------------------------------------------------------
 
-export interface SectionOptions extends ClassifyOptions {
-  technician?: boolean;
-  /** Sizes of each rule location on this computer, when measured (planCollection). */
-  units?: CollectUnit[];
-}
-
-/**
- * The Programs section of the pre-move report: one item per program (id "program:<id>"), one per program whose
- * settings MendKit can move ("settings:<rule>"), and one per data or large location ("data:<rule>:<loc>").
- * Copy items are only ticked in Technician mode, and never by default.
- */
-export function programsReportSection(programs: Program[], data: ProgramData, o: SectionOptions & { from: Platform }): ReportSection {
-  const items: ReportItem[] = [];
-  const target = o.target ?? o.from;
-  for (const p of programs) {
-    items.push({
-      id: `program:${p.id}`,
-      name: p.version && !p.name.includes(p.version) ? `${p.name} ${p.version}` : p.name,
-      verdict: p.verdict,
-      detail: p.verdict === 'copy' && !o.technician ? `${p.why} Turn on Technician mode to copy it.` : p.why,
-      bytes: p.verdict === 'copy' ? p.sizeBytes : undefined,
-      selected: p.verdict === 'reinstall' && !p.replacement,
-      before: p.before,
-      after: p.after,
-      technical: [p.technical, p.install ? `${p.install.manager} ${p.install.pkg}${p.install.how === 'table' ? ' (matched by name)' : ''}${p.install.available ? `, offers ${p.install.available}` : ''}` : ''].filter(Boolean).join('; '),
-    });
-  }
-  const used = new Set(programs.flatMap((p) => p.rules));
-  for (const r of data.rules) {
-    if (!used.has(r.id) && !(r.detect[o.from] as { builtin?: boolean } | undefined)?.builtin) continue;
-    const units = (o.units ?? []).filter((u) => u.ruleId === r.id);
-    const settings = units.filter((u) => u.kind === 'settings' && !u.large);
-    const cross = target !== o.from;
-    const crossOk = (r.files ?? []).filter((l) => l.crossSystem).map((l) => l.id);
-    const movable = cross ? settings.filter((u) => crossOk.includes(u.locId)) : settings;
-    const regs = (r.registry ?? []).length && o.from === 'win32' && !cross;
-    if (o.units && !movable.length && !regs && !r.after && !r.note) continue;
-    const prog = programs.find((p) => p.rules.includes(r.id));
-    // Not measured on this computer (the units were not given): judge by the rule's own locations.
-    const declared = o.units ? [] : (r.files ?? []).filter((l) => locPaths(l, o.from).length && l.kind !== 'data' && !l.large && (!cross || l.crossSystem)).map((l) => l.label);
-    const what = [...new Set([...movable.map((u) => u.label.toLowerCase()), ...declared.map((l) => l.toLowerCase()), ...(regs ? (r.registry ?? []).map((g) => g.label.toLowerCase()) : [])])];
-    const nothing = !movable.length && !declared.length && !regs;
-    items.push({
-      id: `settings:${r.id}`,
-      name: `${r.name} settings`,
-      verdict: nothing ? 'skip' : 'move',
-      detail: nothing
-        ? cross && settings.length
-          ? `${r.name}'s settings only work on ${SYS[o.from]}, so they stay behind.`
-          : r.note ?? `Nothing to move for ${r.name}: ${r.after ?? 'its settings come from its account.'}`
-        : `Moves ${what.join(', ')}. They are restored once ${r.name} is installed on the new computer, onto ${r.compat.rule === 'same-major' ? 'the same main version' : r.compat.rule === 'any' ? 'any version' : 'the same or a newer version'}${prog?.version ? ` (here ${prog.version})` : ''}.${r.note ? ` ${r.note}` : ''}`,
-      bytes: movable.reduce((n, u) => n + u.bytes, 0) || undefined,
-      files: movable.reduce((n, u) => n + u.files, 0) || undefined,
-      selected: !nothing,
-      before: r.before,
-      after: r.after,
-      technical: [...movable.map((u) => u.path), ...(regs ? (r.registry ?? []).map((g) => g.key) : [])].join('; ') || undefined,
-    });
-    for (const u of units.filter((x) => x.kind === 'data' || x.large)) {
-      const loc = (r.files ?? []).find((l) => l.id === u.locId)!;
-      if (cross && !loc.crossSystem) continue;
-      items.push({
-        id: `data:${r.id}:${u.locId}:${u.parts.join('|')}`,
-        name: `${u.label}${u.parts.length ? ` (${u.parts.join(', ')})` : ''}`,
-        verdict: 'move',
-        detail: u.kind === 'data' ? `${u.label} for ${r.name}. Copied to the same place on the new computer; a file already there is never replaced.` : `${u.label}: large, so it is only moved when ticked.`,
-        bytes: u.bytes,
-        files: u.files,
-        selected: !u.optional && !u.large,
-        technical: u.path,
-      });
-    }
-  }
-  return { id: 'programs', title: 'Programs', items };
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Reading this computer
 // ---------------------------------------------------------------------------------------------------------
@@ -842,188 +766,464 @@ export function readInventory(c: ProgramsContext = context): Promise<Inventory> 
  * MERGE HOOK (agent/migrate-apps): the Programs section for the pre-move report. Section id "programs",
  * title "Programs". Reads this computer, so it runs on the old computer.
  */
-export const programsSection: SectionProvider = async () => {
-  const c = context;
-  const data = loadProgramData(c.definitionsDir, c.userRulesFile);
-  const inv = await readInventory(c);
-  const programs = classify(inv, data, { target: c.target, targetManager: c.targetManager });
-  const env = pathEnvFrom(inv.platform, inv.home || os.homedir(), process.env, inv.documents);
+export const programsSection: SectionProvider = async () => planReportSection(await liveProgramsPlan({ ...context, reg: process.platform === 'win32' ? windowsRegistryIO : null }));
+
+// ---------------------------------------------------------------------------------------------------------
+// What travels: one migration item per line of the Programs section
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * Program items are numbered slots, "prog-0" to "prog-599". The new computer names every item it has a place
+ * for before the old one says what it sends (migrate.ts, the welcome), so the names cannot depend on what is
+ * on the old computer. Each line of the Programs section that can be ticked is one slot with the same id: its
+ * tick decides whether it goes, and its file results come back to it (movecore.ts). Slot 0 is the list
+ * (programs.json): what each slot holds.
+ */
+export const PROGRAM_SLOTS = 600;
+export const SLOT_ITEM = /^prog-(\d{1,3})$/;
+export const slotItem = (n: number): string => `prog-${n}`;
+
+export type SlotKind = 'list' | 'install' | 'settings' | 'registry' | 'data' | 'copy';
+
+export interface RegGroup {
+  locId: string;
+  dumps: RegKeyDump[];
+  truncated: boolean;
+}
+
+export interface PlanSlot {
+  n: number;
+  kind: SlotKind;
+  /** The report line; its id is slotItem(n). */
+  row: ReportItem;
+  programId?: string;
+  ruleId?: string;
+  unit?: CollectUnit;
+  reg?: RegGroup & { label: string; key: string };
+  copy?: { part: string; spec: ItemSpec };
+}
+
+/** A copy-across check for one program, made by the caller (copyacross.ts) on the old computer. */
+export interface CopyCheck {
+  plan: unknown;
+  folderBytes: number;
+  folderFiles: number;
+  refusals: string[];
+  /** The program folder first, then its AppData and ProgramData folders. */
+  items: { spec: ItemSpec; part: string }[];
+}
+
+export interface ProgramsPlan {
+  made: string;
+  from: { computer: string; platform: Platform; home: string; user: string; oldDrive: boolean };
+  programs: Program[];
+  rules: SettingsRule[];
+  slots: PlanSlot[];
+  /** Lines without a tick box: programs done by hand, what stays behind, notes. */
+  notes: ReportItem[];
+  copies: { programId: string; name: string; plan: unknown; items: { slot: number; part: string }[] }[];
+}
+
+export interface PlanInput {
+  inv: Inventory;
+  data: ProgramData;
+  /** Where this computer's (or the old profile's) folders are; null when the settings files cannot be read here. */
+  env: PathEnv | null;
+  technician: boolean;
+  /** Registry settings per rule, read already (secrets left out). */
+  registry: Map<string, RegGroup[]>;
+  copies?: Map<string, CopyCheck>;
+  /** Copy from an old drive: the programs are judged for this computer. */
+  oldDrive?: boolean;
+  target?: Platform;
+  targetManager?: PackageManager | null;
+  /** The old account's home folder as the old computer knew it (old drive: C:\Users\<name>). */
+  fromHome?: string;
+  /** Why settings could not be read, for a note line. */
+  envNote?: string;
+}
+
+const SYS_NAME: Record<Platform, string> = { win32: 'Windows', darwin: 'a Mac', linux: 'Linux' };
+const compatWords = (r: SettingsRule) => (r.compat.rule === 'same-major' ? 'the same main version' : r.compat.rule === 'any' ? 'any version' : 'the same or a newer version');
+
+/** The Programs part of a move: every line of the report, and the slot each tickable line travels in. */
+export function buildProgramsPlan(o: PlanInput): ProgramsPlan {
+  const { inv, data } = o;
+  const from = inv.platform;
+  const programs = classify(inv, data, { target: o.target, targetManager: o.targetManager });
+  const slots: PlanSlot[] = [];
+  const notes: ReportItem[] = [];
+  const copies: ProgramsPlan['copies'] = [];
+  let next = 1;
+  const take = (k = 1): number[] | null => {
+    if (next + k > PROGRAM_SLOTS) return null;
+    const out = Array.from({ length: k }, (_, i) => next + i);
+    next += k;
+    return out;
+  };
+  const full = (id: string, name: string) => notes.push({ id: `full:${id}`, name, verdict: 'manual', selected: false, detail: 'There are too many program lines for one move. Move again for this one once the first move has finished.' });
+  slots.push({ n: 0, kind: 'list', row: { id: slotItem(0), name: 'The program list and these choices', verdict: 'move', selected: true, detail: 'Needed on the new computer for every program line below: what to install, and where each program\'s settings go.', files: 1 } });
+  const label = (p: Program) => (p.version && !p.name.includes(p.version) ? `${p.name} ${p.version}` : p.name);
+  // Moving to another kind of computer: what replaces a program there, when it does not exist there.
+  const hint = (p: Program): string => {
+    if (o.oldDrive) return '';
+    const app = p.app ? data.apps.find((a) => a.id === p.app) : undefined;
+    const bits: string[] = [];
+    for (const t of (['win32', 'darwin', 'linux'] as Platform[]).filter((x) => x !== from)) {
+      if (app && sourceOn(app, t, null)) continue;
+      const rep = replacementFor(p.name, from, t, data.equivalents);
+      if (rep) bits.push(`on ${SYS_NAME[t]}, ${rep.name}`);
+    }
+    return bits.length ? ` Moving to another kind of computer: ${bits.join('; ')} instead.` : '';
+  };
+  const tech = (p: Program) => [p.technical, p.install ? `${p.install.manager} ${p.install.pkg}${p.install.how === 'table' ? ' (matched by name)' : ''}${p.install.available ? `, offers ${p.install.available}` : ''}` : ''].filter(Boolean).join('; ');
+  const skipped: Program[] = [];
+  for (const p of programs) {
+    if (p.verdict === 'skip') {
+      skipped.push(p);
+      continue;
+    }
+    if (p.verdict === 'reinstall') {
+      const n = take();
+      if (!n) {
+        full(p.id, label(p));
+        continue;
+      }
+      slots.push({ n: n[0], kind: 'install', programId: p.id, row: { id: slotItem(n[0]), name: label(p), verdict: 'reinstall', selected: true, detail: `${p.why}${hint(p)}`, before: p.before, after: p.after, technical: tech(p), files: 1 } });
+      continue;
+    }
+    if (p.verdict === 'copy') {
+      const c = o.copies?.get(p.id);
+      const why = o.oldDrive
+        ? 'It has no installer source. Copying a program across needs the old computer running, so install it from its own installer or disc.'
+        : !o.technician
+          ? `${p.why} Copying it across needs Technician mode.`
+          : !c
+            ? `${p.why} MendKit could not check what copying it needs.`
+            : c.refusals.length
+              ? `It cannot be copied across: ${c.refusals[0]}`
+              : '';
+      if (why || !c) {
+        notes.push({ id: `program:${p.id}`, name: label(p), verdict: 'manual', selected: false, detail: why, before: p.before ?? 'Find its installer (or the disc) and its licence key if it has one.', after: p.after, technical: tech(p) });
+        continue;
+      }
+      const ns = take(c.items.length);
+      if (!ns) {
+        full(p.id, label(p));
+        continue;
+      }
+      copies.push({ programId: p.id, name: p.name, plan: c.plan, items: c.items.map((it, k) => ({ slot: ns[k], part: it.part })) });
+      c.items.forEach((it, k) =>
+        slots.push({
+          n: ns[k],
+          kind: 'copy',
+          programId: p.id,
+          copy: { part: it.part, spec: it.spec },
+          row: {
+            id: slotItem(ns[k]),
+            name: k === 0 ? `${label(p)} (copied across)` : `${p.name}: its folder ${it.spec.label.replace(/^.*?: /, '')}`,
+            verdict: 'copy',
+            selected: false,
+            detail: k === 0 ? `${p.why} Copied with its registry settings and shortcuts, started once on the new computer to check it works, and removed again in one click if it does not. Tick its folders below too.` : `Settings ${p.name} keeps for itself. Copied with it.`,
+            bytes: k === 0 ? c.folderBytes : undefined,
+            files: k === 0 ? c.folderFiles : undefined,
+            before: k === 0 ? p.before : undefined,
+            after: k === 0 ? p.after : undefined,
+            technical: it.spec.root,
+          },
+        }),
+      );
+      continue;
+    }
+    notes.push({ id: `program:${p.id}`, name: label(p), verdict: 'manual', selected: false, detail: `${p.why}${hint(p)}`, before: p.before, after: p.after, technical: tech(p) });
+  }
+
   const used = new Set(programs.flatMap((p) => p.rules));
-  const units = planCollection(data.rules.filter((r) => used.has(r.id) || (r.detect[inv.platform] as { builtin?: boolean } | undefined)?.builtin), env);
-  return programsReportSection(programs, data, { from: inv.platform, target: c.target, technician: c.technician, units });
-};
+  const rules = data.rules.filter((r) => used.has(r.id) || (r.detect[from] as { builtin?: boolean } | undefined)?.builtin);
+  const units = o.env ? planCollection(rules, o.env) : [];
+  for (const r of [...rules].sort((a, b) => a.name.localeCompare(b.name))) {
+    const prog = programs.find((p) => p.rules.includes(r.id));
+    const mine = units.filter((u) => u.ruleId === r.id);
+    const settings = mine.filter((u) => u.kind === 'settings' && !u.large);
+    const regs = from === 'win32' ? (o.registry.get(r.id) ?? []) : [];
+    const lines = settings.length + regs.length;
+    const back = `Put back once ${r.name} is installed on the new computer, onto ${compatWords(r)}${prog?.version ? ` (here ${prog.version})` : ''}.`;
+    for (const u of settings) {
+      const n = take();
+      if (!n) {
+        full(`${r.id}:${u.locId}`, `${r.name}: ${u.label}`);
+        continue;
+      }
+      const loc = (r.files ?? []).find((l) => l.id === u.locId);
+      const where = loc?.crossSystem ? '' : ` Only for ${from === 'win32' ? 'Windows' : from === 'darwin' ? 'a Mac' : 'Linux'}.`;
+      slots.push({ n: n[0], kind: 'settings', ruleId: r.id, unit: u, row: { id: slotItem(n[0]), name: lines === 1 ? `${r.name} settings` : `${r.name}: ${u.label}${u.parts.length ? ` (${u.parts.join(', ')})` : ''}`, verdict: 'move', selected: true, detail: `${lines === 1 ? `${u.label}. ` : ''}${back}${where}${r.note ? ` ${r.note}` : ''}`, bytes: u.bytes, files: u.files, before: r.before, after: r.after, technical: u.path } });
+    }
+    for (const g of regs) {
+      const def = (r.registry ?? []).find((x) => x.id === g.locId);
+      if (!def) continue;
+      const n = take();
+      if (!n) {
+        full(`${r.id}:${g.locId}`, `${r.name}: ${def.label}`);
+        continue;
+      }
+      const values = g.dumps.reduce((x, d) => x + d.values.length, 0);
+      slots.push({ n: n[0], kind: 'registry', ruleId: r.id, reg: { ...g, label: def.label, key: def.key }, row: { id: slotItem(n[0]), name: lines === 1 ? `${r.name} settings` : `${r.name}: ${def.label}`, verdict: 'move', selected: true, detail: `${def.label}: ${values.toLocaleString()} registry value${values === 1 ? '' : 's'}${g.truncated ? ' (the first 20,000)' : ''}. ${back} Only for Windows.${r.note && !settings.length ? ` ${r.note}` : ''}`, bytes: Buffer.byteLength(JSON.stringify(g.dumps)), files: 1, before: r.before, after: r.after, technical: def.key } });
+    }
+    const dataUnits = mine.filter((x) => x.kind === 'data' || x.large);
+    for (const u of dataUnits) {
+      const n = take();
+      if (!n) {
+        full(`${r.id}:${u.locId}:${u.parts.join('|')}`, u.label);
+        continue;
+      }
+      slots.push({ n: n[0], kind: 'data', ruleId: r.id, unit: u, row: { id: slotItem(n[0]), name: `${u.label}${u.parts.length ? ` (${u.parts.join(', ')})` : ''}`, verdict: 'move', selected: !u.optional && !u.large, detail: u.kind === 'data' ? `${u.label} for ${r.name}. Copied to the same place on the new computer; a file already there is never replaced.` : `${u.label}: large, so it only moves when ticked.`, bytes: u.bytes, files: u.files, technical: u.path } });
+    }
+    // A rule that only carries a note (the settings come with another part of Migrate, or with the account).
+    if (!(r.files ?? []).length && !(r.registry ?? []).length && (r.note || r.after) && (prog || (r.detect[from] as { builtin?: boolean } | undefined)?.builtin)) notes.push({ id: `rule:${r.id}`, name: `${r.name} settings`, verdict: 'skip', selected: false, detail: r.note ?? r.after ?? '', after: r.after });
+  }
+  if (o.envNote) notes.push({ id: 'settings-note', name: 'Program settings', verdict: 'skip', selected: false, detail: o.envNote });
+  if (skipped.length) notes.push({ id: 'left-behind', name: `Left behind: ${skipped.length} runtime${skipped.length === 1 ? '' : 's'}, updaters and parts of the system`, verdict: 'skip', selected: false, detail: 'Each program\'s own installer puts back what it needs, and the new computer has its own system.', technical: skipped.map((p) => `${label(p)}: ${p.why}`).join('\n') });
+  return { made: new Date().toISOString(), from: { computer: inv.computer, platform: from, home: o.fromHome ?? inv.home, user: inv.user, oldDrive: !!o.oldDrive }, programs, rules, slots, notes, copies };
+}
 
-// ---------------------------------------------------------------------------------------------------------
-// What travels: the manifest and the extra migration items
-// ---------------------------------------------------------------------------------------------------------
+/** The Programs section of the pre-move report: the list, the programs, their settings and data, then the notes. */
+export function planReportSection(plan: ProgramsPlan): ReportSection {
+  const programRows = [...plan.slots.filter((s) => s.kind === 'install' || s.kind === 'copy').map((s) => s.row), ...plan.notes.filter((n) => n.id.startsWith('program:') || n.id.startsWith('full:'))];
+  const order = new Map(plan.programs.map((p, i) => [p.id, i]));
+  const rank = (row: ReportItem) => {
+    const s = plan.slots.find((x) => x.row === row);
+    const id = s?.programId ?? (row.id.startsWith('program:') ? row.id.slice(8) : '');
+    return (order.get(id) ?? 1e6) + (s?.copy && s.copy.part !== 'program' ? 0.5 : 0);
+  };
+  programRows.sort((a, b) => rank(a) - rank(b));
+  const settingsRows = plan.slots.filter((s) => s.kind === 'settings' || s.kind === 'registry' || s.kind === 'data').map((s) => s.row);
+  const rest = plan.notes.filter((n) => !n.id.startsWith('program:') && !n.id.startsWith('full:'));
+  return { id: 'programs', title: 'Programs', items: [plan.slots[0].row, ...programRows, ...settingsRows, ...rest] };
+}
 
-/** What the old computer sends about its programs, saved as programs.json in the first program item. */
+/** What the old computer sends about its programs: programs.json, in slot 0. */
 export interface ProgramsManifest {
-  format: 1;
-  tag: string;
+  format: 2;
   computer: string;
   platform: Platform;
   made: string;
+  /** The old account's home folder, for paths inside settings files. */
   home: string;
   user: string;
-  /** Programs to reinstall (ticked) and the ones to note (manual), as the old computer judged them. */
-  programs: { id: string; name: string; version: string; verdict: Verdict; app?: string; install?: InstallSource; before?: string; after?: string; why: string; license?: string; ticked: boolean }[];
+  oldDrive?: boolean;
+  /** Programs to reinstall (each with its slot) and the ones to do by hand, as the old computer judged them. */
+  programs: { slot?: number; id: string; name: string; version: string; verdict: Verdict; app?: string; install?: InstallSource; before?: string; after?: string; why: string; license?: string }[];
   settings: {
     ruleId: string;
     name: string;
     version: string;
     /** The rule as the old computer had it, for rules this computer may not have (the technician's own). */
     rule: SettingsRule;
-    units: { item: string; locId: string; label: string; kind: 'settings' | 'data'; template: string; parts: string[]; isFile: boolean; file?: string; crossSystem: boolean }[];
-    registry: { locId: string; file: string; keys: number; values: number; truncated: boolean }[];
+    units: { slot: number; locId: string; label: string; kind: 'settings' | 'data'; template: string; parts: string[]; isFile: boolean; file?: string; crossSystem: boolean }[];
+    registry: { slot: number; locId: string; keys: number; values: number; truncated: boolean }[];
   }[];
-  /** Programs copied across (Technician mode, Windows): their plans, saved beside the manifest. */
-  copies: { programId: string; name: string; plan: string; items: { item: string; part: string }[] }[];
+  /** Programs copied across (Technician mode, Windows): their plans and slots. */
+  copies: { programId: string; name: string; plan: unknown; items: { slot: number; part: string }[] }[];
 }
 
-/** What the technician ticked in the Programs step. */
-export interface ProgramSelection {
-  /** A random tag for this move, kept so a migration run again resumes into the same folders. */
-  tag: string;
-  target: Platform;
-  /** Report item ids that are ticked. */
-  ticked: string[];
-}
-
-export const newTag = (): string => crypto.randomBytes(5).toString('hex');
-export const PROGRAM_ITEM = /^prog-([0-9a-f]{10})-(\d{1,4})$/;
-export const programItemId = (tag: string, n: number): string => `prog-${tag}-${n}`;
-
-/**
- * Where an arriving program item goes on the new computer: under the incoming folder, one subfolder per move
- * (tag) and item. Any other id is not a program item.
- */
-export function programItemRoot(incoming: string, id: string): string | undefined {
-  const m = PROGRAM_ITEM.exec(id);
-  return m ? path.join(incoming, m[1], m[2]) : undefined;
-}
-
-/**
- * MERGE HOOK (agent/migrate-apps): the extra migration items for program settings. Given the report's ticks,
- * returns ItemSpec entries for the network link, the drive backup and the old-drive import, with the
- * registry data and the manifest written into MendKit's own staging folder (item 0). Nothing on the old
- * computer is changed: settings files are read where they are, and only files that need cleaning (FileZilla's
- * saved passwords) are copied, cleaned, into the staging folder.
- */
-export async function programMigrationItems(o: {
-  selection: ProgramSelection;
-  programs: Program[];
-  data: ProgramData;
-  env: PathEnv;
-  inv: Inventory;
-  reg: RegistryIO | null;
-  stagingRoot: string;
-  /** Extra items and plans for programs copied across (from copyacross.ts), already numbered. */
-  copies?: { programId: string; name: string; planFile: string; items: { spec: ItemSpec; part: string }[] }[];
-}): Promise<{ items: ItemSpec[]; manifest: ProgramsManifest; staging: string }> {
-  const { selection: sel, data, env } = o;
-  const ticked = new Set(sel.ticked);
-  const staging = path.join(o.stagingRoot, sel.tag, '0');
-  fs.rmSync(path.join(o.stagingRoot, sel.tag), { recursive: true, force: true });
-  fs.mkdirSync(staging, { recursive: true });
-  const cross = sel.target !== o.inv.platform;
-  const items: ItemSpec[] = [];
-  let n = 0;
-  const manifest: ProgramsManifest = {
-    format: 1,
-    tag: sel.tag,
-    computer: o.inv.computer,
-    platform: o.inv.platform,
-    made: new Date().toISOString(),
-    home: o.inv.home,
-    user: o.inv.user,
-    programs: o.programs.filter((p) => p.verdict === 'reinstall' || p.verdict === 'manual').map((p) => ({ id: p.id, name: p.name, version: p.version, verdict: p.verdict, app: p.app, install: p.install, before: p.before, after: p.after, why: p.why, license: p.license, ticked: ticked.has(`program:${p.id}`) })),
-    settings: [],
-    copies: [],
+/** Copies a folder into staging, leaving out what the unit leaves out and cleaning the files that need it. */
+function stageUnit(u: CollectUnit, dest: string, win: boolean): boolean {
+  const limit = 200 * 1024 * 1024;
+  let total = 0;
+  const skip = new Set(u.exclude.map((x) => (win ? x.toLowerCase() : x)));
+  const cleanerFor = (name: string) => (u.sanitize && u.sanitize.files.some((g) => matchName(g, name, win)) ? u.sanitize.name : null);
+  const copyOne = (src: string, to: string) => {
+    const c = cleanerFor(path.basename(src));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    if (c) sanitizeCopy(src, to, c);
+    else fs.copyFileSync(src, to, fs.constants.COPYFILE_EXCL);
   };
-  const rules = data.rules.filter((r) => ticked.has(`settings:${r.id}`) || [...ticked].some((t) => t.startsWith(`data:${r.id}:`)));
-  const units = planCollection(rules, env);
-  for (const r of rules) {
-    const prog = o.programs.find((p) => p.rules.includes(r.id));
-    const entry: ProgramsManifest['settings'][number] = { ruleId: r.id, name: r.name, version: prog?.version ?? '', rule: r, units: [], registry: [] };
-    for (const u of units.filter((x) => x.ruleId === r.id)) {
-      const loc = (r.files ?? []).find((l) => l.id === u.locId) as FileLoc;
-      const isData = u.kind === 'data' || u.large;
-      const want = isData ? ticked.has(`data:${r.id}:${u.locId}:${u.parts.join('|')}`) : ticked.has(`settings:${r.id}`);
-      if (!want || (cross && !loc.crossSystem)) continue;
-      const id = programItemId(sel.tag, ++n);
-      const win = o.inv.platform === 'win32';
-      const needsCleaning = (f: string) => !!u.sanitize && u.sanitize.files.some((g) => matchName(g, f, win));
-      const add = (spec: ItemSpec, isFile: boolean, file?: string) => {
-        items.push(spec);
-        entry.units.push({ item: spec.id, locId: u.locId, label: u.label, kind: u.kind, template: u.template, parts: u.parts, isFile, file, crossSystem: !!loc.crossSystem });
-      };
+  if (u.isFile) {
+    copyOne(u.path, path.join(dest, path.basename(u.path)));
+    return true;
+  }
+  const walk = (dir: string, rel: string, top: boolean): void => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (skip.has(win ? e.name.toLowerCase() : e.name) || SECRET_FILE.test(e.name) || e.isSymbolicLink()) continue;
+      if (top && u.only && !u.only.some((n) => (win ? n.toLowerCase() === e.name.toLowerCase() : n === e.name))) continue;
+      const src = path.join(dir, e.name);
+      if (e.isDirectory()) walk(src, path.join(rel, e.name), false);
+      else if (e.isFile()) {
+        total += fs.statSync(src).size;
+        if (total > limit) throw new Error('too large to clean');
+        copyOne(src, path.join(dest, rel, e.name));
+      }
+    }
+  };
+  walk(u.path, '', true);
+  return true;
+}
+
+/**
+ * Writes MendKit's own staging folder for a plan and returns one ItemSpec per slot: slot 0 the list; programs
+ * to install a small file each; registry settings as JSON; settings files read where they are, except files
+ * that need cleaning (saved passwords), whose folder is copied, cleaned, into staging. Nothing on the old
+ * computer (or old drive) is changed.
+ */
+export function writeStaging(plan: ProgramsPlan, staging: string): { items: ItemSpec[]; manifest: ProgramsManifest; problems: string[] } {
+  fs.rmSync(staging, { recursive: true, force: true });
+  const dir = (n: number) => path.join(staging, String(n));
+  fs.mkdirSync(dir(0), { recursive: true });
+  const win = plan.from.platform === 'win32';
+  const problems: string[] = [];
+  const items: ItemSpec[] = [{ id: slotItem(0), label: 'Programs: the list', root: dir(0) }];
+  const slotOf = new Map(plan.slots.filter((s) => s.kind === 'install').map((s) => [s.programId!, s.n]));
+  const manifest: ProgramsManifest = {
+    format: 2,
+    computer: plan.from.computer,
+    platform: plan.from.platform,
+    made: new Date().toISOString(),
+    home: plan.from.home,
+    user: plan.from.user,
+    ...(plan.from.oldDrive ? { oldDrive: true } : {}),
+    programs: plan.programs.filter((p) => p.verdict === 'reinstall' || p.verdict === 'manual' || p.verdict === 'copy').map((p) => ({ ...(slotOf.has(p.id) ? { slot: slotOf.get(p.id) } : {}), id: p.id, name: p.name, version: p.version, verdict: p.verdict === 'copy' ? 'manual' : p.verdict, app: p.app, install: p.install, before: p.before, after: p.after, why: p.why, license: p.license })),
+    settings: [],
+    copies: plan.copies,
+  };
+  const entryFor = (ruleId: string) => {
+    let e = manifest.settings.find((x) => x.ruleId === ruleId);
+    if (!e) {
+      const r = plan.rules.find((x) => x.id === ruleId)!;
+      e = { ruleId, name: r.name, version: plan.programs.find((p) => p.rules.includes(ruleId))?.version ?? '', rule: r, units: [], registry: [] };
+      manifest.settings.push(e);
+    }
+    return e;
+  };
+  for (const s of plan.slots) {
+    const id = slotItem(s.n);
+    if (s.kind === 'install') {
+      fs.mkdirSync(dir(s.n), { recursive: true });
+      fs.writeFileSync(path.join(dir(s.n), 'program.json'), JSON.stringify({ id: s.programId, name: s.row.name }));
+      items.push({ id, label: `Programs: ${s.row.name}`, root: dir(s.n) });
+    } else if (s.kind === 'registry' && s.reg) {
+      fs.mkdirSync(dir(s.n), { recursive: true });
+      fs.writeFileSync(path.join(dir(s.n), 'registry.json'), JSON.stringify(s.reg.dumps));
+      entryFor(s.ruleId!).registry.push({ slot: s.n, locId: s.reg.locId, keys: s.reg.dumps.length, values: s.reg.dumps.reduce((x, d) => x + d.values.length, 0), truncated: s.reg.truncated });
+      items.push({ id, label: s.row.name, root: dir(s.n) });
+    } else if ((s.kind === 'settings' || s.kind === 'data') && s.unit) {
+      const u = s.unit;
+      const r = plan.rules.find((x) => x.id === s.ruleId)!;
+      const loc = (r.files ?? []).find((l) => l.id === u.locId);
+      const file = u.isFile ? path.basename(u.path) : undefined;
       if (u.sanitize) {
-        // Files that need cleaning (saved passwords) are copied, cleaned, into staging and sent from there; the
-        // rest are read where they are. Both arrive into the same place on the new computer.
-        const dir = path.join(staging, `clean-${n}`);
-        const names = u.isFile ? [path.basename(u.path)] : fs.readdirSync(u.path).filter((f) => !u.exclude.includes(f) && !SECRET_FILE.test(f) && fs.statSync(path.join(u.path, f)).isFile());
-        for (const f of names.filter(needsCleaning)) sanitizeCopy(u.isFile ? u.path : path.join(u.path, f), path.join(dir, f), u.sanitize.name);
-        if (u.isFile) {
-          if (fs.existsSync(path.join(dir, names[0]))) add({ id, label: `${r.name}: ${u.label} (cleaned)`, root: dir, only: [names[0]] }, true, names[0]);
+        try {
+          stageUnit(u, dir(s.n), win);
+        } catch (err) {
+          problems.push(`${s.row.name}: not sent, because its files could not be cleaned of saved passwords (${(err as Error).message}).`);
           continue;
         }
-        add({ id, label: `${r.name}: ${u.label}`, root: u.path, exclude: [...u.exclude, ...fs.readdirSync(u.path).filter(needsCleaning)], only: u.only }, false);
-        if (fs.existsSync(dir)) add({ id: programItemId(sel.tag, ++n), label: `${r.name}: ${u.label} (cleaned)`, root: dir }, false);
-        continue;
-      }
-      if (u.isFile) add({ id, label: `${r.name}: ${u.label}`, root: path.dirname(u.path), only: [path.basename(u.path)] }, true, path.basename(u.path));
-      else add({ id, label: `${r.name}: ${u.label}`, root: u.path, exclude: u.exclude, only: u.only }, false);
-    }
-    if (o.inv.platform === 'win32' && !cross && o.reg && ticked.has(`settings:${r.id}`) && r.registry?.length) {
-      for (const g of await readRuleRegistry(r, o.reg)) {
-        const file = `registry-${r.id}-${g.locId}.json`;
-        fs.writeFileSync(path.join(staging, file), JSON.stringify(g.dumps));
-        entry.registry.push({ locId: g.locId, file, keys: g.dumps.length, values: g.dumps.reduce((x, d) => x + d.values.length, 0), truncated: g.truncated });
-      }
-    }
-    if (entry.units.length || entry.registry.length) manifest.settings.push(entry);
+        items.push({ id, label: `${s.row.name} (cleaned)`, root: dir(s.n), ...(file ? { only: [file] } : {}) });
+      } else if (u.isFile) items.push({ id, label: s.row.name, root: path.dirname(u.path), only: [file!] });
+      else items.push({ id, label: s.row.name, root: u.path, exclude: u.exclude, ...(u.only ? { only: u.only } : {}) });
+      entryFor(s.ruleId!).units.push({ slot: s.n, locId: u.locId, label: u.label, kind: u.kind === 'data' ? 'data' : 'settings', template: u.template, parts: u.parts, isFile: u.isFile, ...(file ? { file } : {}), crossSystem: !!loc?.crossSystem });
+    } else if (s.kind === 'copy' && s.copy) items.push({ ...s.copy.spec, id });
   }
-  for (const c of o.copies ?? []) {
-    const planName = `copy-${manifest.copies.length + 1}.json`;
-    fs.copyFileSync(c.planFile, path.join(staging, planName));
-    const its: { item: string; part: string }[] = [];
-    for (const it of c.items) {
-      const id = programItemId(sel.tag, ++n);
-      items.push({ ...it.spec, id });
-      its.push({ item: id, part: it.part });
+  fs.writeFileSync(path.join(dir(0), 'programs.json'), JSON.stringify(manifest, null, 1));
+  return { items, manifest, problems };
+}
+
+/** Reads this computer's programs and settings into a plan (the old computer, before a send or backup). */
+export async function liveProgramsPlan(c: ProgramsContext & { reg: RegistryIO | null; copyCheck?: (p: Program, inv: Inventory) => Promise<CopyCheck | null> }): Promise<ProgramsPlan> {
+  const data = loadProgramData(c.definitionsDir, c.userRulesFile);
+  const inv = await readInventory(c);
+  const env = pathEnvFrom(inv.platform, inv.home || os.homedir(), process.env, inv.documents);
+  const programs = classify(inv, data, {});
+  const used = new Set(programs.flatMap((p) => p.rules));
+  const registry = new Map<string, RegGroup[]>();
+  if (inv.platform === 'win32' && c.reg) {
+    for (const r of data.rules.filter((x) => (used.has(x.id) || (x.detect.win32 as { builtin?: boolean } | undefined)?.builtin) && x.registry?.length)) {
+      const groups = await readRuleRegistry(r, c.reg).catch(() => []);
+      if (groups.length) registry.set(r.id, groups);
     }
-    manifest.copies.push({ programId: c.programId, name: c.name, plan: planName, items: its });
   }
-  if (n > 9999) throw new Error('Too many program items for one move. Untick some settings and try again.');
-  fs.writeFileSync(path.join(staging, 'programs.json'), JSON.stringify(manifest, null, 1));
-  items.unshift({ id: programItemId(sel.tag, 0), label: 'Programs: the list, and registry settings', root: staging });
-  return { items, manifest, staging };
+  const copies = new Map<string, CopyCheck>();
+  if (c.technician && c.copyCheck) {
+    for (const p of programs.filter((x) => x.verdict === 'copy')) {
+      const check = await c.copyCheck(p, inv).catch(() => null);
+      if (check) copies.set(p.id, check);
+    }
+  }
+  return buildProgramsPlan({ inv, data, env, technician: !!c.technician, registry, copies });
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // On the new computer
 // ---------------------------------------------------------------------------------------------------------
 
-/** The newest complete manifest that arrived, with the folder its items are in. */
-export function readIncoming(incoming: string): { manifest: ProgramsManifest; dir: string } | null {
-  let best: { manifest: ProgramsManifest; dir: string } | null = null;
-  let tags: string[] = [];
+const MIGRATED = /^(.*) \(migrated(?: \d+)?\)(\.[^.\\/]*)?$/;
+
+/** The newest copy of a file that arrived more than once (a move run again saves a changed file beside the old one). */
+function newestVariant(dir: string, name: string): string | null {
+  let best: { p: string; t: number } | null = null;
+  let list: string[] = [];
   try {
-    tags = fs.readdirSync(incoming).filter((t) => /^[0-9a-f]{10}$/.test(t));
+    list = fs.readdirSync(dir);
   } catch {
     return null;
   }
-  for (const t of tags) {
+  const ext = path.extname(name);
+  const stem = name.slice(0, name.length - ext.length);
+  for (const f of list) {
+    const m = MIGRATED.exec(f);
+    if (f !== name && !(m && m[1] === stem && (m[2] ?? '') === ext)) continue;
     try {
-      const m = JSON.parse(fs.readFileSync(path.join(incoming, t, '0', 'programs.json'), 'utf8')) as ProgramsManifest;
-      if (m.format !== 1 || m.tag !== t || !Array.isArray(m.programs)) continue;
+      const t = fs.statSync(path.join(dir, f)).mtimeMs;
+      if (!best || t > best.t) best = { p: path.join(dir, f), t };
+    } catch {
+      /* gone */
+    }
+  }
+  return best?.p ?? null;
+}
+
+export interface Incoming {
+  manifest: ProgramsManifest;
+  dir: string;
+  /** Did anything arrive for this slot? */
+  arrived: (slot: number) => boolean;
+  /** Where a slot's files are. */
+  slotDir: (slot: number) => string;
+  /** A staged file of a slot (program.json, registry.json), the newest copy if it arrived more than once. */
+  slotFile: (slot: number, name: string) => string | null;
+}
+
+/** The newest program list that arrived (from any move into this computer), with its folder. */
+export function readIncoming(incoming: string): Incoming | null {
+  let best: { manifest: ProgramsManifest; dir: string } | null = null;
+  let sessions: string[] = [];
+  try {
+    sessions = fs.readdirSync(incoming).filter((t) => /^[A-Za-z0-9-]{4,64}$/.test(t));
+  } catch {
+    return null;
+  }
+  for (const t of sessions) {
+    const f = newestVariant(path.join(incoming, t, '0'), 'programs.json');
+    if (!f) continue;
+    try {
+      const m = JSON.parse(fs.readFileSync(f, 'utf8')) as ProgramsManifest;
+      if (m.format !== 2 || !Array.isArray(m.programs) || !Array.isArray(m.settings) || !Array.isArray(m.copies) || !['win32', 'darwin', 'linux'].includes(m.platform)) continue;
       if (!best || m.made > best.manifest.made) best = { manifest: m, dir: path.join(incoming, t) };
     } catch {
       /* not complete yet */
     }
   }
-  return best;
+  if (!best) return null;
+  const root = best.dir;
+  const slotDir = (n: number) => path.join(root, String(Math.trunc(n)));
+  const arrived = (n: number) => {
+    if (!Number.isInteger(n) || n < 0 || n >= PROGRAM_SLOTS) return false;
+    try {
+      return fs.readdirSync(slotDir(n)).length > 0;
+    } catch {
+      return false;
+    }
+  };
+  return { ...best, arrived, slotDir, slotFile: (n, name) => (arrived(n) ? newestVariant(slotDir(n), name) : null) };
 }
 
 /** Is this rule's program installed on this computer, and which version? (Linux: which kind of install.) */
@@ -1076,11 +1276,12 @@ export interface RestorePlanItem {
 }
 
 /**
- * What can be restored here, rule by rule: the program must be installed and its version must take the
- * settings; every target must be a place settings may go (inside the home folder or ProgramData). Registry
- * values only go to Windows from Windows.
+ * What can be restored here, rule by rule, from what arrived: the program must be installed and its version
+ * must take the settings; every target must be a place settings may go (inside the home folder or
+ * ProgramData). Registry values only go to Windows from Windows.
  */
-export function restorePlan(m: ProgramsManifest, dir: string, here: Inventory, env: PathEnv, local: SettingsRule[]): RestorePlanItem[] {
+export function restorePlan(inc: Incoming, here: Inventory, env: PathEnv, local: SettingsRule[]): RestorePlanItem[] {
+  const m = inc.manifest;
   const out: RestorePlanItem[] = [];
   for (const s of m.settings) {
     const r = local.find((x) => x.id === s.ruleId) ?? s.rule;
@@ -1088,6 +1289,7 @@ export function restorePlan(m: ProgramsManifest, dir: string, here: Inventory, e
     const units: RestoreUnit[] = [];
     let noPlace = '';
     for (const u of s.units) {
+      if (!inc.arrived(u.slot)) continue;
       const loc = (r.files ?? []).find((l) => l.id === u.locId);
       if (!loc) continue;
       if (m.platform !== here.platform && !u.crossSystem) continue;
@@ -1100,28 +1302,31 @@ export function restorePlan(m: ProgramsManifest, dir: string, here: Inventory, e
         noPlace = `${u.label} has no place on this computer.`;
         continue;
       }
-      const m2 = PROGRAM_ITEM.exec(u.item);
-      if (!m2 || m2[1] !== m.tag || (u.isFile && (!u.file || /[\\/]/.test(u.file)))) continue;
-      const itemDir = path.join(dir, m2[2]);
-      units.push({ label: u.label, kind: u.kind, from: u.isFile ? path.join(itemDir, u.file!) : itemDir, isFile: u.isFile, to, rewrite: loc.rewrite });
+      if (u.isFile && (!u.file || /[\\/]/.test(u.file))) continue;
+      const from = u.isFile ? inc.slotFile(u.slot, u.file!) : inc.slotDir(u.slot);
+      if (!from) continue;
+      units.push({ label: u.label, kind: u.kind, from, isFile: u.isFile, to, rewrite: loc.rewrite });
     }
     const registry: RestorePlanItem['registry'] = [];
     if (here.platform === 'win32' && m.platform === 'win32') {
       for (const g of s.registry) {
+        const f = inc.slotFile(g.slot, 'registry.json');
+        if (!f) continue;
         try {
-          const dumps = JSON.parse(fs.readFileSync(path.join(dir, '0', g.file), 'utf8')) as RegKeyDump[];
+          const dumps = JSON.parse(fs.readFileSync(f, 'utf8')) as RegKeyDump[];
           const top = (r.registry ?? []).find((x) => x.id === g.locId)?.key;
           // Only keys under the rule's own key, under HKCU\Software or HKLM\SOFTWARE, and never a value that looks secret.
-          for (const d of dumps) if (top && (d.key.toLowerCase() === top.toLowerCase() || d.key.toLowerCase().startsWith(top.toLowerCase() + '\\')) && /^(HKCU\\Software\\|HKLM\\SOFTWARE\\)/i.test(d.key) && !d.key.split('\\').some((x) => SECRET_KEY.test(x))) registry.push({ key: d.key, values: d.values.filter((v) => !SECRET_VALUE.test(v.n)) });
+          for (const d of Array.isArray(dumps) ? dumps : []) if (top && typeof d.key === 'string' && Array.isArray(d.values) && (d.key.toLowerCase() === top.toLowerCase() || d.key.toLowerCase().startsWith(top.toLowerCase() + '\\')) && /^(HKCU\\Software\\|HKLM\\SOFTWARE\\)/i.test(d.key) && !d.key.split('\\').some((x) => SECRET_KEY.test(x))) registry.push({ key: d.key, values: d.values.filter((v) => !SECRET_VALUE.test(v.n)) });
         } catch {
-          /* not arrived */
+          /* damaged: left out */
         }
       }
     }
     const base = { ruleId: s.ruleId, name: s.name, oldVersion: s.version, newVersion: det.version, units, registry, closeFirst: r.closeFirst?.[here.platform] ?? [], after: r.after };
     const hasData = units.some((u) => u.kind === 'data');
-    if (!units.length && !registry.length) out.push({ ...base, status: noPlace ? 'no-place' : 'nothing', why: noPlace || 'Nothing for this program arrived that fits this computer.', ticked: false });
-    else if (!det.installed && !hasData) out.push({ ...base, status: 'not-installed', why: `${s.name} is not installed here yet. Install it first (Reinstall above), then restore its settings.`, ticked: false });
+    if (!units.length && !registry.length) {
+      if (s.units.some((u) => inc.arrived(u.slot)) || s.registry.some((g) => inc.arrived(g.slot)) || noPlace) out.push({ ...base, status: noPlace ? 'no-place' : 'nothing', why: noPlace || 'Nothing for this program arrived that fits this computer.', ticked: false });
+    } else if (!det.installed && !hasData) out.push({ ...base, status: 'not-installed', why: `${s.name} is not installed here yet. Install it first (step 1), then put its settings back.`, ticked: false });
     else {
       const c = det.installed ? compatible(r, s.version, det.version) : { ok: true, why: 'Only data files, which are copied without replacing anything.' };
       if (c.ok === false) out.push({ ...base, status: 'incompatible', why: c.why, ticked: false });
@@ -1132,21 +1337,73 @@ export function restorePlan(m: ProgramsManifest, dir: string, here: Inventory, e
   return out;
 }
 
-/** The programs to reinstall here, with what this computer already has. */
-export function installPlanHere(m: ProgramsManifest, here: Inventory, data: ProgramData, manager: PackageManager | null): { id: string; name: string; oldVersion: string; source?: InstallSource; already: boolean; note: string; ticked: boolean }[] {
-  const out: { id: string; name: string; oldVersion: string; source?: InstallSource; already: boolean; note: string; ticked: boolean }[] = [];
+export interface InstallHere {
+  id: string;
+  name: string;
+  oldVersion: string;
+  source?: InstallSource;
+  already: boolean;
+  note: string;
+  ticked: boolean;
+  /** Installs something else in its place (another kind of computer). */
+  instead?: string;
+}
+
+/**
+ * The programs to install here: the ones ticked on the old computer (their slot arrived), and between
+ * different systems the replacement for each program that does not exist here, offered unticked when the old
+ * computer only listed it.
+ */
+export function installPlanHere(inc: Incoming, here: Inventory, data: ProgramData, manager: PackageManager | null): InstallHere[] {
+  const m = inc.manifest;
+  const out: InstallHere[] = [];
   const herePrograms = classify(here, data);
-  for (const p of m.programs.filter((x) => x.verdict === 'reinstall')) {
+  const crossing = here.platform !== m.platform;
+  for (const p of m.programs) {
+    const chosen = p.verdict === 'reinstall' && typeof p.slot === 'number' && inc.arrived(p.slot);
+    if (!chosen && !crossing) continue;
     const app = p.app ? data.apps.find((a) => a.id === p.app) : undefined;
-    let src: InstallSource | undefined = p.install;
-    if (here.platform !== m.platform || (src && src.manager !== 'winget' && src.manager !== 'brew' && src.manager !== 'flatpak' && src.manager !== manager)) src = app ? sourceOn(app, here.platform, manager) : undefined;
-    const already = herePrograms.find((h) => (h.app && h.app === p.app) || (h.install && src && h.install.pkg.toLowerCase() === src.pkg.toLowerCase()) || h.name === p.name);
+    let src: InstallSource | undefined = p.verdict === 'reinstall' ? p.install : undefined;
+    if (crossing || (src && src.manager !== 'winget' && src.manager !== 'brew' && src.manager !== 'flatpak' && src.manager !== manager)) src = app ? sourceOn(app, here.platform, manager) : undefined;
+    let instead: string | undefined;
+    let appId = p.app;
+    if (!src && crossing) {
+      const rep = replacementFor(p.name, m.platform, here.platform, data.equivalents);
+      const repApp = rep?.app ? data.apps.find((a) => a.id === rep.app) : undefined;
+      const rs = repApp ? sourceOn(repApp, here.platform, manager) : undefined;
+      if (rep && repApp && rs) {
+        src = rs;
+        instead = rep.name;
+        appId = repApp.id;
+      } else if (!chosen) continue;
+    }
+    if (!chosen && !src) continue;
+    const already = herePrograms.find((h) => (!!h.app && h.app === appId) || (!!h.install && !!src && h.install.pkg.toLowerCase() === src.pkg.toLowerCase()) || (!instead && h.name === p.name));
     const note = already
       ? `Already installed here${already.version ? ` (${already.version})` : ''}.`
       : !src
         ? 'MendKit has no installer for it on this computer.'
-        : `${src.how === 'exact' ? 'The same package as on the old computer' : 'Matched by name'}: ${src.manager} ${src.pkg.replace(/^cask:/, '')}${p.version ? `. The old computer had ${p.version}; ${src.manager === 'winget' || src.manager === 'brew' || src.manager === 'flatpak' ? 'this installs the newest version' : 'this installs the distribution\'s version'}` : ''}.`;
-    out.push({ id: p.id, name: p.name, oldVersion: p.version, source: src, already: !!already, note, ticked: p.ticked && !already && !!src });
+        : instead
+          ? `Not made for ${here.platform === 'win32' ? 'Windows' : here.platform === 'darwin' ? 'a Mac' : 'Linux'}: installs ${instead} instead (${src.manager} ${src.pkg.replace(/^cask:/, '')}).`
+          : `${src.how === 'exact' ? 'The same package as on the old computer' : 'Matched by name'}: ${src.manager} ${src.pkg.replace(/^cask:/, '')}${p.version ? `. The old computer had ${p.version}; ${src.manager === 'winget' || src.manager === 'brew' || src.manager === 'flatpak' ? 'this installs the newest version' : 'this installs the distribution\'s version'}` : ''}.`;
+    out.push({ id: p.id, name: p.name, oldVersion: p.version, source: src, already: !!already, note, ticked: chosen && !already && !!src, ...(instead ? { instead } : {}) });
   }
   return out;
+}
+
+/** The programs copied across that arrived complete (Windows). */
+export function copiesHere(inc: Incoming): { programId: string; name: string; plan: unknown; staged: { part: string; dir: string }[]; complete: boolean }[] {
+  return inc.manifest.copies.map((c) => ({ programId: c.programId, name: c.name, plan: c.plan, staged: c.items.map((it) => ({ part: it.part, dir: inc.slotDir(it.slot) })), complete: c.items.length > 0 && inc.arrived(c.items[0].slot) }));
+}
+
+/** One line for the results screen after a move brought a program list. */
+export function arrivalNote(inc: Incoming | null): string | null {
+  if (!inc) return null;
+  const m = inc.manifest;
+  const installs = m.programs.filter((p) => typeof p.slot === 'number' && inc.arrived(p.slot)).length;
+  const settings = m.settings.filter((s) => s.units.some((u) => inc.arrived(u.slot)) || s.registry.some((g) => inc.arrived(g.slot))).length;
+  const copies = m.copies.filter((c) => c.items.length && inc.arrived(c.items[0].slot)).length;
+  const manual = m.programs.filter((p) => p.verdict === 'manual').length;
+  const parts = [installs ? `${installs} to install` : '', settings ? `settings for ${settings}` : '', copies ? `${copies} to copy across` : '', manual ? `${manual} to do by hand` : ''].filter(Boolean);
+  return `Programs from ${m.computer}${parts.length ? `: ${parts.join(', ')}` : ''}. Open Migrate, Programs, to install them and put their settings back.`;
 }

@@ -86,12 +86,16 @@ things need a real computer and a person. Tick these on a bench machine before e
       It arrives as "Invoice 1：2.pdf" and the summary lists it under "Saved under another name".
 - [ ] Self-update: install the previous version, open it, and confirm it offers and installs the new one.
 - [ ] Programs: on an old computer with Office, VLC, Notepad++, FileZilla (with a saved site password) and an
-      antivirus, Check programs: each program has a verdict and a reason; the antivirus is "By hand" with before
-      and after steps; runtimes are "Left behind". Send to a new computer, install, then Restore ticked settings:
+      antivirus, start Send: the report's Programs section gives each program a verdict and a reason; the antivirus
+      is "By hand" with before and after steps; runtimes are one "Left behind" line. Untick one program: it is not
+      offered on the new computer. Send, then in Migrate, Programs install and click Restore ticked settings:
       VLC and Notepad++ open with their settings, FileZilla has its sites without the password. Undo Center, Put
       back: the new computer's own settings return. Run it with the program open: it asks to close it first.
 - [ ] Programs between systems: send from Windows to a Mac and to Linux: replacements are offered (LibreOffice for
       Office), installed when ticked, and GIMP or KeePassXC settings arrive in the right folder.
+- [ ] Programs from an old drive (Windows, as administrator): plug in a dead Windows PC's drive, Copy from an old
+      drive: the Programs section lists its programs from its registry, and PuTTY sessions or Notepad++ settings
+      arrive and restore in Migrate, Programs. The old drive's files are unchanged (compare modified dates).
 - [ ] Licences: Show Office product keys shows a key (or the last five characters) only after the click, Hide the
       keys clears it, and nothing of the key is in the log, the report or the job history.
 

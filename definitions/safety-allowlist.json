@@ -603,8 +603,20 @@
   {
    "file": "src/main/programs.ts",
    "kind": "fs-delete",
-   "lines": 8,
-   "reason": "Deletes only MendKit's own files: learn-mode trace folders (once the trace is stopped and read, on cancel, or left by a crash), the Programs choices and outgoing staging folder, and the received-programs staging folder when the technician confirms it."
+   "lines": 6,
+   "reason": "Deletes only MendKit's own files: learn-mode trace folders (once the trace is stopped and read, on cancel, or left by a crash), and the received-programs folder when the technician confirms it."
+  },
+  {
+   "file": "src/engine/oldprograms.ts",
+   "kind": "uninstall",
+   "lines": 4,
+   "reason": "Not uninstalling: the path of Windows' Uninstall registry key inside an old drive's registry files, read to list the programs that were installed there."
+  },
+  {
+   "file": "src/engine/oldprograms.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Deletes MendKit's own temporary copies of an old drive's registry files (made on this computer so the old drive is never written to) once they have been read into memory."
   },
   {
    "file": "src/engine/copyacross.ts",
@@ -765,8 +777,6 @@
     "job-report",
     "snapshot-compare",
     "copy-check-csv",
-    "programs-choose",
-    "programs-forget-choices",
     "learn-save",
     "rules-import",
     "learn-cancel",
@@ -930,13 +940,13 @@
     "sysinfo-programs",
     "toolbox-groups",
     "profile-plan",
-    "programs-report",
     "licenses-list",
     "office-keys",
     "programs-incoming",
     "programs-undo-list",
     "rules-list",
     "programs-installed-list",
+    "programs-copy-list",
     "programs-copy-plan",
     "move-accounts",
     "move-topups",

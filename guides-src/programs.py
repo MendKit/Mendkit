@@ -12,17 +12,20 @@ G('mk-programs',MK,'Programs: what happens to each program when you move','Every
   'By hand: MendKit cannot move it, and says why in one sentence, with what to do on the old computer first and on the new one afterwards. Drivers, antivirus and other security software, VPNs, backup programs, server software (SQL Server and the like), programs that run as a service or install a driver, Store apps winget cannot name, and programs whose licence must be deactivated first.',
   'Left behind: runtimes (Visual C++, .NET, Java), updaters and parts of the system. Each program\'s own installer puts back what it needs, and the new computer has its own copy of Windows\' parts.']),
  sec('On the old computer',[
-  S('Open MendKit, click Migrate, then Programs.',see='"On the old computer: choose what to bring", with a choice of the system the new computer runs.'),
-  S('Choose what the new computer runs (Windows, macOS or Linux), then click Check programs.',see='After a minute or two, the programs in groups: Reinstalled, Copied across, Settings and data that move, Done by hand, Left behind.',tip='Moving to another kind of computer? Programs with a version for it are installed; the others get a suggested replacement (LibreOffice for Microsoft Office on Linux, for example), installed if you tick it.'),
-  S('Read the Done by hand group. Each one has "Before, on the old computer" and "After, on the new computer" steps.',warn='Do the "Before" steps now, while the old computer still works: signing out of Adobe or Microsoft 365, deactivating QuickBooks or an antivirus subscription. Once the old computer is wiped it is too late.'),
-  S('Untick anything the person does not want on the new computer, then click Use these choices.',see='"Saved", with buttons for Send and Back up to a drive.'),
-  S('Click Go to Send (or Back up to a drive) and move as usual. "Programs" is a line in the list there; leave it ticked.')],'steps'),
+  S('Open MendKit, click Migrate, then Send from this computer (or Back up to a drive).',see='The move report, under "1. What to move". After a minute or two it has a Programs section: the program list, each program with its verdict, then the settings and data that go with them, and one line for what is left behind.',tip='Moving to another kind of computer? A program that does not exist there says what replaces it (LibreOffice for Microsoft Office on Linux, for example). The new computer offers to install that instead.'),
+  S('Read the By hand lines. Each one says why, and what to do on this computer first and on the new one afterwards; they are also listed under "On this computer first" at the end of the report.',warn='Do the "first" steps now, while the old computer still works: signing out of Adobe or Microsoft 365, deactivating QuickBooks or an antivirus subscription. Once the old computer is wiped it is too late.'),
+  S('Untick any program or settings the person does not want on the new computer.',tip='Leave "The program list and these choices" ticked: the new computer needs it for every program line.'),
+  S('Pair with the new computer (or choose the drive) and start the move as usual.')],'steps'),
  sec('On the new computer',[
   S('When the move has finished, open Migrate, Programs.',see='"On this computer: programs from" the old computer, in three steps.'),
   S('1. Install the programs: check the ticks and click Install ticked programs, then Yes.',see='Each program installs in turn in the panel at the bottom. Programs already on this computer are shown and left alone.'),
   S('2. Put their settings back: click Restore ticked settings, then Yes.',see='Only programs that are now installed, with a version that can take the settings, are ticked. "Install it first" means step 1 has not installed it yet.',warn='Close the programs listed in the question first. A settings file in use cannot be replaced, and MendKit stops rather than leave a half-done change.'),
   S('Work through Done by hand: each line says exactly what to do on this computer.'),
   'Everything a restore replaced is kept: the Undo Center, "Program settings and copied programs", puts it back.'],'steps'),
+ sec('From a computer that will not start',[
+  'Copy from an old drive has the same Programs section. For a Windows drive, MendKit reads the programs from the old drive\'s own registry files (copies of them, so the drive is never changed) and judges them for this computer.',
+  'When MendKit runs on Windows it also brings their settings: the files from the old profile and the registry values from its NTUSER.DAT. On a Mac or Linux computer only the programs are listed.',
+  'Copying a program across needs the old computer running, so from a drive those programs are By hand. Programs on an old Mac or Linux drive are not listed one by one: reinstall them from the app list.']),
  sec('What is never moved',[
   'Saved passwords, sign-in tokens, cookies, licence keys and password databases\' keys. Programs ask to sign in once on the new computer. See "Moving saved passwords" for browsers.',
   'Services and drivers: always installed fresh by the program\'s own installer.',
@@ -59,7 +62,7 @@ G('mk-learn-mode',MK,'Learn mode: teaching MendKit a program\'s settings','For a
   'Linux: the program is started under strace, which lists every file it opens. Install strace first if it is missing (sudo apt install strace, or dnf, pacman or zypper). For a Flatpak or Snap, and without strace, MendKit lists the files that change in your settings folders instead.',
   'macOS: MendKit lists the files that change in your Library folders while you use the program. It cannot tell which program changed a file, so close other apps first; names that match the program are listed first. Apple\'s own tracing tools need the administrator password or are blocked by System Integrity Protection, so they are not used.']),
  sec('Record a program',[
-  S('Tick Technician mode, open Migrate, Programs, and click Check programs.',tip='On Windows, click Restart as administrator on the Dashboard first.'),
+  S('Tick Technician mode and open Migrate, Programs.',tip='On Windows, click Restart as administrator on the Dashboard first.'),
   S('Under "Learn a program\'s settings", choose the program, or click Browse and pick its program file.'),
   S('Click Start recording, read the question and click Start.',see='The program opens, and MendKit shows a clock: it stops by itself after 10 minutes.'),
   S('Use the program for a minute: change a setting, open a file and close it, then close the program.',tip='Settings are often only written when a program closes, so close it before you stop.'),
@@ -81,9 +84,9 @@ G('mk-copy-across',MK,'Copying a program across','For a Windows program with no 
   'Never for programs that run a service or install a driver, that were installed with Windows Installer (an .msi), or that live in a folder Windows or other programs share. MendKit refuses those and says why: they need their own installer.',
   'Licensed programs must still be deactivated first (see "Licences to deactivate before a move").']),
  sec('On the old computer',[
-  S('In Technician mode, open Migrate, Programs, and click Check programs.'),
-  S('Under "Copied across", click Check what it needs beside the program.',see='What MendKit found: its folder and size, the program file it will test, its AppData and ProgramData folders, registry keys, shortcuts, startup entries, scheduled tasks and firewall rules. Or why it cannot be copied.'),
-  S('Tick it, click Use these choices, and send as usual.',tip='MendKit reads the program\'s files where they are; nothing on the old computer changes.')],'steps'),
+  S('In Technician mode, open Migrate, Programs, and click List programs that can be copied across.'),
+  S('Click Check what it needs beside the program.',see='What MendKit found: its folder and size, the program file it will test, its AppData and ProgramData folders, registry keys, shortcuts, startup entries, scheduled tasks and firewall rules. Or why it cannot be copied.'),
+  S('Start Send (or Back up to a drive). In the report\'s Programs section, tick the program "(copied across)" and the lines for its own folders below it.',see='Copy lines are never ticked for you. A program that cannot be copied is a By hand line that says why.',tip='MendKit reads the program\'s files where they are; nothing on the old computer changes.')],'steps'),
  sec('On the new computer',[
   S('Click Restart as administrator on the Dashboard, then open Migrate, Programs.'),
   S('Under "3. Copy programs across", tick the program and click Copy ticked programs across, then Yes.',see='For each program: its files put in place (paths changed for a different drive or user name), registry settings added, shortcuts made, scheduled tasks added switched off, firewall rules added. Then the program starts once and closes again.'),
@@ -100,9 +103,9 @@ G('mk-licenses',MK,'Licences to deactivate before a move','Programs whose licenc
   'MendKit never moves licence keys or licence files. It lists what to do instead.']),
  sec('The programs MendKit knows',[
   'Adobe Creative Cloud and its apps, Microsoft 365, Office bought once (2016 to 2024, and older with a key), QuickBooks Desktop, Quicken, TurboTax, H&R Block and TaxAct, Autodesk (AutoCAD and others), CorelDRAW and PaintShop Pro, Kofax (Nuance) Power PDF and Dragon, Snagit and Camtasia, WinRAR, Parallels Desktop, music software licences (iLok, Waves, Steinberg, Native Instruments), and antivirus subscriptions: Norton, McAfee, Bitdefender, Kaspersky, ESET, Malwarebytes, Avast and AVG, Webroot and Trend Micro.',
-  'Each one is in Programs under "Done by hand", with its "Before, on the old computer" and "After, on the new computer" steps.']),
+  'Each one is a By hand line in the Programs section of the move report, with what to do on the old computer first and on the new one afterwards.']),
  sec('See an Office product key (Windows)',[
-  S('In Migrate, Programs, after Check programs, click Show Office product keys.',see='Each Office found, with its key, the last five characters of it, or a note that no key is kept on this computer.'),
+  S('In Migrate, Programs, click Show Office product keys.',see='Each Office found, with its key, the last five characters of it, or a note that no key is kept on this computer.'),
   'Office 2003, 2007 and 2010 installed from a disc keep their full key, and MendKit shows it.',
   'Office 2013 and later keep only the last five characters: match them against the key card, the box or the order email.',
   'Microsoft 365 and other Click-to-Run copies keep no key at all: they activate through the Microsoft account they were installed with.',

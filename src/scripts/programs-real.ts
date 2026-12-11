@@ -22,7 +22,7 @@ import { applyCopy, COPY_EXTRAS_SCRIPT, COPY_EXTRAS_UNDO_SCRIPT, COPY_PLAN_SCRIP
 import { changedFiles, etwRead, etwStart, etwStopArgs, parseStrace, PROCESS_WATCH_SCRIPT, snapshot, straceArgs, startWatchdog, summarizeLearn, TRACE_READ_SCRIPT, WATCHDOG_LAUNCH_SCRIPT, WATCHDOG_SCRIPT, watchRoots } from '../engine/learn';
 import { describeOfficeKeys, OFFICE_KEYS_SCRIPT } from '../engine/licenses';
 import { homePathMap } from '../engine/pathmap';
-import { classify, loadProgramData, programsSection, psJson, readLinuxInventory, readMacInventory, readWindowsInventory, setProgramsContext, WIN_INVENTORY_SCRIPT } from '../engine/programs';
+import { classify, liveProgramsPlan, loadProgramData, planReportSection, programsSection, psJson, readLinuxInventory, readMacInventory, readWindowsInventory, setProgramsContext, SLOT_ITEM, WIN_INVENTORY_SCRIPT, writeStaging } from '../engine/programs';
 import { ApplyOp, MemoryRegistry, REG_APPLY_SCRIPT, REG_EXISTS_SCRIPT, REG_READ_SCRIPT, REG_UNDO_SCRIPT, runPsJson, windowsRegistryIO } from '../engine/registry';
 import { PackageManager } from '../engine/types';
 
@@ -42,6 +42,23 @@ const run = (cmd: string, args: string[]) => {
   const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 120000 });
   return Promise.resolve({ code: r.status ?? 1, out: `${r.stdout ?? ''}${r.stderr ?? ''}` });
 };
+
+/** The move report's Programs section and the items behind it, on this computer: one item per tickable line, same ids. */
+async function reportAndItems(tmp: string, reg: typeof windowsRegistryIO | null, manager: PackageManager | null): Promise<void> {
+  section('the move report\'s Programs section and its items (prog-<n>), staged in a scratch folder');
+  const plan = await liveProgramsPlan({ definitionsDir: path.join(__dirname, '..', '..', 'definitions'), manager, tempDir: tmp, reg });
+  const sec = planReportSection(plan);
+  const staging = fs.mkdtempSync(path.join(tmp, 'mk-prog-out-'));
+  try {
+    const st = writeStaging(plan, staging);
+    const ticks = sec.items.filter((i) => SLOT_ITEM.test(i.id));
+    must(st.items[0].id === 'prog-0' && ticks.every((i) => st.items.some((x) => x.id === i.id) || st.problems.some((pr) => pr.startsWith(i.name))), `a tickable line has no item: ${ticks.filter((i) => !st.items.some((x) => x.id === i.id)).map((i) => i.name)}`);
+    must(st.items.every((i) => fs.existsSync(i.root)), `an item's folder is missing: ${st.items.filter((i) => !fs.existsSync(i.root)).map((i) => i.root)}`);
+    say(`${sec.items.length} lines, ${ticks.length} with a tick, ${st.items.length} items${st.problems.length ? `; not sent: ${st.problems.join(' ')}` : ''}; registry lines ${plan.slots.filter((x) => x.kind === 'registry').length}`);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
 
 function sortedReport(defs: string, inv: Awaited<ReturnType<typeof readWindowsInventory>>): void {
   const data = loadProgramData(defs);
@@ -96,6 +113,7 @@ async function windows(defs: string, change: boolean): Promise<void> {
   setProgramsContext({ definitionsDir: defs, manager: 'winget', tempDir: tmp });
   const sec = await programsSection();
   must(sec && sec.id === 'programs' && sec.items.length > 0, 'programsSection gave no section');
+  await reportAndItems(tmp, windowsRegistryIO, 'winget');
   const office = describeOfficeKeys(await psJson(OFFICE_KEYS_SCRIPT, 120000));
   say(`Office licences found: ${office.length} (keys are never printed)`);
   if (!change) return;
@@ -329,6 +347,7 @@ async function mac(defs: string): Promise<void> {
   sortedReport(defs, inv);
   setProgramsContext({ definitionsDir: defs, manager: 'brew' });
   must((await programsSection())?.id === 'programs', 'programsSection gave no section');
+  await reportAndItems(os.tmpdir(), null, 'brew');
 
   section('learn mode: changed files in the Library while a preference is written');
   const before = snapshot(watchRoots('darwin', os.homedir()));
@@ -349,6 +368,7 @@ async function linux(defs: string, manager: PackageManager | null): Promise<void
   else say('no desktop programs on this machine (a container without a desktop)');
   setProgramsContext({ definitionsDir: defs, manager });
   must((await programsSection())?.id === 'programs', 'programsSection gave no section');
+  await reportAndItems(os.tmpdir(), null, manager);
 
   section('learn mode: a tiny program under strace, in a test home folder');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-learn-home-'));

@@ -3552,7 +3552,7 @@ function renderMigrate(view) {
       pick('restore', 'Restore from a drive', 'Copies a MendKit backup from a drive onto this computer. Nothing already here is overwritten.')));
     // [migrate-apps] Programs: verdicts, settings, copy across and learn mode (renderer/programs.js).
     view.append(el('h2', { textContent: 'Programs and their settings' }), el('div', { className: 'cards' },
-      pick('programs', 'Programs', 'On the old computer: what each program needs (reinstall, copy across or by hand), its settings, and licences to deactivate. On the new computer: install them and put their settings back.')));
+      pick('programs', 'Programs', 'On the new computer: install the programs that came with a move and put their settings back. Also licences, Office keys, copy-across checks and learn mode. On the old computer, programs are part of the move report.')));
     view.append(el('h2', { textContent: 'From a computer that will not start' }), el('div', { className: 'cards' },
       pick('olddrive', 'Copy from an old drive', 'Take the drive out of the old computer and connect it to this one (a USB adapter or dock works), or open a backup image of it. MendKit finds the people on it and copies their files and settings here.')));
     // Top up before hand-back: offered once a move has arrived on this computer.

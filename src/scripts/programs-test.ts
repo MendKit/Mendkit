@@ -17,7 +17,10 @@ import { changedFiles, dosPath, etwStartArgs, kernelKey, parseEtwLines, parseStr
 import { decodeKeyAt, describeOfficeKeys, licenseProblems, loadLicenses, matchLicense, parseOspp } from '../engine/licenses';
 import { runBackup, runRestore } from '../engine/backup';
 import { homePathMap, rewritePath, rewriteText } from '../engine/pathmap';
-import { classify, classifyLinux, classifyMac, classifyWindows, detectRule, exportedIds, installPlanHere, Inventory, loadProgramData, newTag, parseWingetList, PROGRAM_ITEM, programItemRoot, programMigrationItems, programsReportSection, readIncoming, replacementFor, restorePlan, storeTitle, tableByName, tableByWinget, winInventoryFrom, wingetRowFor } from '../engine/programs';
+import { buildProgramsPlan, classify, classifyLinux, classifyMac, classifyWindows, CopyCheck, detectRule, exportedIds, installPlanHere, Inventory, loadProgramData, parseWingetList, planReportSection, PROGRAM_SLOTS, readIncoming, replacementFor, restorePlan, SLOT_ITEM, slotItem, storeTitle, tableByName, tableByWinget, winInventoryFrom, wingetRowFor, writeStaging } from '../engine/programs';
+import { entriesFromDump, oldProgramsPlan, registryFromHives, regValueFromDump } from '../engine/oldprograms';
+import { dumpHive, Hive, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ } from '../engine/regf';
+import { buildHive, dw, HNode, sz } from './migrate-core-test';
 import { MemoryRegistry, normKey, valueProblem } from '../engine/registry';
 import { encodeProductKey } from '../engine/sysinfo';
 
@@ -41,6 +44,7 @@ export async function programsTests(root: string): Promise<void> {
     await undoRecords(tmp);
     licences(defs, data);
     await endToEnd(data, tmp);
+    oldDrive(data, tmp);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -83,14 +87,31 @@ function verdicts(data: ReturnType<typeof loadProgramData>, fixtures: string): v
   must(by('Notepad++ (64-bit x64)').rules.includes('notepadpp') && by('Steam').rules.includes('steam') && by('7-Zip 24.08 (x64)').rules.includes('7zip'), 'programs must link to their settings rules');
   must(by('TeamViewer').kind === 'remote', 'remote-control programs must be manual');
 
-  // The report section: ids, ticks, and copy only for technicians.
-  const sec = programsReportSection(progs, data, { from: 'win32', technician: false });
-  must(sec.id === 'programs' && sec.title === 'Programs', 'the section must be "programs", "Programs"');
+  // The report section: every line that can be ticked is a numbered slot with the same id as the item it sends.
+  const reg = new Map([['remote-desktop', [{ locId: (data.rules.find((r) => r.id === 'remote-desktop')!.registry ?? [])[0].id, dumps: [{ key: 'HKCU\\Software\\Microsoft\\Terminal Server Client\\Default', values: [{ n: 'MRU0', t: 'String' as const, d: 'server1' }] }], truncated: false }]]]);
+  const plan = buildProgramsPlan({ inv, data, env: null, technician: false, registry: reg });
+  const sec = planReportSection(plan);
+  must(sec.id === 'programs' && sec.title === 'Programs' && sec.items[0].id === 'prog-0' && sec.items[0].selected, 'the section must be "programs", "Programs", with the list first and ticked');
+  const tickable = sec.items.filter((i) => i.verdict === 'move' || i.verdict === 'reinstall' || i.verdict === 'copy');
+  must(tickable.every((i) => SLOT_ITEM.test(i.id)) && new Set(sec.items.map((i) => i.id)).size === sec.items.length && plan.slots.every((s) => s.row.id === slotItem(s.n)), 'every tickable line must be a slot "prog-<n>", each id once');
   const item = (id: string) => sec.items.find((i) => i.id === id);
-  must(item(`program:${by('FileZilla 3.68.1').id}`)?.selected === false && /Technician mode/.test(item(`program:${by('FileZilla 3.68.1').id}`)!.detail), 'copy items must not be ticked, and say they need Technician mode');
-  must(sec.items.filter((i) => i.verdict === 'manual' || i.verdict === 'skip').every((i) => !i.selected), 'manual and skip items are never ticked');
-  must(sec.items.some((i) => i.id === 'settings:notepadpp' && i.verdict === 'move' && i.selected), 'settings for a detected program must be offered and ticked');
-  must(sec.items.some((i) => i.id === 'settings:remote-desktop'), 'settings of parts of Windows (Remote Desktop) must be offered');
+  must(item(`program:${by('FileZilla 3.68.1').id}`)?.verdict === 'manual' && /Technician mode/.test(item(`program:${by('FileZilla 3.68.1').id}`)!.detail), 'without Technician mode a copy candidate must be a line without a tick that says so');
+  must(sec.items.filter((i) => i.verdict === 'manual' || i.verdict === 'skip').every((i) => !i.selected), 'manual and skip lines are never ticked');
+  must(!sec.items.some((i) => i.verdict === 'skip' && i.id.startsWith('program:')) && /Visual C\+\+/.test(item('left-behind')?.technical ?? ''), 'what stays behind must be one line, with the programs listed in its technical detail');
+  must(sec.items.some((i) => /Remote Desktop/.test(i.name) && SLOT_ITEM.test(i.id) && i.selected && /Only for Windows/.test(i.detail)), 'registry settings of a part of Windows (Remote Desktop) must be offered, ticked');
+  must(/Moving to another kind of computer: .*instead/.test(sec.items.find((i) => /Notepad\+\+/.test(i.name) && i.verdict === 'reinstall')?.detail ?? ''), 'a program missing on other systems must name its replacement there');
+  // Technician mode: a copy candidate with its check becomes slots for its folder and each of its own folders, never ticked.
+  const fz = by('FileZilla 3.68.1');
+  const check: CopyCheck = { plan: { folder: 'C:\\Program Files\\FileZilla FTP Client' }, folderBytes: 1000, folderFiles: 3, refusals: [], items: [{ spec: { id: '', label: 'FileZilla: program folder', root: 'C:\\Program Files\\FileZilla FTP Client' }, part: 'program' }, { spec: { id: '', label: 'FileZilla: AppData\\FileZilla', root: 'C:\\Users\\pat\\AppData\\Roaming\\FileZilla' }, part: 'APPDATA|FileZilla' }] };
+  const tplan = buildProgramsPlan({ inv, data, env: null, technician: true, registry: new Map(), copies: new Map([[fz.id, check]]) });
+  const copyRows = tplan.slots.filter((s) => s.kind === 'copy');
+  must(copyRows.length === 2 && copyRows.every((s) => s.row.verdict === 'copy' && !s.row.selected) && tplan.copies[0].items.map((i) => i.slot).join() === copyRows.map((s) => s.n).join(), 'a program copied across must be one slot per folder, unticked, and its plan must name them');
+  const refused = buildProgramsPlan({ inv, data, env: null, technician: true, registry: new Map(), copies: new Map([[fz.id, { ...check, refusals: ['It runs as a Windows service (X).'] }]]) });
+  must(!refused.slots.some((s) => s.kind === 'copy') && /cannot be copied across: It runs as a Windows service/.test(refused.notes.find((n) => n.id === `program:${fz.id}`)?.detail ?? ''), 'a refused copy must be a line done by hand that says why');
+  // More lines than slots: the rest are listed to move another time, never lost silently.
+  const many: Inventory = { platform: 'linux', computer: 'big', user: 'u', home: '/home/u', linux: { manager: 'apt', packages: Array.from({ length: PROGRAM_SLOTS + 20 }, (_, i) => ({ name: `org.example.App${i}`, title: `App ${i}`, version: '1', via: 'flatpak' as const })) } };
+  const mp2 = buildProgramsPlan({ inv: many, data, env: null, technician: false, registry: new Map() });
+  must(mp2.slots.length === PROGRAM_SLOTS && mp2.slots.every((s) => s.n < PROGRAM_SLOTS) && mp2.notes.filter((n) => n.id.startsWith('full:')).length === 21, `slots must stop at ${PROGRAM_SLOTS} and the rest be listed: ${mp2.slots.length} slots, ${mp2.notes.filter((n) => n.id.startsWith('full:')).length} left`);
 
   // Between systems: the same app where it exists, the replacement where it does not.
   const mac = classifyWindows(inv, data, { target: 'darwin' });
@@ -541,41 +562,49 @@ async function endToEnd(data: ReturnType<typeof loadProgramData>, tmp: string): 
   fs.writeFileSync(path.join(oldHome, '.config', 'filezilla', 'sitemanager.xml'), '<Servers><Server><Host>h</Host><Logontype>1</Logontype><Pass encoding="base64">c2VjcmV0</Pass></Server></Servers>');
   fs.writeFileSync(path.join(oldHome, '.config', 'filezilla', 'layout.xml'), '<Layout/>');
   const oldInv: Inventory = { platform: 'linux', computer: 'old-pc', user: 'old', home: oldHome, linux: { manager: 'apt', packages: [{ name: 'vlc', title: 'VLC media player', version: '3.0.20', via: 'apt' }, { name: 'filezilla', title: 'FileZilla', version: '3.66', via: 'apt' }] } };
-  const progs = classify(oldInv, data);
   const env: PathEnv = { platform: 'linux', home: oldHome };
-  const units = planCollection(data.rules.filter((r) => progs.some((p) => p.rules.includes(r.id))), env);
-  const sec = programsReportSection(progs, data, { from: 'linux', units });
-  must(sec.items.some((i) => i.id === 'settings:vlc' && i.bytes) && sec.items.some((i) => i.id === 'settings:filezilla'), `the report must offer VLC and FileZilla settings: ${sec.items.map((i) => i.id)}`);
-  const tag = newTag();
-  const ticked = sec.items.filter((i) => i.selected).map((i) => i.id);
-  const out = await programMigrationItems({ selection: { tag, target: 'linux', ticked }, programs: progs, data, env, inv: oldInv, reg: null, stagingRoot: path.join(tmp, 'outgoing') });
-  must(out.items.every((i) => PROGRAM_ITEM.test(i.id)) && out.items[0].id === `prog-${tag}-0`, 'program items must be numbered prog-<tag>-<n>, the list first');
-  must(out.manifest.programs.filter((p) => p.ticked).length === 2 && out.manifest.settings.length === 2, `manifest wrong: ${JSON.stringify(out.manifest.settings.map((s) => s.ruleId))}`);
-  const fzItems = out.items.filter((i) => /FileZilla/.test(i.label));
-  must(fzItems.length === 2 && fzItems[0].exclude?.includes('sitemanager.xml') && !/Pass|c2VjcmV0/.test(fs.readFileSync(path.join(fzItems[1].root, 'sitemanager.xml'), 'utf8')), 'FileZilla\'s site list must travel cleaned, never the original with its passwords');
-  must(out.items.find((i) => /VLC/.test(i.label))?.exclude?.includes('cookies.sqlite'), 'a cookie store in a settings folder must be left out');
-  // The old computer is only read: its files are exactly as they were.
+  const plan = buildProgramsPlan({ inv: oldInv, data, env, technician: false, registry: new Map() });
+  const sec = planReportSection(plan);
+  const line = (re: RegExp) => sec.items.find((i) => re.test(i.name));
+  must(line(/^VLC.* settings$/)?.bytes && line(/^FileZilla settings$/) && line(/^FileZilla 3\.66$/)?.verdict === 'reinstall', `the report must offer VLC and FileZilla and their settings: ${sec.items.map((i) => i.name)}`);
+  const staged = writeStaging(plan, path.join(tmp, 'outgoing'));
+  must(staged.items.every((i) => SLOT_ITEM.test(i.id)) && staged.items[0].id === 'prog-0' && sec.items.filter((i) => SLOT_ITEM.test(i.id)).every((i) => staged.items.some((x) => x.id === i.id)), 'every slot line must have its item, the list first');
+  must(staged.manifest.programs.filter((p) => typeof p.slot === 'number').length === 2 && staged.manifest.settings.length === 2, `manifest wrong: ${JSON.stringify(staged.manifest.settings.map((x) => x.ruleId))}`);
+  const fzItem = staged.items.find((i) => i.id === line(/^FileZilla settings$/)!.id)!;
+  must(fzItem.root.startsWith(path.join(tmp, 'outgoing')) && !/Pass|c2VjcmV0/.test(fs.readFileSync(path.join(fzItem.root, 'sitemanager.xml'), 'utf8')) && fs.existsSync(path.join(fzItem.root, 'layout.xml')), 'FileZilla\'s settings must travel from a cleaned copy, never the original with its passwords');
+  must(staged.items.find((i) => i.id === line(/^VLC.* settings$/)!.id)?.exclude?.includes('cookies.sqlite'), 'a cookie store in a settings folder must be left out');
   must(fs.readFileSync(path.join(oldHome, '.config', 'filezilla', 'sitemanager.xml'), 'utf8').includes('c2VjcmV0'), 'the old computer must not be changed');
-  // Moved with a drive backup and restore, as Migrate does, into the incoming folder by item id.
+  // The report's ticks decide what goes: FileZilla itself is unticked here, its settings stay ticked.
+  const want = new Set(sec.items.filter((i) => i.selected && i.id !== line(/^FileZilla 3\.66$/)!.id).map((i) => i.id));
+  const items = staged.items.filter((i) => want.has(i.id));
   const drive = path.join(tmp, 'drive');
-  await runBackup({ dir: drive, computer: 'old-pc', items: out.items, apps: null, onEvent: () => undefined }).done;
+  await runBackup({ dir: drive, computer: 'old-pc', items, apps: null, onEvent: () => undefined }).done;
   const incoming = path.join(tmp, 'incoming');
-  const roots = Object.fromEntries(out.items.map((i) => [i.id, programItemRoot(incoming, i.id)!]));
-  const res = await runRestore({ dir: drive, roots, itemIds: out.items.map((i) => i.id), onEvent: () => undefined }).done;
+  const roots = Object.fromEntries(Array.from({ length: PROGRAM_SLOTS }, (_, n) => [slotItem(n), path.join(incoming, 'restore-1', String(n))]));
+  const res = await runRestore({ dir: drive, roots, itemIds: items.map((i) => i.id), onEvent: () => undefined }).done;
   must(res.copied >= 4 && !res.failed.length, `restore of program items failed: ${JSON.stringify(res.failed)}`);
   const got = readIncoming(incoming)!;
-  must(got && got.manifest.tag === tag, 'the arrived manifest must be found');
-  must(!programItemRoot(incoming, 'documents') && !programItemRoot(incoming, 'prog-../../x-1') && programItemRoot(incoming, `prog-${tag}-3`) === path.join(incoming, tag, '3'), 'only program item ids go to the incoming folder');
-  // The new computer has VLC but not FileZilla.
+  must(got && got.manifest.computer === 'old-pc' && !got.arrived(staged.manifest.programs.find((p) => p.name === 'FileZilla')!.slot!), 'the arrived list must be found, and an unticked line must not have arrived');
+  // The new computer has VLC (Flatpak) but not FileZilla.
   const newInv: Inventory = { platform: 'linux', computer: 'new-pc', user: 'new', home: newHome, linux: { manager: 'dnf', packages: [{ name: 'org.videolan.VLC', title: 'VLC', version: '3.0.21', via: 'flatpak' }] } };
   const newEnv: PathEnv = { platform: 'linux', home: newHome };
-  const plan = restorePlan(got.manifest, got.dir, newInv, newEnv, data.rules);
-  const vlc = plan.find((p) => p.ruleId === 'vlc')!;
-  const fz = plan.find((p) => p.ruleId === 'filezilla')!;
-  must(vlc.status === 'ready' && vlc.units[0].to === path.join(newHome, '.var/app/org.videolan.VLC/config/vlc') && fz.status === 'not-installed', `restore plan wrong: ${JSON.stringify(plan.map((p) => [p.ruleId, p.status, p.units.map((u) => u.to)]))}`);
+  const rplan = restorePlan(got, newInv, newEnv, data.rules);
+  const vlc = rplan.find((p) => p.ruleId === 'vlc')!;
+  const fz = rplan.find((p) => p.ruleId === 'filezilla')!;
+  must(vlc.status === 'ready' && vlc.units[0].to === path.join(newHome, '.var/app/org.videolan.VLC/config/vlc') && fz.status === 'not-installed', `restore plan wrong: ${JSON.stringify(rplan.map((p) => [p.ruleId, p.status, p.units.map((u) => u.to)]))}`);
   must(detectRule(data.rules.find((r) => r.id === 'vlc')!, newInv).variant === 'flatpak', 'the new computer\'s kind of install must decide where settings go');
-  const inst = installPlanHere(got.manifest, newInv, data, 'dnf');
-  must(inst.find((i) => i.name === 'FileZilla')?.source?.manager === 'dnf' && inst.find((i) => i.name === 'VLC media player')?.already, `install plan here wrong: ${JSON.stringify(inst)}`);
+  const inst = installPlanHere(got, newInv, data, 'dnf');
+  must(!inst.some((i) => i.name === 'FileZilla') && inst.find((i) => i.name === 'VLC media player')?.already, `install plan here wrong: ${JSON.stringify(inst)}`);
+  // Moving to another kind of computer: a program that does not exist there is offered as its replacement, unticked unless it was chosen.
+  const winHere: Inventory = { platform: 'win32', computer: 'w', user: 'u', home: 'C:\\Users\\u', win: { entries: [], appx: [], services: [], winget: null } };
+  const cross = installPlanHere({ ...got, manifest: { ...got.manifest, programs: [...got.manifest.programs, { id: 'x', name: 'Rhythmbox', version: '3.4', verdict: 'manual', why: 'test' }] } }, winHere, data, null);
+  must(cross.find((i) => i.name === 'VLC media player')?.source?.manager === 'winget' && cross.find((i) => i.name === 'Rhythmbox')?.instead && !cross.find((i) => i.name === 'Rhythmbox')?.ticked, `between systems the same app or a replacement must be offered: ${JSON.stringify(cross.map((c) => [c.name, c.instead, c.ticked]))}`);
+  // A move run again saves a changed list beside the first one: the newest is read.
+  const list = path.join(got.dir, '0');
+  const again = { ...got.manifest, computer: 'old-pc-again', made: new Date(Date.now() + 1000).toISOString() };
+  fs.writeFileSync(path.join(list, 'programs (migrated).json'), JSON.stringify(again));
+  fs.utimesSync(path.join(list, 'programs (migrated).json'), new Date(), new Date(Date.now() + 5000));
+  must(readIncoming(incoming)?.manifest.computer === 'old-pc-again', 'the newest copy of the list must be read');
   const map = homePathMap({ from: 'linux', to: 'linux', fromHome: oldHome, toHome: newHome });
   const journal = path.join(tmp, 'e2e-undo.json');
   const done = await restoreSettings({ recordId: 'settings-vlc-1', title: 'VLC settings', platform: 'linux', units: vlc.units, registry: [], map, reg: null, undoDir: path.join(tmp, 'e2e-undo'), journal, log: { write: () => undefined } });
@@ -583,7 +612,55 @@ async function endToEnd(data: ReturnType<typeof loadProgramData>, tmp: string): 
   must(done.added === 1 && fs.readFileSync(rc, 'utf8') === `recent=${newHome}/Videos/a.mp4\n` && !fs.existsSync(path.join(path.dirname(rc), 'cookies.sqlite')), 'VLC settings must arrive in the Flatpak\'s folder, paths rewritten, without the cookie store');
   await undoRecord(readJournal(journal)[0], null, { write: () => undefined });
   must(!fs.existsSync(path.join(newHome, '.var')), 'the undo must remove the settings and the folders it made');
-  console.log('programs end to end: report, items (cleaned, secrets left out), drive backup and restore by item id, plan on the new computer, restore and undo OK');
+  console.log('programs end to end: report lines and slots, items (cleaned, secrets left out), ticks decide what goes, drive backup and restore by slot, plan on the new computer, between systems, restore and undo OK');
+}
+
+/** Copy from an old drive: programs and registry settings from the old Windows registry files, read from copies. */
+function oldDrive(data: ReturnType<typeof loadProgramData>, tmp: string): void {
+  const uninstall = (children: HNode[]): HNode => ({ name: 'Microsoft', children: [{ name: 'Windows', children: [{ name: 'CurrentVersion', children: [{ name: 'Uninstall', children }] }] }] });
+  const entry = (key: string, name: string, version: string, extra: { name: string; type: number; data: Buffer }[] = []): HNode => ({ name: key, values: [{ name: 'DisplayName', type: REG_SZ, data: sz(name) }, { name: 'DisplayVersion', type: REG_SZ, data: sz(version) }, ...extra] });
+  const q = Buffer.alloc(8);
+  q.writeBigUInt64LE(5n);
+  const qBig = Buffer.alloc(8);
+  qBig.writeBigUInt64LE(18446744073709551615n);
+  const ntTree: HNode = { name: 'ROOT', children: [{ name: 'Software', children: [
+    uninstall([entry('Firefox 120', 'Mozilla Firefox (x64 en-US)', '120.0')]),
+    { name: 'SimonTatham', children: [{ name: 'PuTTY', children: [{ name: 'Sessions', children: [
+      { name: 'server1', values: [{ name: 'HostName', type: REG_SZ, data: sz('server1.example') }, { name: 'PortNumber', type: REG_DWORD, data: dw(22) }, { name: 'Password', type: REG_SZ, data: sz('hunter2') }, { name: 'Logs', type: REG_EXPAND_SZ, data: sz('%USERPROFILE%\\putty.log') }, { name: 'Big', type: REG_QWORD, data: qBig }, { name: 'Small', type: REG_QWORD, data: q }, { name: 'Blob', type: REG_BINARY, data: Buffer.from([1, 2, 3]) }] },
+      { name: 'Credentials', values: [{ name: 'User', type: REG_SZ, data: sz('ann') }] },
+    ] }] }] },
+  ] }] };
+  const swTree: HNode = { name: 'ROOT', children: [
+    uninstall([entry('{NPP}', 'Notepad++ (64-bit x64)', '8.6', [{ name: 'Publisher', type: REG_SZ, data: sz('Notepad++ Team') }, { name: 'InstallLocation', type: REG_SZ, data: sz('C:\\Program Files\\Notepad++') }]), entry('NVIDIA', 'NVIDIA Graphics Driver 551.23', '551.23')]),
+    { name: 'WOW6432Node', children: [uninstall([entry('VC', 'Microsoft Visual C++ 2015-2022 Redistributable (x86) - 14.38.33135', '14.38.33135.0')])] },
+  ] };
+  const drive = path.join(tmp, 'olddrive');
+  const home = path.join(drive, 'Users', 'Ann');
+  const config = path.join(drive, 'Windows', 'System32', 'config');
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(home, 'NTUSER.DAT'), buildHive(ntTree));
+  fs.writeFileSync(path.join(config, 'SOFTWARE'), buildHive(swTree));
+  const before = [sha(fs.readFileSync(path.join(home, 'NTUSER.DAT'))), sha(fs.readFileSync(path.join(config, 'SOFTWARE')))];
+  const work = path.join(tmp, 'oldwork');
+  fs.mkdirSync(work);
+  const p = { name: 'Ann', home, platform: 'win32' as const, systemRoot: drive };
+  const plan = oldProgramsPlan(p, data, { workDir: work, here: 'linux', technician: true, manager: 'apt' })!;
+  const by = (re: RegExp) => plan.programs.find((x) => re.test(x.name));
+  must(plan.programs.length === 4 && by(/Firefox/)?.verdict === 'reinstall' && by(/NVIDIA/)?.verdict === 'manual' && by(/Visual C\+\+/)?.verdict === 'skip', `programs on the old drive judged wrongly: ${plan.programs.map((x) => `${x.name}=${x.verdict}`)}`);
+  must(by(/Firefox/)?.install?.manager !== 'winget' && plan.from.home === 'C:\\Users\\Ann' && plan.from.oldDrive, 'old-drive programs must be judged for this computer, with the old home folder as Windows knew it');
+  must(plan.notes.some((n) => n.id === 'settings-note' && /read when MendKit runs on Windows/.test(n.detail)), 'reading Windows settings on another system must be explained');
+  must(fs.readdirSync(work).length === 0 && sha(fs.readFileSync(path.join(home, 'NTUSER.DAT'))) === before[0] && sha(fs.readFileSync(path.join(config, 'SOFTWARE'))) === before[1], 'the old drive must not change, and the hive copies must be deleted');
+  // The registry part of a rule, from the old NTUSER.DAT: exact types, secrets and inexact numbers left out.
+  const nt = Hive.fromBuffer(buildHive(ntTree));
+  const groups = registryFromHives(data.rules.filter((r) => r.id === 'putty'), nt, null).get('putty')!;
+  const s1 = groups[0].dumps.find((d) => /Sessions\\server1$/.test(d.key))!;
+  const v = (n: string) => s1.values.find((x) => x.n === n);
+  must(/^HKCU\\Software\\SimonTatham\\PuTTY/.test(s1.key) && v('HostName')?.t === 'String' && v('PortNumber')?.d === 22 && v('Logs')?.t === 'ExpandString' && v('Logs')?.d === '%USERPROFILE%\\putty.log' && v('Small')?.d === '5' && v('Blob')?.d === Buffer.from([1, 2, 3]).toString('base64'), `old registry values read wrongly: ${JSON.stringify(s1.values)}`);
+  must(!v('Password') && !v('Big') && !groups[0].dumps.some((d) => /Credentials/.test(d.key)), 'passwords, credential keys and numbers too big to hold exactly must be left out');
+  must(entriesFromDump(dumpHive(Hive.fromBuffer(buildHive(swTree)), ['Microsoft\\Windows\\CurrentVersion\\Uninstall'], 1), 'Microsoft\\Windows\\CurrentVersion\\Uninstall', 'HKLM', false).find((e) => /Notepad/.test(e.name))?.location === 'C:\\Program Files\\Notepad++', 'uninstall entries must be read from the hive');
+  must(regValueFromDump('x', { type: 6, data: 'AA==' }) === null, 'a registry type MendKit does not restore must be left out');
+  console.log('old drive: programs from the old registry judged for this computer, registry settings with exact types and no secrets, the drive unchanged OK');
 }
 
 if (require.main === module) {

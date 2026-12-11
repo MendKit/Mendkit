@@ -213,9 +213,7 @@ contextBridge.exposeInMainWorld('mendkit', {
   hijackUndoList: () => ipcRenderer.invoke('hijack-undo-list'),
   hijackUndo: (id: string) => ipcRenderer.invoke('hijack-undo', id),
   // [migrate-apps] Programs: verdicts, settings, copy across, learn mode, licences.
-  programsReport: (target: string) => ipcRenderer.invoke('programs-report', target),
-  programsChoose: (ticked: string[], target: string) => ipcRenderer.invoke('programs-choose', ticked, target),
-  programsForgetChoices: () => ipcRenderer.invoke('programs-forget-choices'),
+  programsCopyList: () => ipcRenderer.invoke('programs-copy-list'),
   programsCopyPlan: (id: string) => ipcRenderer.invoke('programs-copy-plan', id),
   programsIncoming: (fresh?: boolean) => ipcRenderer.invoke('programs-incoming', fresh),
   programsInstall: (ids: string[], confirmed?: boolean) => ipcRenderer.invoke('programs-install', ids, confirmed),

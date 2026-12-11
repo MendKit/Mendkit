@@ -2,16 +2,27 @@
 // Programs (Migrate): a verdict for every installed program, settings rules, copying a program across, learn
 // mode and the licences to deactivate. Loaded after app.js and uses its helpers (el, api, run, showResults,
 // confirmFirst, twoStep, migSafeStatus, errText, fmtSize, state, show, syncButtons, adminNotice, mig).
-// MERGE NOTE (agent/migrate-apps): until the pre-move report screen exists this is its own step in Migrate.
+// On the old computer the programs are a section of the move report (renderer/moveplus.js, filled by
+// src/main/programs.ts through src/main/movehooks.ts); this screen finishes the move on the new computer and
+// holds the technician's tools.
 
-const PROG = { report: null, target: null, plans: new Map() };
-const PROG_WORD = { reinstall: 'Reinstall', copy: 'Copy across', manual: 'By hand', skip: 'Left behind', move: 'Moves' };
-const PROG_LEVEL = { reinstall: 'good', move: 'good', copy: 'info', manual: 'attention', skip: 'info' };
+const PROG = { plans: new Map() };
 const SYS_NAME = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
 const progHere = () => state.screen === 'migrate' && mig.role === 'programs';
 
+// [migrate-apps] Shown under the Programs section of the move report (moveplus.js looks this up by section id).
+window.MOVE_SECTION_EXTRAS = window.MOVE_SECTION_EXTRAS || {};
+window.MOVE_SECTION_EXTRAS.programs = () => {
+  const open = el('button', { className: 'ghost', textContent: state.mode === 'technician' ? 'Licences, Office keys, copy checks and learn mode' : 'Licences and Office keys' });
+  open.onclick = () => {
+    mig.role = 'programs';
+    show('migrate');
+  };
+  return el('div', { className: 'toolbar' }, el('span', { className: 'dim', textContent: 'Programs ticked here are installed on the new computer in Migrate, Programs, and their settings put back there.' }), open);
+};
+
 async function renderPrograms(view) {
-  view.append(el('p', { className: 'lead', textContent: 'Every program on this computer, and what happens to it: reinstalled on the new computer, copied across, left behind, or done by hand with the steps to follow. Settings for common programs move with them. Passwords and sign-ins never do.' }));
+  view.append(el('p', { className: 'lead', textContent: 'What happens to each program when a computer is moved: reinstalled, copied across, done by hand with the steps, or left behind. Settings for common programs move with them. Passwords and sign-ins never do.' }));
   const incoming = el('div');
   view.append(incoming);
   try {
@@ -21,8 +32,23 @@ async function renderPrograms(view) {
   } catch (err) {
     incoming.append(el('div', { className: 'notice bad' }, el('span', { textContent: `The programs that arrived could not be read: ${errText(err)}` })));
   }
-  view.append(el('h2', { textContent: 'On the old computer: choose what to bring' }));
-  paintReportStart(view);
+  view.append(el('h2', { textContent: 'On the old computer' }));
+  const send = el('button', { textContent: 'Go to Send' });
+  send.onclick = () => {
+    mig.role = 'send';
+    show('migrate');
+  };
+  const backup = el('button', { className: 'ghost', textContent: 'Go to Back up to a drive' });
+  backup.onclick = () => {
+    mig.role = 'backup';
+    show('migrate');
+  };
+  view.append(el('p', { className: 'lead', textContent: 'Programs are part of the move report. Send, Back up to a drive and Copy from an old drive each start with it: every program with what will happen to it, and the settings and data that go with it. Untick anything that should stay behind. Nothing on the old computer is changed.' }), el('div', { className: 'toolbar' }, send, backup));
+  view.append(paintLicences());
+  if (state.mode === 'technician' && state.info.platform === 'win32') {
+    view.append(el('h2', { textContent: 'Copy a program across: what it needs' }));
+    paintCopyChecks(view);
+  }
   if (state.mode === 'technician') {
     view.append(el('h2', { textContent: 'Learn a program\'s settings' }));
     paintLearn(view);
@@ -30,134 +56,56 @@ async function renderPrograms(view) {
   syncButtons();
 }
 
-// ---------- The old computer ----------
+// ---------- The old computer: copy checks and licences ----------
 
-function paintReportStart(view) {
+function paintCopyChecks(view) {
   const box = el('div');
-  const pick = el('select', { ariaLabel: 'The system the new computer runs' });
-  for (const p of ['win32', 'darwin', 'linux']) pick.append(el('option', { value: p, textContent: `The new computer runs ${SYS_NAME[p]}` }));
-  pick.value = PROG.target || state.info.platform;
-  const go = el('button', { className: 'big', textContent: PROG.report ? 'Check again' : 'Check programs' });
+  const go = el('button', { className: 'ghost', textContent: 'List programs that can be copied across' });
   go.onclick = async () => {
     go.disabled = true;
-    box.replaceChildren(el('p', { className: 'lead', textContent: 'Listing the installed programs and asking winget, Homebrew or the package manager about each. This takes up to two minutes...' }));
+    box.replaceChildren(el('p', { className: 'lead', textContent: 'Listing the installed programs...' }));
     try {
-      PROG.report = await api.programsReport(pick.value);
-      PROG.target = pick.value;
-      if (progHere()) paintReport(box, PROG.report);
+      const list = await api.programsCopyList();
+      if (!progHere()) return;
+      if (!list.length) box.replaceChildren(el('p', { className: 'lead note', textContent: 'No program here needs copying across: each one has an installer source, or must be installed by hand.' }));
+      else {
+        const t = el('table');
+        for (const p of list) t.append(copyCheckRow(p));
+        box.replaceChildren(el('p', { className: 'lead', textContent: 'These have no installer source. In the move report they can be ticked to copy across; here you can see what each one needs first.' }), t);
+      }
     } catch (err) {
       box.replaceChildren(el('div', { className: 'notice bad' }, el('span', { textContent: errText(err) })));
     }
     go.disabled = false;
-    go.textContent = 'Check again';
   };
-  view.append(el('div', { className: 'toolbar' }, pick, go), box);
-  if (PROG.report) paintReport(box, PROG.report);
+  view.append(el('div', { className: 'toolbar' }, go), box);
 }
 
-function paintReport(box, r) {
-  box.replaceChildren();
-  const tech = r.technician;
-  const ticked = new Set(r.ticked || r.section.items.filter((i) => i.selected).map((i) => i.id));
-  const boxes = new Map();
-  const counts = {};
-  for (const i of r.section.items) counts[i.verdict] = (counts[i.verdict] || 0) + 1;
-  box.append(el('p', { className: 'lead', textContent: `${r.computer}: ${['reinstall', 'move', 'copy', 'manual', 'skip'].filter((v) => counts[v]).map((v) => `${counts[v]} ${PROG_WORD[v].toLowerCase()}`).join(', ')}.${r.target !== r.platform ? ` The new computer runs ${SYS_NAME[r.target]}: programs with a version for it are installed, and the others get a suggested replacement.` : ''}` }));
-  for (const p of r.problems || []) box.append(el('div', { className: 'notice' }, el('span', { textContent: p })));
-  const groups = [
-    ['reinstall', 'Reinstalled on the new computer', (i) => i.id.startsWith('program:') && i.verdict === 'reinstall'],
-    ['copy', 'Copied across (Technician mode, between Windows computers)', (i) => i.verdict === 'copy'],
-    ['move', 'Settings and data that move', (i) => !i.id.startsWith('program:') && i.verdict === 'move'],
-    ['manual', 'Done by hand, with the steps', (i) => i.verdict === 'manual'],
-    ['skip', 'Left behind', (i) => i.verdict === 'skip'],
-  ];
-  for (const [verdict, title, test] of groups) {
-    const items = r.section.items.filter(test);
-    if (!items.length) continue;
-    const t = el('table');
-    for (const it of items) t.append(progRow(it, verdict, tech, ticked, boxes, r));
-    if (verdict === 'skip') box.append(el('details', {}, el('summary', { textContent: `${title} (${items.length})` }), t));
-    else box.append(el('h3', { textContent: `${title} (${items.length})` }), t);
-  }
-  const licensed = r.section.items.filter((i) => r.kinds[i.id] && r.kinds[i.id].license);
-  if (licensed.length || r.platform === 'win32') box.append(paintLicences(licensed, r));
-  const save = el('button', { className: 'big', textContent: 'Use these choices' });
-  const forget = el('button', { className: 'ghost', textContent: 'Clear the choices' });
-  save.onclick = async () => {
+function copyCheckRow(p) {
+  const body = el('td', {}, el('strong', { textContent: `${p.name}${p.version && !p.name.includes(p.version) ? ` ${p.version}` : ''}` }), el('br'), el('small', { textContent: p.why }));
+  const check = el('button', { className: 'ghost', textContent: 'Check what it needs' });
+  const out = el('div');
+  check.onclick = async () => {
+    check.disabled = true;
+    out.replaceChildren(el('p', { className: 'dim', textContent: 'Looking at its folder, registry, shortcuts, services, tasks and firewall rules...' }));
     try {
-      const ids = [...boxes].filter(([, b]) => b.checked).map(([id]) => id);
-      const c = await api.programsChoose(ids, r.target);
-      const go = el('button', { textContent: 'Go to Send' });
-      go.onclick = () => {
-        mig.role = 'send';
-        show('migrate');
-      };
-      const bk = el('button', { className: 'ghost', textContent: 'Go to Back up to a drive' });
-      bk.onclick = () => {
-        mig.role = 'backup';
-        show('migrate');
-      };
-      done.replaceChildren(el('div', { className: 'notice info' }, el('span', { textContent: `Saved: ${c.reinstall} to reinstall, ${c.copy} to copy across, settings for ${c.settings} programs and ${c.data} data folders. Send them with Send (over the network) or Back up to a drive: "Programs" is in the list there. On the new computer, open Migrate, Programs, after they arrive.` }), go, bk));
+      const c = await api.programsCopyPlan(p.id);
+      if (c.refusals.length) out.replaceChildren(el('div', { className: 'notice' }, el('span', { textContent: `It cannot be copied across: ${c.refusals.join(' ')}` })));
+      else out.replaceChildren(el('ul', { className: 'found' }, ...[`Program folder: ${c.folder} (${c.files.toLocaleString()} files, ${fmtSize(c.bytes)})`, `Program file to test: ${c.mainExe}`, ...c.folders.map((f) => `Settings folder: ${f}`), `Registry keys: ${c.keys.length}`, ...c.shortcuts.map((s) => `Shortcut: ${s}`), ...c.runs.map((s) => `Starts with Windows: ${s} (switched off at first)`), ...c.tasks.map((s) => `Scheduled task: ${s}`), ...c.firewall.map((s) => `Firewall rule: ${s}`)].map((x) => el('li', { textContent: x }))));
     } catch (err) {
-      migSafeStatus(errText(err));
+      out.replaceChildren(el('div', { className: 'notice bad' }, el('span', { textContent: errText(err) })));
     }
+    check.disabled = false;
   };
-  forget.onclick = async () => {
-    await api.programsForgetChoices();
-    done.replaceChildren(el('p', { className: 'lead note', textContent: 'The choices are cleared: Send and Back up no longer include programs.' }));
-  };
-  const done = el('div');
-  box.append(el('div', { className: 'result-foot' }, save, forget), done, el('p', { className: 'lead note', textContent: 'Nothing on this computer is changed. Programs are read where they are; only files that need cleaning (saved passwords taken out) are copied into MendKit\'s own folder first.' }));
-  syncButtons();
+  body.append(el('div', { className: 'toolbar' }, check), out);
+  return el('tr', {}, body);
 }
 
-function progRow(it, verdict, tech, ticked, boxes, r) {
-  const tags = el('span', { className: 'tag', textContent: PROG_WORD[it.verdict] || it.verdict });
-  const body = el('td', {}, el('strong', { textContent: it.name }), ' ', tags, el('br'), el('small', { textContent: `${it.detail}${it.bytes ? ` (${fmtSize(it.bytes)})` : ''}` }));
-  if (it.before) body.append(el('p', { className: 'dim', textContent: `Before, on the old computer: ${it.before}` }));
-  if (it.after) body.append(el('p', { className: 'dim', textContent: `After, on the new computer: ${it.after}` }));
-  if (tech && it.technical) body.append(el('p', { className: 'dim mono', textContent: it.technical }));
-  const chk = el('td', { className: 'chk' });
-  const canTick = verdict === 'reinstall' || verdict === 'move' || (verdict === 'copy' && tech);
-  if (canTick) {
-    const b = el('input', { type: 'checkbox', checked: ticked.has(it.id) && (verdict !== 'copy' || PROG.plans.get(it.id) === 'ok') });
-    boxes.set(it.id, b);
-    chk.append(b);
-    if (verdict === 'copy') {
-      b.disabled = PROG.plans.get(it.id) !== 'ok';
-      const check = el('button', { className: 'ghost', textContent: 'Check what it needs' });
-      const out = el('div');
-      check.onclick = async () => {
-        check.disabled = true;
-        out.replaceChildren(el('p', { className: 'dim', textContent: 'Looking at its folder, registry, shortcuts, services, tasks and firewall rules...' }));
-        try {
-          const p = await api.programsCopyPlan(it.id);
-          if (p.refusals.length) {
-            PROG.plans.set(it.id, 'refused');
-            out.replaceChildren(el('div', { className: 'notice' }, el('span', { textContent: `It cannot be copied across: ${p.refusals.join(' ')}` })));
-          } else {
-            PROG.plans.set(it.id, 'ok');
-            b.disabled = false;
-            b.checked = true;
-            out.replaceChildren(el('ul', { className: 'found' }, ...[`Program folder: ${p.folder} (${p.files.toLocaleString()} files, ${fmtSize(p.bytes)})`, `Program file to test: ${p.mainExe}`, ...p.folders.map((f) => `Settings folder: ${f}`), `Registry keys: ${p.keys.length}`, ...p.shortcuts.map((s) => `Shortcut: ${s}`), ...p.runs.map((s) => `Starts with Windows: ${s} (switched off at first)`), ...p.tasks.map((s) => `Scheduled task: ${s}`), ...p.firewall.map((s) => `Firewall rule: ${s}`)].map((t) => el('li', { textContent: t }))));
-          }
-        } catch (err) {
-          out.replaceChildren(el('div', { className: 'notice bad' }, el('span', { textContent: errText(err) })));
-        }
-        check.disabled = false;
-      };
-      body.append(el('div', { className: 'toolbar' }, check), out);
-    }
-  }
-  return el('tr', {}, chk, body);
-}
-
-function paintLicences(licensed, r) {
+function paintLicences() {
   const box = el('div', { className: 'card up' });
   box.append(el('h3', { textContent: 'Licences to sign out of or deactivate first' }));
-  if (licensed.length) box.append(el('p', { className: 'lead', textContent: `Do these on the old computer before it is wiped or handed back: ${licensed.map((i) => i.name).join(', ')}. Each one's steps are listed above under "Done by hand".` }));
-  else box.append(el('p', { className: 'lead', textContent: 'No program that needs deactivating was found.' }));
-  if (r.platform === 'win32') {
+  box.append(el('p', { className: 'lead', textContent: 'Programs licensed to this computer (Adobe, Microsoft 365, QuickBooks, antivirus and others) are listed in the move report as "By hand", with what to do on this computer before it is wiped or handed back, and on the new one afterwards.' }));
+  if (state.info.platform === 'win32') {
     const keysBtn = el('button', { className: 'ghost', textContent: 'Show Office product keys' });
     const out = el('div');
     keysBtn.onclick = async () => {
