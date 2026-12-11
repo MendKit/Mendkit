@@ -19,6 +19,7 @@ import { bundleFromOldLinux, bundleFromOldWindows } from '../engine/oldsettings'
 import { outlookPlan } from '../engine/outlook';
 import { ASSUMED_SPEED, buildReport, fileResults, ItemResult, LinkKind, matchResults, PreMoveReport, premoveHtml, ReportItem, ReportSection, reportText, withEstimate } from '../engine/premove';
 import { requireConfirmed } from '../engine/safety';
+import { thisComputer } from '../engine/appsettings';
 import { ActionStep, Engine } from '../engine/runner';
 import { ApplyEntry, applyPlan, bundleForDrive, readBundle, SettingsBundle, undoCommand, undoLabel, UndoRecord } from '../engine/sysmove';
 import { listMoveRecords, MoveRecord, topUpWords } from '../engine/topup';
@@ -53,7 +54,9 @@ const SETTINGS_PARTS = ['set-wifi', 'set-printers', 'set-drives', 'set-desktop',
 
 export function registerMoveCore(ctx: MoveCoreCtx) {
   const data = app.getPath('userData');
-  const movesDir = path.join(data, 'moves');
+  // Move records per computer: MendKit run from a USB stick keeps them with it, and a top-up on one customer's
+  // computer must only see the moves into that computer.
+  const movesDir = path.join(data, 'moves', crypto.createHash('sha256').update(thisComputer()).digest('hex').slice(0, 16));
   const arrivedDir = path.join(data, 'arrived-settings');
   const undoFile = path.join(data, 'move-undo.json');
   const speedFile = path.join(data, 'move-speed.json');
@@ -79,18 +82,24 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     }, 5000);
   }
 
-  /** A random id for this copy of MendKit, so the other side's move record for it is found again at the top-up. */
+  /**
+   * An id for this computer and account, so the other side's move record for it is found again at the top-up. A
+   * random id kept in MendKit's data folder, mixed with the computer and account: MendKit run from a USB stick
+   * keeps its data folder on the stick, and every old computer it ran on must still get its own record.
+   */
   const machineId = (): string => {
     const f = path.join(data, 'machine-id');
+    let v = '';
     try {
-      const v = fs.readFileSync(f, 'utf8').trim();
-      if (/^[0-9a-f]{16,64}$/.test(v)) return v;
+      v = fs.readFileSync(f, 'utf8').trim();
     } catch {
       /* first time */
     }
-    const v = crypto.randomBytes(16).toString('hex');
-    fs.writeFileSync(f, v);
-    return v;
+    if (!/^[0-9a-f]{16,64}$/.test(v)) {
+      v = crypto.randomBytes(16).toString('hex');
+      fs.writeFileSync(f, v);
+    }
+    return crypto.createHash('sha256').update(`${v}|${thisComputer()}`).digest('hex').slice(0, 32);
   };
   const info = () => ({ machine: machineId(), platform, user: os.userInfo().username, home, version: app.getVersion() });
 
@@ -264,7 +273,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     title: 'What does not move, and why',
     items: [
       { id: 'passwords', name: 'Saved passwords and cookies in browsers', verdict: 'manual', selected: false, detail: 'Browsers lock them to the old computer. Use the browser\'s own sync or password export (Migrate, Move saved passwords).', before: 'Turn on sync in each browser, or export its passwords (Migrate, Move saved passwords).' },
-      { id: 'programs', name: 'Programs themselves', verdict: 'manual', selected: false, detail: 'Programs are installed fresh on the new computer from the app list, not copied.' },
+      { id: 'programs', name: 'Programs themselves', verdict: 'manual', selected: false, detail: REPORT_PROVIDERS.some((p) => p.id === 'programs') ? 'Programs are installed fresh on the new computer, from the app list or the Programs section, not copied. Only a program with no installer to be had can be copied across, in Technician mode, from the Programs section.' : 'Programs are installed fresh on the new computer from the app list, not copied.' },
       { id: 'mail-accounts', name: 'Email and other account sign-ins', verdict: 'manual', selected: false, detail: 'Accounts are signed in again on the new computer; their passwords are not moved.' },
       { id: 'system', name: 'Windows, macOS or Linux itself, drivers and caches', verdict: 'skip', selected: false, detail: 'The new computer has its own system; caches and temporary files are made again.' },
       ...(role === 'olddrive' ? [{ id: 'dpapi', name: 'Wi-Fi passwords and certificate keys on the old drive', verdict: 'skip' as const, selected: false, detail: 'They are encrypted for the old computer\'s own sign-in, which only that computer can undo.' }] : []),
@@ -285,7 +294,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     const bundle = old ? old.bundle : (await capture([...SETTINGS_PARTS], { keys: false, light: true }).then((c) => (dropStaging(c.dir), c.bundle)));
     const providers: { id: string; title: string; run: () => Promise<ReportSection | null> }[] = [
       { id: 'files', title: 'Files and app settings', run: async () => ({ id: 'files', title: 'Files and app settings', items: scanned.filter((s) => !outlookIds.has(s.id) && !s.id.startsWith('game-') && s.id !== SETTINGS_ITEM && !supplied.has(s.id)).map((s) => fileItem(s, root.get(s.id) ?? '')) }) },
-      { id: 'apps', title: 'Apps', run: async () => ({ id: 'apps', title: 'Apps', items: [{ id: 'app-list', name: old ? `App list (${old.apps.length} found on the old drive)` : 'List of installed apps', verdict: 'reinstall', selected: old ? old.apps.length > 0 : true, detail: old ? `A best guess from the old program folders: ${old.apps.slice(0, 10).join(', ')}${old.apps.length > 10 ? ' and more' : ''}.` : 'The new computer reinstalls the apps it can match, even on a different system.', after: 'On the new computer, click "Reinstall apps from the old computer" on the results screen.' }] }) },
+      { id: 'apps', title: 'Apps', run: async () => ({ id: 'apps', title: 'Apps', items: [{ id: 'app-list', name: old ? `App list (${old.apps.length} found on the old drive)` : 'List of installed apps', verdict: 'reinstall', selected: old ? old.apps.length > 0 : true, detail: old ? `A best guess from the old program folders: ${old.apps.slice(0, 10).join(', ')}${old.apps.length > 10 ? ' and more' : ''}.` : `The new computer reinstalls the apps it can match, even on a different system.${REPORT_PROVIDERS.some((p) => p.id === 'programs') ? ' The Programs section lists the same programs one by one, with their settings: to leave a program out, untick it there and do not use "Reinstall apps from the old computer" for it.' : ''}`, after: 'On the new computer, click "Reinstall apps from the old computer" on the results screen.' }] }) },
       { id: 'settings', title: 'Settings', run: async () => (bundle ? settingsSection(bundle, role) : null) },
       {
         id: 'outlook',
@@ -429,7 +438,8 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     if (platform === 'win32') shell.openExternal(String(page));
     return platform === 'win32';
   });
-  const readUndo = (): (UndoRecord & { id: string; when: string; from: string })[] => {
+  /** Every record in the settings undo journal (also those of other computers, when MendKit runs from a USB stick). */
+  const readUndoAll = (): (UndoRecord & { id: string; when: string; from: string; computer?: string })[] => {
     try {
       const l = JSON.parse(fs.readFileSync(undoFile, 'utf8'));
       return Array.isArray(l) ? l : [];
@@ -437,6 +447,8 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       return [];
     }
   };
+  /** The records made on this computer: a change made on another customer's computer is never put back here. */
+  const readUndo = () => readUndoAll().filter((r) => !r.computer || r.computer === thisComputer());
   const writeUndo = (l: unknown[]) => fs.writeFileSync(undoFile, JSON.stringify(l, null, 2));
 
   ipcMain.handle('move-settings-apply', async (_e, ids: string[], confirmed?: boolean, pfxPassword?: string) => {
@@ -492,8 +504,9 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     } catch {
       /* the records still say what was asked for */
     }
-    const journal = readUndo();
+    const journal = readUndoAll();
     const when = new Date().toISOString();
+    const computer = thisComputer();
     for (const st of summary.steps) {
       if (st.status !== 'ok') continue;
       const r = recs.find((x) => x.step === st.command);
@@ -508,7 +521,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
         }
         list = names.map((name) => ({ kind: 'printer', platform, name }));
       }
-      for (const rec of list) journal.push({ ...rec, id: crypto.randomBytes(6).toString('hex'), when, from });
+      for (const rec of list) journal.push({ ...rec, id: crypto.randomBytes(6).toString('hex'), when, from, computer });
     }
     writeUndo(journal);
     // Matched back to the report, when the move started here.
@@ -527,7 +540,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       if (!def) throw new Error(r.kind === 'wallpaper' || r.kind === 'favorites' || r.kind === 'default-app' ? 'There was nothing set before, so there is nothing to put back. Change it in the system settings.' : 'This change cannot be put back automatically.');
       summary = await ctx.engine.runSteps('move-undo', `Put back: ${undoLabel(r)}`, 'command', [def], { elevated: isElevated() });
     }
-    if (summary.steps[0]?.status === 'ok') writeUndo(readUndo().filter((x) => x.id !== r.id));
+    if (summary.steps[0]?.status === 'ok') writeUndo(readUndoAll().filter((x) => x.id !== r.id));
     return summary;
   });
 

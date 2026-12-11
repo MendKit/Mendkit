@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { freeTarget, hashFile } from './migrate';
 import { PathMap, rewriteText } from './pathmap';
@@ -626,6 +627,8 @@ export interface ChangeRecord {
   publisher?: string;
   /** Customer files copied in without replacing anything. Listed, never removed by an undo. */
   dataAdded?: string[];
+  /** The computer and account it was made on (thisComputer): never acted on anywhere else. */
+  computer?: string;
   status: 'in-progress' | 'done';
 }
 
@@ -648,8 +651,25 @@ export function writeJournal(file: string, list: ChangeRecord[]): void {
   fs.renameSync(tmp, file);
 }
 
-/** Adds or replaces one record. */
+/**
+ * This computer and account, for undo records. MendKit run from a USB stick (portable mode) keeps its data folder,
+ * and so its undo records, on the stick: a record made on one customer's computer must never be acted on on the
+ * next one (a program of the same version installed there would match a copy's files and keys). The host name and
+ * home folder, and on Linux the system's own machine id.
+ */
+export function thisComputer(): string {
+  let id = '';
+  try {
+    id = fs.readFileSync('/etc/machine-id', 'utf8').trim();
+  } catch {
+    /* not Linux, or not readable */
+  }
+  return `${os.hostname()}|${os.homedir()}${id ? `|${id}` : ''}`.toLowerCase();
+}
+
+/** Adds or replaces one record, marked with the computer it was made on. */
 export function saveRecord(file: string, rec: ChangeRecord): void {
+  rec.computer ??= thisComputer();
   writeJournal(file, [...readJournal(file).filter((r) => r.id !== rec.id), rec]);
 }
 
@@ -661,6 +681,7 @@ export function saveRecord(file: string, rec: ChangeRecord): void {
  */
 export function recordProblems(rec: ChangeRecord, undoDir: string, e: PathEnv, allowPath: (p: string) => boolean = (p) => targetAllowed(p, e), allowDir: (p: string) => boolean = allowPath): string[] {
   const out: string[] = [];
+  if (rec.computer && rec.computer !== thisComputer()) out.push('it was made on another computer (MendKit run from a USB stick keeps its records with it), so it is not used here');
   const P = e.platform === 'win32' ? path.win32 : path.posix;
   const inUndo = (p: string) => P.resolve(p).toLowerCase().startsWith(P.resolve(undoDir).toLowerCase() + P.sep);
   for (const f of rec.files ?? []) {

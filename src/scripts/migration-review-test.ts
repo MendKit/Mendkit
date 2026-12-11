@@ -12,8 +12,8 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { planAccounts, rewritePaths } from '../engine/accounts';
-import { CollectUnit, PathEnv, planCollection, readJournal, ruleProblems, SANITIZERS, SettingsRule, undoRecord } from '../engine/appsettings';
-import { applyCopy, CopyPlan, planFrom, taskSwitchedOff } from '../engine/copyacross';
+import { ChangeRecord, CollectUnit, PathEnv, planCollection, readJournal, recordProblems, ruleProblems, SANITIZERS, saveRecord, SettingsRule, thisComputer, undoRecord } from '../engine/appsettings';
+import { applyCopy, copyRecordProblems, CopyPlan, planFrom, taskSwitchedOff } from '../engine/copyacross';
 import { ApplyOp, MemoryRegistry } from '../engine/registry';
 import { Channel, ItemSpec, reserveKey, runSource, settle, startDestination, walk } from '../engine/migrate';
 import { homePathMap, rewriteText } from '../engine/pathmap';
@@ -450,6 +450,22 @@ export async function smallerFixes(root: string, tmp: string): Promise<void> {
   console.log('migration review: secrets checked again as files are sent, bundle files kept inside their folder, a hive copy Windows keeps loaded still gives its answer OK');
 }
 
+/** Undo records made on another computer (MendKit run from a USB stick) are never acted on here. */
+export function recordsStayOnTheirComputer(tmp: string): void {
+  const journal = path.join(tmp, 'portable-journal.json');
+  const home = path.join(tmp, 'portable-home');
+  const file = path.join(home, '.config', 'app', 'a.ini');
+  const rec: ChangeRecord = { id: 'r1', kind: 'settings', when: '', title: 'App settings', platform: 'linux', files: [{ path: file, action: 'added', sha256: 'a'.repeat(64) }], dirs: [], values: [], keys: [], status: 'done' };
+  saveRecord(journal, rec);
+  const saved = readJournal(journal)[0];
+  const env: PathEnv = { platform: 'linux', home };
+  must(saved.computer === thisComputer() && !recordProblems(saved, path.join(tmp, 'undo'), env).length, `a record made here was refused here: ${recordProblems(saved, path.join(tmp, 'undo'), env)}`);
+  const elsewhere = { ...saved, computer: 'desktop-ann|c:\\users\\user' };
+  must(recordProblems(elsewhere, path.join(tmp, 'undo'), env).some((p) => /another computer/.test(p)), 'a record made on another computer would be acted on here');
+  must(copyRecordProblems({ ...elsewhere, kind: 'copy', folder: 'C:\\Program Files\\TinyApp', keys: ['HKLM\\SOFTWARE\\TinyApp'] }, path.join(tmp, 'undo'), { platform: 'win32', home: 'C:\\Users\\User' }).some((p) => /another computer/.test(p)), 'a copy made on another computer could be removed here');
+  console.log('migration review: undo records are marked with their computer and never acted on on another (MendKit on a USB stick) OK');
+}
+
 export async function migrationReviewTests(root: string): Promise<void> {
   void root;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mendkit-review-'));
@@ -463,6 +479,7 @@ export async function migrationReviewTests(root: string): Promise<void> {
     rulesNeverAutostart(root, tmp);
     await copyAcrossFixes(tmp);
     await smallerFixes(root, tmp);
+    recordsStayOnTheirComputer(tmp);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

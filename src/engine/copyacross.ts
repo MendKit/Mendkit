@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ChangeRecord, FileChange, mkdirRecorded, PathEnv, readJournal, recordProblems, saveRecord, SECRET_FILE, SECRET_KEY, SECRET_VALUE, sha256, undoRecord, writeJournal } from './appsettings';
+import { ChangeRecord, FileChange, mkdirRecorded, PathEnv, readJournal, recordProblems, saveRecord, SECRET_FILE, SECRET_KEY, SECRET_VALUE, sha256, thisComputer, undoRecord, writeJournal } from './appsettings';
 import { ItemSpec } from './migrate';
 import { PathMap, rewritePath } from './pathmap';
 import { ApplyOp, normKey, RegKeyDump, RegistryIO, RegType, UndoValue } from './registry';
@@ -555,7 +555,7 @@ export async function applyCopy(o: { plan: CopyPlan; staged: { part: string; dir
   const ops = copyRegistryOps(plan, map);
   const present = await o.reg.exists(plan.topKeys);
   if (present.length) return { ok: false, note: `${plan.name} already has settings in the registry here (${present[0]}), so the copy was refused. Nothing was changed.`, tested: false };
-  const rec: ChangeRecord = { id: o.recordId, kind: 'copy', when: new Date().toISOString(), title: `${plan.name} (copied across)`, platform: 'win32', files: [], dirs: [], values: [], keys: [], extras: [], status: 'in-progress', folder: t.folder, publisher: plan.publisher };
+  const rec: ChangeRecord = { id: o.recordId, kind: 'copy', when: new Date().toISOString(), title: `${plan.name} (copied across)`, platform: 'win32', files: [], dirs: [], values: [], keys: [], extras: [], status: 'in-progress', folder: t.folder, publisher: plan.publisher, computer: thisComputer() };
   const save = () => writeJournal(o.journal, [...readJournal(o.journal).filter((x) => x.id !== rec.id), rec]);
   const placed = placeFiles(t, rec, o.journal, write);
   const r = await o.reg.apply(ops.ops);
