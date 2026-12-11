@@ -11,6 +11,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { Worker } from 'worker_threads';
 import { BurnInOptions, BurnInRecord, burnInResults, decideStop, DriveResult, fmtMinutes, GpuStats, Part, PART_NAME, planBurnIn, safeMemoryMb, Sample, VERDICT_TEXT, verdict } from '../engine/burnin';
+import { computerKey } from '../engine/computerkey';
 import { RunSummary, StepResult } from '../engine/types';
 import { availableMemory, CPU_UNIT, CPU_WORKER, DiskInfo, HelperTarget, MEM_WORKER, restartedSince, Sampler, startHelper, VolumeInfo } from './burninprobe';
 
@@ -54,7 +55,12 @@ export interface RunDeps {
   memoryAvailable?: () => Promise<number>;
   /** Written at the start and removed at the end, so a run cut short by a restart is found later. */
   markerFile?: string;
+  /** The computer this runs on (computerKey); worked out when not given. */
+  computer?: string;
 }
+
+/** The "burn-in running" marker for this computer: one per computer, as a USB stick's MendKit visits many. */
+export const markerName = (computer: string = computerKey()) => `burnin-running-${computer}.json`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -83,7 +89,7 @@ export class BurnIn {
 
   constructor(private o: BurnInOptions, private d: RunDeps) {
     const now = new Date().toISOString();
-    this.record = { version: d.version, options: o, startedAt: now, finishedAt: now, ended: 'done', endReason: '', seconds: 0, ran: [], cpu: null, memory: null, gpu: null, drives: [], samples: [], hardwareErrors: null, sensorsNote: '' };
+    this.record = { version: d.version, options: o, startedAt: now, finishedAt: now, ended: 'done', endReason: '', seconds: 0, ran: [], cpu: null, memory: null, gpu: null, drives: [], samples: [], hardwareErrors: null, sensorsNote: '', computer: d.computer ?? computerKey() };
   }
 
   /** The technician pressed Stop. */
@@ -106,7 +112,7 @@ export class BurnIn {
     const total = phases.length ? phases[phases.length - 1].endSec : 0;
     if (this.d.markerFile) {
       fs.mkdirSync(path.dirname(this.d.markerFile), { recursive: true });
-      fs.writeFileSync(this.d.markerFile, JSON.stringify({ startedAt: r.startedAt, pid: process.pid, options: this.o, version: this.d.version }));
+      fs.writeFileSync(this.d.markerFile, JSON.stringify({ startedAt: r.startedAt, pid: process.pid, options: this.o, version: this.d.version, computer: r.computer }));
     }
     const elapsed = () => (Date.now() - t0) / 1000;
     let phaseIndex = 0;
@@ -411,8 +417,8 @@ export function readBurnIn(logDir: string, logFile: string): BurnInRecord | null
   }
 }
 
-/** The newest saved burn-in, if any. */
-export function latestBurnIn(logDir: string): { record: BurnInRecord; logFile: string } | null {
+/** The newest saved burn-in run on this computer, if any (a USB stick's logs also hold other computers'). */
+export function latestBurnIn(logDir: string, computer: string = computerKey()): { record: BurnInRecord; logFile: string } | null {
   let names: string[] = [];
   try {
     names = fs.readdirSync(logDir).filter((n) => n.endsWith('_burn-in.burnin')).sort();
@@ -422,7 +428,7 @@ export function latestBurnIn(logDir: string): { record: BurnInRecord; logFile: s
   for (const n of names.reverse()) {
     const logFile = path.join(logDir, n.replace(/\.burnin$/, '.log'));
     const r = readBurnIn(logDir, logFile);
-    if (r) return { record: r, logFile };
+    if (r && r.computer === computer) return { record: r, logFile };
   }
   return null;
 }
@@ -431,13 +437,15 @@ export function latestBurnIn(logDir: string): { record: BurnInRecord; logFile: s
  * A burn-in that was still running when MendKit last closed: the computer restarted (a crash or power loss
  * under load fails it) or MendKit closed. Its own temporary test files are removed, and a result is saved.
  */
-export async function recoverInterrupted(markerFile: string, logDir: string): Promise<RunSummary | null> {
-  let m: { startedAt: string; options: BurnInOptions; version: string; pid: number };
+export async function recoverInterrupted(markerFile: string, logDir: string, computer: string = computerKey()): Promise<RunSummary | null> {
+  let m: { startedAt: string; options: BurnInOptions; version: string; pid: number; computer?: string };
   try {
     m = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
   } catch {
     return null;
   }
+  // Only the computer it ran on can say whether it restarted, and has its test files: leave another's alone.
+  if (m.computer !== computer) return null;
   fs.rmSync(markerFile, { force: true });
   // Test files the write test left behind when the computer stopped: only MendKit's own folders.
   for (const dir of m.options?.writeDirs ?? []) {
@@ -459,6 +467,6 @@ export async function recoverInterrupted(markerFile: string, logDir: string): Pr
   const started = new Date(m.startedAt);
   const re = await restartedSince(started);
   const now = new Date().toISOString();
-  const r: BurnInRecord = { version: m.version, options: m.options, startedAt: m.startedAt, finishedAt: now, ended: re.restarted ? 'crashed' : 'stopped', endReason: re.restarted ? `The computer restarted or lost power during the burn-in.${re.detail} Under load this usually means overheating, a faulty power supply, unstable memory or processor, or an overclock.` : 'MendKit closed during the burn-in, so it did not finish.', seconds: 0, ran: m.options?.parts ?? [], cpu: null, memory: null, gpu: null, drives: [], samples: [], hardwareErrors: null, sensorsNote: '' };
+  const r: BurnInRecord = { version: m.version, options: m.options, startedAt: m.startedAt, finishedAt: now, ended: re.restarted ? 'crashed' : 'stopped', endReason: re.restarted ? `The computer restarted or lost power during the burn-in.${re.detail} Under load this usually means overheating, a faulty power supply, unstable memory or processor, or an overclock.` : 'MendKit closed during the burn-in, so it did not finish.', seconds: 0, ran: m.options?.parts ?? [], cpu: null, memory: null, gpu: null, drives: [], samples: [], hardwareErrors: null, sensorsNote: '', computer };
   return saveBurnIn(logDir, r);
 }

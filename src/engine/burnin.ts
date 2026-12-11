@@ -360,6 +360,12 @@ export interface BurnInRecord {
   /** Windows hardware error reports (WHEA) during the run, Linux machine-check errors. */
   hardwareErrors: { corrected: number; fatal: number; lines: string[] } | null;
   sensorsNote: string;
+  /** The computer it ran on (computerKey), and its identity and parts as they were then, for the certificate. */
+  computer?: string;
+  machine?: { maker: string; model: string; serial: string };
+  specs?: { label: string; value: string }[];
+  /** The shop job linked to that computer, when there was one. */
+  job?: { number: number; customer: string } | null;
 }
 
 export interface PartResult {

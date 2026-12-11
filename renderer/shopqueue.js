@@ -407,7 +407,9 @@ function paintShopJob(view) {
 
   // The computer
   view.append(el('h2', { textContent: 'The computer' }));
-  const here = j.computer.checkinId && info.checkins.includes(j.computer.checkinId);
+  // Linked here: the same computer (its own key) and its check-in is in this MendKit, which on a USB stick also
+  // holds other customers' check-ins.
+  const here = !!j.computer.checkinId && j.computer.computerId === info.computer && info.checkins.includes(j.computer.checkinId);
   const c = j.computer;
   const facts = [c.maker || c.model ? `${[c.maker, c.model].filter(Boolean).join(' ')}` : '', c.serial ? `serial ${c.serial}` : '', c.os, c.cpu, c.memory].filter(Boolean).join(', ');
   if (here) {
@@ -504,7 +506,7 @@ JOB_EXTRAS.push(async (view, checkinId) => {
   let job = null;
   if (info.folder && info.reachable && state.mode === 'technician') {
     try {
-      job = (await api.shopList({ status: 'all' })).jobs.find((x) => x.computer.checkinId === checkinId) || null;
+      job = (await api.shopList({ status: 'all' })).jobs.find((x) => x.computer.checkinId === checkinId && x.computer.computerId === info.computer) || null;
     } catch {
       /* the folder is not reachable now */
     }

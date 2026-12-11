@@ -4024,7 +4024,8 @@
      "Temperatures: Windows through LibreHardwareMonitor when it runs (otherwise the ACPI zone, NVIDIA through nvidia-smi and, as administrator, drive SMART temperatures), with the processor's speed and \"% Performance Limit\" from Windows' own counters (a limit under 100% counts as slowed) and graphics load from the GPU engine counters. Linux through sensors -j or /sys/class/hwmon, cpufreq and the Intel throttle counters, amdgpu busy percent. Mac through pmset -g therm, and powermetrics with the password (die temperatures on Intel, thermal pressure and cluster frequencies on Apple silicon).",
      "The graphics load is WebGL 2 in a separate MendKit window. Each frame is timed with a read-back, so the time is the card's; the work per frame is adjusted to about 25 ms, which keeps the card busy without tripping the driver's watchdog. A computer with no hardware graphics driver runs in software (SwiftShader, llvmpipe): MendKit names the renderer and marks graphics as not tested.",
      "The drive read samples 256 one-megabyte blocks spread across the whole drive per pass, over and over; reads over a second are counted as slow (on a hard drive, often a weak area). Reading the whole surface of a drive needs administrator rights (Windows: run as administrator; Mac and Linux: the password is asked for).",
-     "A burn-in that was running when MendKit or the computer stopped is found at the next start: if the computer restarted it is recorded as failed, with a blue screen or power loss named on Windows; the write test's leftover file is removed."
+     "A burn-in that was running when MendKit or the computer stopped is found at the next start: if the computer restarted it is recorded as failed, with a blue screen or power loss named on Windows; the write test's leftover file is removed.",
+     "Run from the technician USB, MendKit keeps each computer's burn-ins apart by the computer's own id: \"Last burn-in\" is always this computer's, and a certificate describes the computer as it was when tested (its model, serial number and parts are saved with the result), wherever it is printed."
     ]
    }
   ]
@@ -4208,7 +4209,8 @@
      "One JSON file per job in \"MendKit Jobs/jobs\". Each save is written to a temporary file and renamed over the job, and the version it replaces is kept in \"jobs/.prev\", so a file cut short by a computer switching off is put back from that copy (and the screen says so). A file with no good copy is moved to \"damaged\", never deleted.",
      "While it saves, MendKit holds a lock file in \".locks\" (released straight after; one left by a computer that stopped is broken after 30 seconds). Each save names the version it started from; if another computer saved in between, the two are merged field by field and lists are joined, with removed notes and parts remembered so a merge does not bring them back.",
      "A sync program's \"conflicted copy\" of a job is merged in and moved to \"merged-copies\". Job numbers are claimed with a file in \"numbers\" that only one computer can create; two computers offline from a synced folder can still pick the same number, and the list says so. The QR code holds the job's unique id, so scanning always opens the right one.",
-     "Nothing in the folder is deleted by MendKit except its own lock and temporary files."
+     "Nothing in the folder is deleted by MendKit except its own lock and temporary files.",
+     "A MendKit on the technician USB keeps one data folder for every customer's computer it is used on. A job is linked to a computer by that computer's own id (from Windows, macOS or Linux, kept in the job only as a scrambled key), so one customer's job never shows as \"on this computer\" on the next customer's computer, even though the stick holds both check-ins."
     ]
    }
   ]

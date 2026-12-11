@@ -137,6 +137,11 @@ things need a real computer and a person. Tick these on a bench machine before e
       --unattended: the notification names the problem and the shop; Email opens a draft to the shop in the mail
       program and sends nothing. Turn off on the Dashboard needs no Technician mode.
 
+- [ ] Technician USB with two customers' computers: run MendKit from the stick on computer A, Start work on a job,
+      run a short burn-in. Move the stick to computer B: the Job queue shows A's job as linked to another computer
+      (not "this computer"), Hardware Tests shows no "Last burn-in" until one runs on B, and B's check-in job
+      screens do not show A's shop job. Back on A, everything shows as before.
+
 ## Windows
 - [ ] Installer on Windows 11 x64 and on a Windows on ARM laptop (Surface or Snapdragon) if one is available.
 - [ ] Windows 11 upgrade on a Windows 10 computer: readiness lines are right; on an unsupported one the choices

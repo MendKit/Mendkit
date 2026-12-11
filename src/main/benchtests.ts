@@ -4,12 +4,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { certificateHtml, cleanOptions, DEFAULT_LIMITS, GpuStats, PRESET_MINUTES, safeMemoryMb } from '../engine/burnin';
 import { onPath } from '../engine/catalog';
-import { appleDiagnosticsSteps, APPLE_MEMORY_CODES, memdiagResult, MEMTEST86_READING, memtesterCommand, memtesterResult, parseMemdiagEvents, parseMemtester } from '../engine/memtest';
+import { appleDiagnosticsSteps, APPLE_MEMORY_CODES, requestedOn, memdiagResult, MEMTEST86_READING, memtesterCommand, memtesterResult, parseMemdiagEvents, parseMemtester } from '../engine/memtest';
 import { requireConfirmed } from '../engine/safety';
 import { Engine } from '../engine/runner';
 import { RunSummary } from '../engine/types';
 import { availableMemory, hardwareErrorsSince, listDisks, listVolumes, makeSampler, readMemdiagXml } from './burninprobe';
-import { BurnIn, GpuDriver, latestBurnIn, readBurnIn, recoverInterrupted, saveBurnIn } from './burninrun';
+import { BurnIn, GpuDriver, latestBurnIn, markerName, readBurnIn, recoverInterrupted, saveBurnIn } from './burninrun';
+import { computerKey } from '../engine/computerkey';
 import { saveNewFile } from './job';
 import { friendlyOsName, getSpecs, isElevated } from './system';
 
@@ -98,9 +99,10 @@ function gpuDriver(): GpuDriver {
 }
 
 export function registerBenchTests(ctx: BenchCtx): void {
-  const marker = userFile('burnin-running.json');
+  // One marker per computer: a USB stick's MendKit visits many, and only this one can tell whether it restarted.
+  const marker = userFile(markerName(computerKey()));
   // A burn-in still marked as running means the computer restarted or MendKit closed during it.
-  void recoverInterrupted(marker, ctx.logDir).catch(() => undefined);
+  void recoverInterrupted(marker, ctx.logDir, computerKey()).catch(() => undefined);
 
   let current: BurnIn | null = null;
   const send = (e: object) => ctx.getWin()?.webContents.send('mendkit:burnin', e);
@@ -157,8 +159,10 @@ export function registerBenchTests(ctx: BenchCtx): void {
     send({ type: 'start', options: o });
     try {
       const rec = await b.run();
-      const job = await ctx.jobRef().catch(() => null);
-      if (job) (rec as typeof rec & { job?: unknown }).job = job;
+      // The certificate describes the computer that was tested, whatever computer it is printed on later.
+      rec.machine = machine();
+      rec.specs = await certSpecs(rec.gpu).catch(() => []);
+      rec.job = await ctx.jobRef().catch(() => null);
       const s = saveBurnIn(ctx.logDir, rec);
       send({ type: 'end', summary: s });
       return s;
@@ -174,11 +178,13 @@ export function registerBenchTests(ctx: BenchCtx): void {
 
   /** The certificate for a saved burn-in (the newest when no log is named), as a PDF or printed. */
   ipcMain.handle('burnin-certificate', async (_e, logFile: string | null, how: 'pdf' | 'print') => {
-    const found = logFile ? { record: readBurnIn(ctx.logDir, String(logFile)), logFile: String(logFile) } : latestBurnIn(ctx.logDir);
+    const found = logFile ? { record: readBurnIn(ctx.logDir, String(logFile)), logFile: String(logFile) } : latestBurnIn(ctx.logDir, computerKey());
     const r = found?.record;
-    if (!r) throw new Error('There is no saved burn-in to make a certificate from. Run one first.');
-    const m = machine();
-    const html = certificateHtml({ record: r, shop: ctx.settings.helpContact ?? { name: '', email: '', phone: '' }, machine: m, specs: await certSpecs(r.gpu), job: (r as typeof r & { job?: { number: number; customer: string } }).job ?? null });
+    if (!r) throw new Error('There is no saved burn-in on this computer to make a certificate from. Run one first.');
+    // The computer as it was when tested. A record without it can only be described on the computer it ran on.
+    if (!r.machine && r.computer !== computerKey()) throw new Error('That burn-in was run on another computer. Make its certificate on that computer.');
+    const m = r.machine ?? machine();
+    const html = certificateHtml({ record: r, shop: ctx.settings.helpContact ?? { name: '', email: '', phone: '' }, machine: m, specs: r.specs?.length ? r.specs : await certSpecs(r.gpu), job: r.job ?? null });
     let file: string | null = null;
     if (how !== 'print') {
       file = await saveNewFile(ctx.getWin(), 'Save the burn-in certificate', app.getPath('documents'), `Burn-in certificate - ${[m.maker, m.model].filter(Boolean).join(' ').replace(/[^\p{L}\p{N} .-]+/gu, '').trim() || 'computer'} - ${r.finishedAt.slice(0, 10)}.pdf`, { name: 'PDF', extensions: ['pdf'] });
@@ -199,9 +205,10 @@ export function registerBenchTests(ctx: BenchCtx): void {
   // ---------- Memory test ----------
 
   const requested = userFile('memtest-requested.json');
+  // Asked for on this computer only: a USB stick's MendKit must not say "waiting for the restart" on the next one.
   const readRequested = (): string | null => {
     try {
-      return String(JSON.parse(fs.readFileSync(requested, 'utf8')).at ?? '') || null;
+      return requestedOn(JSON.parse(fs.readFileSync(requested, 'utf8')), computerKey());
     } catch {
       return null;
     }
@@ -223,7 +230,7 @@ export function registerBenchTests(ctx: BenchCtx): void {
     if (process.platform !== 'win32') throw new Error('Windows Memory Diagnostic is part of Windows.');
     const exe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'MdSched.exe');
     if (!fs.existsSync(exe)) throw new Error('Windows Memory Diagnostic (MdSched.exe) is not on this computer.');
-    fs.writeFileSync(requested, JSON.stringify({ at: new Date().toISOString() }));
+    fs.writeFileSync(requested, JSON.stringify({ at: new Date().toISOString(), computer: computerKey() }));
     const err = await shell.openPath(exe);
     if (err) throw new Error(`Windows Memory Diagnostic could not be opened: ${err}`);
     return true;

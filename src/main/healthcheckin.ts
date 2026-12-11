@@ -1,7 +1,8 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
-import { cleanHealthSettings, HealthFinding, healthFindings, healthNotification, HealthSettings, worstLevel } from '../engine/healthcheckin';
+import { computerKey } from '../engine/computerkey';
+import { cleanHealthSettings, HealthFinding, healthFindings, healthNotification, HealthSettings, onHere, worstLevel } from '../engine/healthcheckin';
 import { requireConfirmed } from '../engine/safety';
 import { Engine } from '../engine/runner';
 import { Catalog, RunSummary } from '../engine/types';
@@ -26,12 +27,17 @@ export interface HealthCtx {
 }
 
 const file = () => path.join(app.getPath('userData'), 'health-checkin.json');
-export function readHealth(): HealthSettings {
+function readSaved(): HealthSettings {
   try {
     return cleanHealthSettings(JSON.parse(fs.readFileSync(file(), 'utf8')));
   } catch {
     return cleanHealthSettings({});
   }
+}
+/** The setting as it applies to this computer: off unless it was turned on here (its own key). */
+export function readHealth(): HealthSettings {
+  const s = readSaved();
+  return onHere(s, computerKey()) ? s : { ...s, on: false };
 }
 const writeHealth = (s: HealthSettings) => fs.writeFileSync(file(), JSON.stringify(s, null, 1));
 
@@ -65,7 +71,7 @@ async function check(summary: RunSummary | null): Promise<{ summary: RunSummary;
   const facts = await healthFacts({ userData: app.getPath('userData'), summary: summary ?? (await probeRun(c.engine, c.catalog)) });
   const findings = healthFindings(facts);
   const s = saveHealthRun(c.logDir, findings, new Date(), readHealth().job);
-  writeHealth({ ...readHealth(), lastRun: s.startedAt, lastLevel: s.overall });
+  if (readSaved().computer === computerKey()) writeHealth({ ...readSaved(), lastRun: s.startedAt, lastLevel: s.overall });
   return { summary: s, findings };
 }
 
@@ -107,7 +113,8 @@ export function registerHealthCheckin(ctx: HealthCtx): void {
   ipcMain.handle('health-status', () => {
     const c = contact();
     let last: { logFile: string; summary: RunSummary } | null = null;
-    try {
+    // Only this computer's own checks: a data folder that came from another computer shows none of its results.
+    if (readSaved().computer === computerKey()) try {
       const names = fs.readdirSync(ctx.logDir).filter((n) => n.endsWith('_health-checkin.json')).sort();
       if (names.length) {
         const summary = JSON.parse(fs.readFileSync(path.join(ctx.logDir, names[names.length - 1]), 'utf8')) as RunSummary;
@@ -126,14 +133,16 @@ export function registerHealthCheckin(ctx: HealthCtx): void {
     if (ctx.portable) throw new Error('This copy of MendKit runs from a USB stick or a portable folder that leaves with you. Install MendKit on this computer first, then turn the health check-in on.');
     const c = contact();
     if (!c.name.trim() || !(c.email.trim() || c.phone.trim())) throw new Error('Fill in Technician contact (Get help) first: the shop\'s name and an email or phone number, so the customer knows who to contact.');
-    const s: HealthSettings = { ...readHealth(), on: true, since: new Date().toISOString(), shop: { name: c.name, phone: c.phone, email: c.email }, job: Number.isInteger(job) && (job as number) > 0 ? (job as number) : null };
+    const s: HealthSettings = { ...readSaved(), on: true, computer: computerKey(), since: new Date().toISOString(), shop: { name: c.name, phone: c.phone, email: c.email }, job: Number.isInteger(job) && (job as number) > 0 ? (job as number) : null };
     writeHealth(s);
     return s;
   });
 
   ipcMain.handle('health-disable', () => {
     // The customer can turn it off at any time, from the Dashboard, with no question.
-    const s = { ...readHealth(), on: false };
+    // Only this computer's own setting is changed; one saved for another computer is left as it is.
+    if (readSaved().computer !== computerKey()) return readHealth();
+    const s = { ...readSaved(), on: false };
     writeHealth(s);
     return s;
   });

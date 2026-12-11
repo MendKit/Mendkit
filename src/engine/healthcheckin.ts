@@ -13,8 +13,12 @@
  * shop's job number when known, and the last check's findings. No customer name, no file names.
  */
 
+import { isComputerKey } from './computerkey';
+
 export interface HealthSettings {
   on: boolean;
+  /** The computer it was turned on for (computerKey). On any other computer it counts as off. */
+  computer: string;
   since: string;
   shop: { name: string; phone: string; email: string };
   /** The shop's job number for this computer, so the shop can find it. */
@@ -29,6 +33,7 @@ export function cleanHealthSettings(x: any): HealthSettings {
   const d = (v: unknown) => (isNaN(new Date(String(v ?? '')).getTime()) ? '' : new Date(String(v)).toISOString());
   return {
     on: o.on === true,
+    computer: isComputerKey(o.computer) ? o.computer : '',
     since: d(o.since),
     shop: { name: s(o.shop?.name, 80), phone: s(o.shop?.phone, 40), email: s(o.shop?.email, 200) },
     job: Number.isInteger(o.job) && o.job > 0 ? o.job : null,
@@ -36,6 +41,12 @@ export function cleanHealthSettings(x: any): HealthSettings {
     lastLevel: ['good', 'attention', 'problem'].includes(o.lastLevel) ? o.lastLevel : '',
   };
 }
+
+/**
+ * On for this computer: turned on here, by its own key. A copy of MendKit's data folder on another computer (a
+ * technician's USB stick, a migrated profile) never tells that computer's owner to call the shop.
+ */
+export const onHere = (s: HealthSettings, computer: string): boolean => s.on && isComputerKey(computer) && s.computer === computer;
 
 /** What the monthly check found on this computer. null means it could not be read. */
 export interface HealthFacts {

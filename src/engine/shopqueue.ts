@@ -21,6 +21,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { isComputerKey } from './computerkey';
 import { mentionsPassword } from './handback';
 import { toCsv } from './sysinfo';
 
@@ -48,6 +49,11 @@ export interface JobComputer {
   hostname: string;
   /** The check-in on that computer (its snapshot, hand-back checks and job report). */
   checkinId: string;
+  /**
+   * The computer's own key (computerKey: a hash of the system's id for it). A MendKit on a technician's USB stick
+   * holds the check-ins of many customers' computers; only this says which computer the job is linked to.
+   */
+  computerId: string;
   linkedAt: string;
 }
 
@@ -150,7 +156,7 @@ const iso = (v: unknown) => {
 const idOr = (v: unknown) => (isJobId(v) ? String(v).toLowerCase() : crypto.randomUUID());
 
 export function emptyComputer(): JobComputer {
-  return { description: '', maker: '', model: '', serial: '', os: '', cpu: '', memory: '', hostname: '', checkinId: '', linkedAt: '' };
+  return { description: '', maker: '', model: '', serial: '', os: '', cpu: '', memory: '', hostname: '', checkinId: '', computerId: '', linkedAt: '' };
 }
 
 function cleanComputer(c: any): JobComputer {
@@ -166,6 +172,7 @@ function cleanComputer(c: any): JobComputer {
     memory: str(o.memory, 60),
     hostname: str(o.hostname, 100),
     checkinId: isJobId(o.checkinId) ? String(o.checkinId) : e.checkinId,
+    computerId: isComputerKey(o.computerId) ? o.computerId : e.computerId,
     linkedAt: iso(o.linkedAt),
   };
 }
@@ -319,6 +326,24 @@ export function mergeCopies(a: ShopJob, b: ShopJob): ShopJob {
   mergeLists(out, a, b);
   out.rev = Math.max(a.rev, b.rev);
   return out;
+}
+
+// ---------- Which job belongs to this computer ----------
+
+/**
+ * True when the job is linked to this computer: the same computer key, and its check-in is in this MendKit's
+ * check-ins. A check-in id alone is not enough: a USB stick's MendKit holds other customers' check-ins too.
+ */
+export function linkedHere(j: ShopJob, computer: string, checkinIds: Iterable<string>): boolean {
+  if (!j.computer.checkinId || !isComputerKey(computer) || j.computer.computerId !== computer) return false;
+  for (const id of checkinIds) if (id === j.computer.checkinId) return true;
+  return false;
+}
+
+/** The open job linked to this computer (the newest, if it came in more than once), or null. */
+export function jobForComputer(jobs: ShopJob[], computer: string, checkinIds: Iterable<string>): ShopJob | null {
+  const ids = [...checkinIds];
+  return jobs.filter((j) => j.status !== 'picked-up' && linkedHere(j, computer, ids)).sort((a, b) => b.number - a.number)[0] ?? null;
 }
 
 // ---------- Plain-language helpers ----------
@@ -659,7 +684,7 @@ export class JobQueue {
     for (const x of [...b.notes, ...b.parts, ...b.time]) if (!keep.has(x.id) && !m.removed.includes(x.id)) m.removed.push(x.id);
     for (const f of SCALAR_FIELDS) if (!same(getField(b, f), getField(m, f))) m.fieldTimes[f] = now;
     if (m.status !== b.status) m.history.push({ id: crypto.randomUUID(), at: now, by: who, text: `Status: ${STATUS_LABEL[m.status]}` });
-    if (m.computer.checkinId && m.computer.checkinId !== b.computer.checkinId) m.history.push({ id: crypto.randomUUID(), at: now, by: who, text: `Linked to the computer ${m.computer.hostname || m.computer.model || ''}`.trim() });
+    if (m.computer.checkinId && (m.computer.checkinId !== b.computer.checkinId || m.computer.computerId !== b.computer.computerId)) m.history.push({ id: crypto.randomUUID(), at: now, by: who, text: `Linked to the computer ${m.computer.hostname || m.computer.model || ''}`.trim() });
     return this.withLock(m.id, () => {
       const theirs = this.read(m.id);
       if (!theirs) throw new Error(`Job ${m.number} is no longer in the shared folder. It may have been moved or the folder is not reachable.`);

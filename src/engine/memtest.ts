@@ -48,6 +48,12 @@ export interface MemResult {
   at?: string;
 }
 
+/** When the memory test was asked for on this computer, from MendKit's own record of the request (null otherwise). */
+export function requestedOn(rec: any, computer: string): string | null {
+  const at = rec && typeof rec === 'object' && rec.computer === computer ? String(rec.at ?? '') : '';
+  return at && !isNaN(new Date(at).getTime()) ? at : null;
+}
+
 /** The newest result in plain words, and whether a test asked for at `requestedAt` has run yet. */
 export function memdiagResult(events: MemdiagEvent[], requestedAt?: string | null): MemResult {
   const last = events[0];

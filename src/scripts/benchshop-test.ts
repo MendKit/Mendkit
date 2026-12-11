@@ -22,7 +22,8 @@ import { encodeQr, formatBits, penalty, qrPixels, qrSvg, readMatrix } from '../e
 import { consentLines, intakeFormHtml, labelHtml } from '../engine/shopforms';
 import * as Q from '../engine/shopqueue';
 import { CPU_UNIT, DRIVE_HELPER, makeSampler, startHelper } from '../main/burninprobe';
-import { BurnIn, burnInSummary, recoverInterrupted, saveBurnIn } from '../main/burninrun';
+import { BurnIn, burnInSummary, latestBurnIn, markerName, recoverInterrupted, saveBurnIn } from '../main/burninrun';
+import { computerKey, isComputerKey } from '../engine/computerkey';
 
 const must = (cond: unknown, msg: string) => {
   if (!cond) throw new Error(`bench-shop: ${msg}`);
@@ -173,6 +174,8 @@ function burnInResultsAndCertificate(): void {
   must(!html.includes('Ann <Example>'), 'the certificate does not escape text');
   const bare = B.certificateHtml({ record: record({ ended: 'heat', endReason: 'Too hot.' }), shop: { name: '', phone: '', email: '' }, machine: { maker: '', model: '', serial: '' }, specs: [] });
   must(bare.includes('FAILED') && !bare.includes('class="shop"') && !/Hadlock|Corner Computer/i.test(bare), 'a certificate with no shop set must have no shop heading');
+  const tested = B.certificateHtml({ record: record({ machine: { maker: 'Lenovo', model: 'ThinkPad T14', serial: 'PF1' } }), shop, machine: { maker: 'Lenovo', model: 'ThinkPad T14', serial: 'PF1' }, specs: [] });
+  must(tested.includes('Lenovo ThinkPad T14') && tested.includes('PF1'), 'the certificate does not describe the tested computer');
   const sum = burnInSummary(ok, '/x/a_burn-in.log');
   must(sum.overall === 'good' && sum.steps[0].command === 'burnin-verdict' && sum.steps.some((s) => s.command === 'burnin-gpu'), 'the burn-in summary for Reports and the job report is wrong');
   console.log('burn-in: plan, limits, auto-stop on heat, battery and macOS pressure, sensor output from all three systems, results, verdicts and certificate OK');
@@ -232,20 +235,32 @@ async function burnInRun(tmp: string): Promise<void> {
   fs.mkdirSync(left);
   fs.writeFileSync(path.join(left, 'test.tmp'), 'x');
   const opts = B.cleanOptions({ parts: ['cpu', 'drives'], minutes: 60, writeDirs: [wdir] });
-  fs.writeFileSync(marker, JSON.stringify({ startedAt: new Date(Date.now() - 5000).toISOString(), pid: 1, options: opts, version: 't' }));
   const logs = path.join(tmp, 'logs');
+  // A USB stick's MendKit visits many computers: a marker from another computer is left alone, files and all.
+  const here = computerKey();
+  const other = computerKey('another computer|/home/someone');
+  must(isComputerKey(here) && isComputerKey(other) && here !== other && computerKey() === here && markerName(here) !== markerName(other), 'computer keys are not stable, distinct 32-character keys');
+  fs.writeFileSync(marker, JSON.stringify({ startedAt: new Date(Date.now() - os.uptime() * 1000 - 3600000).toISOString(), pid: 1, options: opts, version: 't', computer: other }));
+  must((await recoverInterrupted(marker, logs, here)) === null && fs.existsSync(marker) && fs.existsSync(path.join(left, 'test.tmp')), 'another computer\'s burn-in marker was acted on here');
+  fs.writeFileSync(marker, JSON.stringify({ startedAt: new Date(Date.now() - 5000).toISOString(), pid: 1, options: opts, version: 't', computer: here }));
   const s1 = await recoverInterrupted(marker, logs);
   must(s1 && s1.overall === 'attention' && /MendKit closed/.test(s1.steps[0].friendly.message) && !fs.existsSync(marker) && !fs.existsSync(left) && fs.existsSync(path.join(wdir, 'customer file.txt')), 'a burn-in cut short by MendKit closing was not reported, or its test file was not removed');
-  fs.writeFileSync(marker, JSON.stringify({ startedAt: new Date(Date.now() - os.uptime() * 1000 - 3600000).toISOString(), pid: 1, options: opts, version: 't' }));
+  fs.writeFileSync(marker, JSON.stringify({ startedAt: new Date(Date.now() - os.uptime() * 1000 - 3600000).toISOString(), pid: 1, options: opts, version: 't', computer: here }));
   const s2 = await recoverInterrupted(marker, logs);
   must(s2 && s2.overall === 'problem' && s2.steps.some((x) => /restarted/.test(x.friendly.title)), 'a restart during a burn-in did not fail it');
   must(await recoverInterrupted(marker, logs) === null, 'a burn-in was reported twice');
+  must(r.computer === here, 'a burn-in record does not name the computer it ran on');
   const saved = saveBurnIn(logs, r);
+  // "Last burn-in" is this computer's, even when a newer one from another computer is in the same logs folder.
+  const foreign = { ...r, computer: other, startedAt: new Date(Date.now() + 60000).toISOString(), machine: { maker: 'Other', model: 'Customer B laptop', serial: 'B1' } };
+  saveBurnIn(logs, foreign);
+  const latest = latestBurnIn(logs, here);
+  must(latest && latest.record.computer === here && latest.record.startedAt !== foreign.startedAt && latestBurnIn(logs, other)?.record.machine?.model === 'Customer B laptop', 'the last burn-in shown is another computer\'s');
   must(fs.existsSync(saved.logFile) && fs.existsSync(saved.logFile.replace(/\.log$/, '.burnin')) && JSON.parse(fs.readFileSync(saved.logFile.replace(/\.log$/, '.json'), 'utf8')).steps.length > 1, 'the burn-in was not saved for Reports and the certificate');
   // The sampler reads this computer without failing, whatever it has.
   const s = await makeSampler().sample(0);
   must(Array.isArray(s.temps), 'the sampler failed');
-  console.log(`burn-in run: stopped itself for heat at ${r.endReason.match(/\d+ °C/)?.[0]}, Stop, drive read and write test (nothing left behind), a missing drive, runs cut short by closing or a restart OK`);
+  console.log(`burn-in run: stopped itself for heat at ${r.endReason.match(/\d+ °C/)?.[0]}, Stop, drive read and write test (nothing left behind), a missing drive, runs cut short by closing or a restart, markers and "last burn-in" kept per computer OK`);
 }
 
 // ---------- Graphics load (headless) ----------
@@ -362,6 +377,7 @@ function memTests(): void {
   const unlocked = clean.replace('trying mlock ...locked.', 'trying mlock ...insufficient permission.\nTrying again, unlocked:\nwant 2048MB (2147483648 bytes)\ngot  2048MB (2147483648 bytes)\nContinuing with unlocked memory; testing will be slower and less reliable.');
   must(M.parseMemtester(unlocked).locked === false && M.memtesterResult(M.parseMemtester(unlocked)).level === 'attention', 'unlocked memory not noted');
   must(M.memtesterResult(M.parseMemtester(clean.replace('Done.', ''))).level === 'attention', 'an unfinished memtester run counted as passed');
+  must(M.requestedOn({ at: '2026-12-10T08:00:00Z', computer: 'a'.repeat(32) }, 'a'.repeat(32)) === '2026-12-10T08:00:00Z' && M.requestedOn({ at: '2026-12-10T08:00:00Z', computer: 'b'.repeat(32) }, 'a'.repeat(32)) === null && M.requestedOn({ at: '2026-12-10T08:00:00Z' }, 'a'.repeat(32)) === null, 'a memory test asked for on another computer was taken as asked for here');
   must(M.memtesterCommand(2048).args.join(' ') === '2048M 1' && M.memtesterCommand(2048).admin && M.memtesterCommand(10).args[0] === '64M', 'memtester command wrong');
   must(M.appleDiagnosticsSteps(true).some((s) => /Command \(⌘\) and D/.test(s)) && M.appleDiagnosticsSteps(false).some((s) => /hold the D key/.test(s)) && M.APPLE_MEMORY_CODES.some((c) => c.code === 'PPM001'), 'Apple Diagnostics steps wrong');
   console.log('memory test: Windows event XML (both event ids, waiting for the restart, none), memtester output (clean, failure, unlocked, unfinished), Apple Diagnostics OK');
@@ -509,6 +525,26 @@ async function queueTests(root: string, tmp: string): Promise<void> {
   const nums = [...JSON.parse(c1).numbers, ...JSON.parse(c2).numbers].sort((p: number, q: number) => p - q);
   must(new Set(nums).size === 20 && nums[19] - nums[0] === 19, `two computers got the same job number: ${nums}`);
 
+  // A technician's USB stick: one MendKit, its check-ins from two customers' computers. A job counts as on this
+  // computer only by the computer's own key, never because its check-in happens to be on the stick.
+  const pcA = computerKey('MACHINEGUID-A|c:\\users\\ann');
+  const pcB = computerKey('MACHINEGUID-B|c:\\users\\bob');
+  const ciA = crypto.randomUUID();
+  const ciB = crypto.randomUUID();
+  const onStick = [ciA, ciB];
+  const jA = Q.cleanJob({ ...(await a.create({ customer: { name: 'Customer A', phone: '', email: '' } }, 'Sam')), computer: { checkinId: ciA, computerId: pcA, hostname: 'DESKTOP-1' } });
+  const jB = Q.cleanJob({ ...(await a.create({ customer: { name: 'Customer B', phone: '', email: '' } }, 'Sam')), computer: { checkinId: ciB, computerId: pcB, hostname: 'DESKTOP-1' } });
+  must(jA.computer.computerId === pcA && Q.cleanJob({ computer: { computerId: 'MACHINEGUID-A' } }).computer.computerId === '', 'the computer key is not kept, or a raw id was accepted');
+  must(Q.linkedHere(jA, pcA, onStick) && !Q.linkedHere(jA, pcB, onStick) && !Q.linkedHere(jB, pcA, onStick) && !Q.linkedHere(jA, pcA, [ciB]), 'a job showed as linked to the wrong computer');
+  must(Q.jobForComputer([jA, jB], pcB, onStick)?.customer.name === 'Customer B' && Q.jobForComputer([jA, jB], pcA, onStick)?.customer.name === 'Customer A' && Q.jobForComputer([jA, jB], computerKey('third|x'), onStick) === null, 'one customer\'s job was found on another customer\'s computer');
+  must(Q.jobForComputer([{ ...jB, status: 'picked-up' as const }], pcB, onStick) === null, 'a picked-up job is still linked');
+  // Relinking to another computer is recorded in the job's history.
+  const baseL = a.read(jA.id)!;
+  const relink = Q.cleanJob(baseL);
+  relink.computer = { ...relink.computer, checkinId: ciA, computerId: pcA };
+  const rl = await a.save(baseL, relink, 'Sam');
+  must(rl.job.computer.computerId === pcA && rl.job.history.some((h) => /Linked to the computer/.test(h.text)), 'linking a job to a computer is not saved or not in its history');
+
   // Search, filter, the spreadsheet.
   const { jobs } = await a.list();
   must(Q.filterJobs(jobs, { text: 'ann' }).length === 1 && Q.filterJobs(jobs, { text: '5550101' }).length === 0 && Q.filterJobs(jobs, { text: '555-2222' }).length === 1, 'search by customer or phone wrong');
@@ -528,7 +564,7 @@ async function queueTests(root: string, tmp: string): Promise<void> {
   must(b.readShared().fee === '$49, taken off the repair' && b.readShared().labelSize === 'address', 'shared settings not shared');
   // Every job file in the folder: no password field anywhere.
   for (const n of fs.readdirSync(a.jobsDir).filter((x) => x.endsWith('.json'))) must(!walkKeys(JSON.parse(fs.readFileSync(path.join(a.jobsDir, n), 'utf8'))).some((k) => PW_KEY.test(k)), `${n} holds a password field`);
-  console.log(`job queue: no password fields, two computers merged, conflicts asked, removals kept, locks (stale broken), cut-short and damaged files, a sync copy, two processes (${fin.notes.length} notes, ${nums.length} unique numbers), search, filters and CSV OK`);
+  console.log(`job queue: no password fields, two computers merged, conflicts asked, removals kept, locks (stale broken), cut-short and damaged files, a sync copy, two processes (${fin.notes.length} notes, ${nums.length} unique numbers), jobs tied to their computer's own key (a USB stick with two customers' check-ins), search, filters and CSV OK`);
 }
 
 function formsTests(): void {
@@ -589,6 +625,10 @@ function healthTests(root: string): void {
   must(unknown.length === 0, 'things that could not be read were guessed');
   const noShop = H.healthNotification(H.healthFindings({ ...base, freePercent: 3, freeGb: 5 }, now), H.cleanHealthSettings({ on: true }))!;
   must(/your computer shop/.test(noShop.body) && !/Hadlock/i.test(noShop.body), 'with no shop saved the notification must not name one');
+  // Tied to the computer it was turned on for: on any other computer (a USB stick's or a copied data folder) it is off.
+  const keyHere = computerKey();
+  const onFor = H.cleanHealthSettings({ on: true, computer: keyHere, shop: settings.shop });
+  must(H.onHere(onFor, keyHere) && !H.onHere(onFor, computerKey('another|x')) && !H.onHere(H.cleanHealthSettings({ on: true }), keyHere) && H.cleanHealthSettings({ computer: 'MACHINEGUID' }).computer === '', 'the health check-in is not tied to the computer it was turned on for');
   // The opt-out: off is the default, turning it off needs no question (the customer may do it any time); turning it on does.
   must(H.cleanHealthSettings({}).on === false && H.cleanHealthSettings({ on: 'yes' }).on === false, 'the health check-in must be off unless turned on');
   const allow = JSON.parse(fs.readFileSync(path.join(root, 'definitions', 'safety-allowlist.json'), 'utf8')).handlers;
@@ -599,7 +639,7 @@ function healthTests(root: string): void {
   const ui = fs.readFileSync(path.join(root, 'renderer', 'healthcheckin.js'), 'utf8');
   must(/DASH_EXTRAS\.push/.test(ui) && /healthDisable\(\)/.test(ui) && /helpEmail\(/.test(ui), 'the Dashboard must offer Turn off, and the email must be Get help\'s own draft');
   must(!/\b(smtp|nodemailer|sendmail|fetch\(|https?\.request)/i.test(src + ui), 'the health check-in must not send anything by itself');
-  console.log('health check-in: findings for drives, space, backups, updates and security, nothing guessed, notification names the problem and the shop, minimal data, off by default and the customer can turn it off OK');
+  console.log('health check-in: findings for drives, space, backups, updates and security, nothing guessed, notification names the problem and the shop, minimal data, tied to its computer, off by default and the customer can turn it off OK');
 }
 
 export async function benchShopTests(root: string): Promise<void> {

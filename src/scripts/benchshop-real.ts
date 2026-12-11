@@ -17,6 +17,8 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import * as B from '../engine/burnin';
 import { currentPlatform, loadCatalog, onPath } from '../engine/catalog';
+import { computerKey, isComputerKey } from '../engine/computerkey';
+import { thisComputer } from '../engine/appsettings';
 import { healthFindings } from '../engine/healthcheckin';
 import { memdiagResult, memtesterResult, parseMemdiagEvents, parseMemtester } from '../engine/memtest';
 import { Engine } from '../engine/runner';
@@ -93,6 +95,11 @@ export async function benchShopReal(o: { root: string; elevated: boolean }): Pro
     for (const x of B.burnInResults(r)) say(`${x.level.padEnd(9)} ${x.title}: ${x.message}`);
     say(`ended "${r.ended}" after ${secs}s: ${r.endReason}`);
     if (!['done', 'heat'].includes(r.ended)) fail(`the burn-in ended "${r.ended}": ${r.endReason}`);
+    // Records belong to this computer by its own id (a technician's USB stick visits many).
+    const key = computerKey();
+    say(`computer key ${key} (from ${thisComputer().split('|')[0] === os.hostname().toLowerCase() ? 'the host name: the system id could not be read' : 'the system\'s own id'})`);
+    if (!isComputerKey(key) || r.computer !== key) fail(`the burn-in record is not tied to this computer: ${r.computer} / ${key}`);
+    if ((win || mac) && thisComputer().split('|')[0] === os.hostname().toLowerCase()) fail('the computer\'s own id (MachineGuid or hardware UUID) could not be read');
     if (r.ended === 'heat') say('a sensor passed the low test limit, so the automatic stop was shown working on real hardware');
     if (secs > 110) fail(`a one-minute burn-in took ${secs}s`);
     if (!r.cpu || !r.cpu.units || r.cpu.errors) fail(`the processor load did not run cleanly: ${JSON.stringify(r.cpu)}`);

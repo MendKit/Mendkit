@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { intakeFormHtml, labelHtml } from '../engine/shopforms';
-import { cleanJob, filterJobs, isJobId, JobFilter, JobQueue, jobsCsv, LABEL_SIZES, LabelSize, parseJobRef, ScalarField, ShopJob } from '../engine/shopqueue';
+import { computerKey } from '../engine/computerkey';
+import { cleanJob, filterJobs, isJobId, JobFilter, jobForComputer, JobQueue, jobsCsv, LABEL_SIZES, LabelSize, linkedHere, parseJobRef, ScalarField, ShopJob } from '../engine/shopqueue';
 import { addCheckIn, measureSpeed, readCheckIns } from './checkin';
 import { jobRecordFor, saveNewFile } from './job';
 import { friendlyOsName } from './system';
@@ -15,7 +16,9 @@ import { friendlyOsName } from './system';
  * to the share is used.
  *
  * "Start work on this computer" links a job to the computer MendKit is running on: a check-in is made here
- * (snapshot, hand-back checks, job report) and the job records the computer's model and serial number.
+ * (snapshot, hand-back checks, job report) and the job records the computer's model and serial number, and its
+ * own key (computerKey). A MendKit on a technician's USB stick keeps the check-ins of every customer's computer
+ * it was used on, so a job counts as "on this computer" only when that key matches, never by check-in alone.
  */
 
 export interface ShopCtx {
@@ -49,7 +52,7 @@ export async function linkedJob(): Promise<ShopJob | null> {
     const q = new JobQueue(l.folder);
     if (!fs.existsSync(q.jobsDir)) return null;
     const { jobs } = await q.list();
-    return jobs.filter((j) => j.computer.checkinId && ids.has(j.computer.checkinId) && j.status !== 'picked-up').sort((a, b) => b.number - a.number)[0] ?? null;
+    return jobForComputer(jobs, computerKey(), ids);
   } catch {
     return null;
   }
@@ -86,7 +89,7 @@ export function registerShopQueue(ctx: ShopCtx): void {
       reachable = fs.existsSync(l.folder);
       if (reachable) shared = new JobQueue(l.folder).readShared();
     }
-    return { folder: l.folder, root: l.folder ? JobQueue.resolveRoot(l.folder) : '', reachable, technician: l.technician, who: who(), shared, shop: shop(), machine: { ...machineFacts() }, checkins: readCheckIns().map((c) => c.id), labelSizes: LABEL_SIZES };
+    return { folder: l.folder, root: l.folder ? JobQueue.resolveRoot(l.folder) : '', reachable, technician: l.technician, who: who(), shared, shop: shop(), machine: { ...machineFacts() }, computer: computerKey(), checkins: readCheckIns().map((c) => c.id), labelSizes: LABEL_SIZES };
   });
 
   ipcMain.handle('shop-pick-folder', async () => {
@@ -156,15 +159,16 @@ export function registerShopQueue(ctx: ShopCtx): void {
     const q = queue();
     const j = q.read(String(id));
     if (!j) throw new Error('That job is not in the shared folder.');
-    const here = new Set(readCheckIns().map((c) => c.id));
-    let checkinId = here.has(j.computer.checkinId) ? j.computer.checkinId : '';
+    // The job's check-in is reused only on the computer it was made on (its key), not because a USB stick's
+    // MendKit happens to hold a check-in with that id from another customer's computer.
+    let checkinId = linkedHere(j, computerKey(), readCheckIns().map((c) => c.id)) ? j.computer.checkinId : '';
     if (!checkinId) {
       // The speed score at check-in, as the Check-in screen takes it.
       const before = (await measureSpeed().catch(() => null)) ?? undefined;
       checkinId = addCheckIn({ customer: { ...j.customer }, device: j.computer.description || `${os.hostname()}: ${friendlyOsName()}`, problem: j.problem, accessories: j.accessories, condition: j.condition, notes: `Shop job ${j.number}`, backupOk: true, before }).id;
     }
     const mine = cleanJob(j);
-    mine.computer = { ...mine.computer, ...machineFacts(), description: mine.computer.description || `${os.hostname()}`, checkinId, linkedAt: new Date().toISOString() };
+    mine.computer = { ...mine.computer, ...machineFacts(), description: mine.computer.description || `${os.hostname()}`, checkinId, computerId: computerKey(), linkedAt: new Date().toISOString() };
     const r = await q.save(j, mine, who());
     return { ...r, checkinId };
   });
@@ -175,8 +179,8 @@ export function registerShopQueue(ctx: ShopCtx): void {
     const q = queue();
     const j = q.read(String(id));
     if (!j) throw new Error('That job is not in the shared folder.');
-    const rec = jobRecordFor(j.computer.checkinId);
-    if (!rec) throw new Error('This job is not linked to a check-in on this computer. Click "Start work on this computer" first.');
+    const rec = linkedHere(j, computerKey(), readCheckIns().map((c) => c.id)) ? jobRecordFor(j.computer.checkinId) : null;
+    if (!rec) throw new Error('This job is not linked to this computer. Open it on the computer it is linked to, or click "Start work on this computer" first.');
     const mine = cleanJob(j);
     if (rec.before) mine.links.snapshotAt = rec.before.at;
     if (rec.checks && rec.checksAt) {
