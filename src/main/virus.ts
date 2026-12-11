@@ -289,7 +289,9 @@ export function registerVirus(ctx: { engine: Engine; catalog: Catalog; getWin: (
     const want = new Set((Array.isArray(files) ? files : []).map(String));
     const pick = rec.found.filter((f) => want.has(f.where));
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const dir = path.join(app.getPath('userData'), 'Quarantine', `virus-${stamp}`);
+    // On this computer, in MendKit's usual folder in the account's settings folder: never in a portable copy's data
+    // folder on the technician's USB stick (an infected file must not travel to the next customer).
+    const dir = path.join(app.getPath('appData'), 'MendKit', 'Quarantine', `virus-${stamp}`);
     const moved = new Map<string, string>();
     const step: ActionStep = { id: 'virus-clam-quarantine', name: `Quarantine ${pick.length} file(s)`, admin: false, ok: 'The files are in MendKit\'s quarantine. The Undo Center can put each one back.', problem: 'Some files could not be moved. The log names them.', action: async (write) => {
       fs.mkdirSync(dir, { recursive: true });

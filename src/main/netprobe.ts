@@ -153,7 +153,7 @@ export interface SweepProgress {
  * found, to tell printers from cameras. `stop` ends it early.
  */
 export async function sweepNetwork(o: { oui: OuiData; progress?: (p: SweepProgress) => void; stop?: () => boolean; nets?: LocalNet[]; pingWidth?: number }): Promise<{ devices: Device[]; notes: string[]; swept: number; gateway: string | null }> {
-  const nets = (o.nets ?? localNets()).filter((n) => n.private);
+  const nets = (o.nets ?? localNets()).filter((n) => n.private && !n.vpn);
   const plan = sweepPlan(o.nets ?? localNets());
   const gateway = await readGateway();
   if (!plan.targets.length) return { devices: [], notes: plan.notes.length ? plan.notes : ['This computer is not connected to a private network.'], swept: 0, gateway };

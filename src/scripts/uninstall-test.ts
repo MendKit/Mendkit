@@ -110,6 +110,14 @@ export async function uninstallTests(root: string): Promise<void> {
   assert(zoom[0].ticked, `a program named after its maker lost its own key: ${zoom[0].why}`);
   const zoomShared = makerCase('Zoom', 'Zoom Video Communications, Inc.', ['HKCU\\Software\\Zoom'], [], [{ name: 'Zoom Outlook Plugin', publisher: 'Zoom Video Communications, Inc.', location: '' }]);
   assert(!zoomShared[0].ticked && /Zoom Outlook Plugin/.test(zoomShared[0].why), 'a maker key was ticked while another product of theirs is installed');
+  // Review: a maker's whole key is never offered for removal (listed only), also when the publisher is blank and
+  // the key is found by the program's first word, and the big shared roots never are, however they got in.
+  assert(rk.kind === 'note' && !rk.removable && alone.filter((i) => /^HKCU\\Software\\Zebra/.test(i.label)).every((i) => i.kind === 'note' && !i.removable), `a maker's whole key was offered for removal: ${JSON.stringify(alone.map((i) => [i.label, i.kind, i.removable]))}`);
+  const blankPub = makerCase('Logitech G HUB', '', ['HKLM\\SOFTWARE\\Logitech', 'HKLM\\SOFTWARE\\WOW6432Node\\Logitech'], [{ base: 'PROGRAMDATA', name: 'Logitech', path: 'C:\\ProgramData\\Logitech' }], []);
+  assert(blankPub.filter((i) => i.group === 'Registry').every((i) => !i.removable && !i.ticked) && !blankPub.find((i) => i.label === 'ProgramData\\Logitech')!.ticked, `with no publisher, the key and folder named after the first word (the maker) were ticked or offered: ${JSON.stringify(blankPub.map((i) => [i.label, i.removable, i.ticked]))}`);
+  const roots = makerCase('Some Tool', '', ['HKLM\\SOFTWARE\\Microsoft', 'HKCU\\Software\\Classes', 'HKLM\\SOFTWARE\\WOW6432Node\\Policies'], [], []);
+  assert(roots.length === 3 && roots.every((i) => !i.removable && !i.ticked), 'Microsoft, Classes or Policies offered for removal');
+  assert(makerCase('Zoom', '', ['HKCU\\Software\\Zoom'], [], [])[0].removable, 'a program named exactly after its key lost it');
   assert(U.commonFolder('C:\\Program Files') && U.commonFolder('C:\\Program Files (x86)\\Common Files') && U.commonFolder('C:\\Users\\Ann\\AppData\\Roaming') && U.commonFolder('C:\\') && !U.commonFolder('C:\\Program Files\\Contoso'), 'common folders');
   const commonPlan = U.classifyLeftovers({ program: { name: 'X', publisher: '', folder: 'C:\\Program Files' }, plan: planFrom({ folder: 'C:\\Program Files' }), facts: { exists: ['c:\\program files'], sharedDlls: [], pointing: [] }, others: [] });
   assert(commonPlan.length === 1 && !commonPlan[0].removable && !commonPlan[0].ticked, 'Program Files itself offered for removal');
@@ -211,5 +219,8 @@ export async function uninstallTests(root: string): Promise<void> {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     assert(!/engine\/uninstall|main\/uninstall|uninstall-run|uninstallJob|runRemoteAct/.test(src), `${f} can reach the uninstaller`);
   }
+  // Review: on a Mac and Linux the quarantine stays on the customer's computer, never in a portable copy's data folder on the stick.
+  const mainSrc = fs.readFileSync(path.join(root, 'src', 'main', 'uninstall.ts'), 'utf8');
+  assert(/const qBase = \(\) => \(platform === 'win32' \? userData\(\) : path\.join\(app\.getPath\('appData'\), 'MendKit'\)\)/.test(mainSrc) && !/quarantineDirFor\([^)]*userData: userData\(\)/.test(mainSrc) && !/qRecordProblems\([^)]*userData\(\)/.test(mainSrc), 'the Mac and Linux quarantine must stay on the computer, not in MendKit\'s (portable) data folder');
   console.log('uninstaller: program list (hidden parts, runtimes, MSI, per-account), own uninstaller commands, leftovers (shared never ticked, drivers never removed), quarantine jobs and records, Mac and Linux move and Put back, separate from updates OK');
 }

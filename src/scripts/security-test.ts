@@ -305,6 +305,20 @@ async function networkTests(): Promise<void> {
   assert(/not on this computer's local network/.test(N.portCheckProblem('8.8.8.8', [53], nets) ?? '') && /not on this computer's local network/.test(N.portCheckProblem('81.2.69.1', [80], nets) ?? '') && N.portCheckProblem('192.168.1.20', [9100, 631], nets) === null && N.portCheckProblem('192.168.1.20', [0], nets) !== null && N.portCheckProblem('192.168.1.20', Array.from({ length: 21 }, (_x, i) => i + 1), nets) !== null, 'port check limits');
   assert(N.routerUrl('192.168.1.1', nets) === 'http://192.168.1.1/' && N.routerUrl('81.2.69.1', nets) === null && N.routerUrl(null, nets) === null, 'router page only on the local network');
   assert(N.sweepPlan(N.localNets({ en0: [{ address: '169.254.10.20', netmask: '255.255.0.0', family: 'IPv4', mac: '', internal: false, cidr: '169.254.10.20/16' }] } as any)).targets.length === 253, 'link-local sweep');
+  // Review: a VPN's private addresses are the VPN's network (an employer's, or a VPN service's other customers):
+  // never swept, never probed, never offered to the port check.
+  const vpnIfaces = {
+    'Wi-Fi': [{ address: '192.168.1.10', netmask: '255.255.255.0', family: 'IPv4', mac: 'aa:bb:cc:dd:ee:ff', internal: false, cidr: '192.168.1.10/24' }],
+    wg0: [{ address: '10.8.0.2', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '10.8.0.2/24' }],
+    'OpenVPN TAP-Windows6': [{ address: '10.9.0.6', netmask: '255.255.255.0', family: 'IPv4', mac: '00:ff:12:34:56:78', internal: false, cidr: '10.9.0.6/24' }],
+    NordLynx: [{ address: '10.5.0.2', netmask: '255.255.0.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '10.5.0.2/16' }],
+    utun3: [{ address: '172.20.1.4', netmask: '255.255.255.0', family: 'IPv4', mac: '', internal: false, cidr: '172.20.1.4/24' }],
+  } as unknown as NodeJS.Dict<os.NetworkInterfaceInfo[]>;
+  const vnets = N.localNets(vpnIfaces);
+  const vplan = N.sweepPlan(vnets);
+  assert(vnets.filter((n) => n.vpn).map((n) => n.iface).sort().join() === 'NordLynx,OpenVPN TAP-Windows6,utun3,wg0' && !vnets.find((n) => n.iface === 'Wi-Fi')!.vpn, `VPN interfaces not recognised: ${JSON.stringify(vnets.map((n) => [n.iface, n.vpn]))}`);
+  assert(vplan.targets.length === 253 && vplan.targets.every((t) => t.startsWith('192.168.1.')) && vplan.notes.filter((n) => /looks like a VPN/.test(n)).length === 4, `a VPN network was swept: ${vplan.notes.join(' | ')}`);
+  assert(!N.inLocalSubnet('10.8.0.5', vnets) && /not on this computer's local network/.test(N.portCheckProblem('10.9.0.1', [445], vnets) ?? '') && N.portCheckProblem('192.168.1.20', [445], vnets) === null, 'a device behind a VPN could be port-checked');
   assert(N.pingCommand('win32', '192.168.1.1').join(' ') === 'ping.exe -n 1 -w 700 192.168.1.1' && N.pingReplied('Reply from 192.168.1.1: bytes=32 time<1ms TTL=64') && !N.pingReplied('Reply from 192.168.1.10: Destination host unreachable.') && N.pingReplied('64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=0.4 ms'), 'ping');
   let refused = false;
   try {

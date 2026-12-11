@@ -220,6 +220,9 @@ export const taskExe = (xml: string): string => (/<Command>([^<]+)<\/Command>/i.
 
 const norm = (s: string) => s.replace(/[^A-Za-z0-9+]/g, '').toLowerCase();
 
+/** Keys straight under SOFTWARE that the discovery never takes (COPY_PLAN_SCRIPT's skip list): shared by many programs. */
+const SHARED_ROOTS = /^(Microsoft|Classes|Policies|WOW6432Node|RegisteredApplications|Clients|Intel|NVIDIA|AMD|Google|Mozilla|Apple Inc\.|Oracle|Adobe)$/i;
+
 /**
  * Sorts what the discovery found after the uninstaller ran into leftovers. Only clear ones are ticked: things
  * named after this program or pointing into its old folder, whose target is gone, and that no other installed
@@ -249,6 +252,9 @@ export function classifyLeftovers(o: { program: { name: string; publisher: strin
     return other ? `${other.name}, by the same maker, is still installed and may keep its settings there` : null;
   };
   const makerLevel = (seg: string) => ownMakers.has(norm(seg)) && norm(seg) !== own.names[0];
+  // Named after only the program's first word ("Logitech" for Logitech G HUB): that is usually the maker, whatever
+  // the publisher says (it is often blank), so it is treated as the maker's.
+  const firstWordOnly = (seg: string) => norm(seg) !== own.names[0] && own.names.slice(1).includes(norm(seg));
   const sharedBy = (p: string): string | null => {
     const prog = others.find((x) => x.location && (inside(x.location, p) || inside(p, x.location)));
     if (prog) return `${prog.name} is installed there too`;
@@ -274,7 +280,7 @@ export function classifyLeftovers(o: { program: { name: string; publisher: strin
     const common = commonFolder(f.path);
     const base = path.win32.basename(f.path);
     const shared = sharedBy(f.path) ?? sharedName(base) ?? (ownMakers.has(norm(base)) ? sameMaker(base) : null);
-    const makerOnly = makerLevel(base);
+    const makerOnly = makerLevel(base) || firstWordOnly(base);
     add({ group: 'Its own folders', kind: 'folder', label: `${f.base === 'PROGRAMDATA' ? 'ProgramData' : f.base === 'APPDATA' ? 'AppData\\Roaming' : 'AppData\\Local'}\\${f.name}`, detail: `${f.files} file(s), ${Math.round(f.bytes / 1048576)} MB`, path: f.path, bytes: f.bytes, removable: !common, ticked: !common && !shared && !makerOnly, why: common ? 'A shared folder: never removed.' : shared ? `Left unticked: ${shared}.` : makerOnly ? 'Named after the maker, not the program: other programs by the same maker may use it.' : 'Settings and data it kept for itself. It may hold the owner\'s own work (saved files, game saves): check before removing.' });
   }
   const unKey = /\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\/i;
@@ -285,9 +291,17 @@ export function classifyLeftovers(o: { program: { name: string; publisher: strin
     const pointsElsewhere = others.find((x) => x.location && (dump ? JSON.stringify(dump.values).toLowerCase().includes(low(x.location).replace(/\\/g, '\\\\')) : false));
     const isMakerKey = /^HK(LM|CU)\\SOFTWARE(\\WOW6432Node)?\\[^\\]+(\\[^\\]+)?$/i.test(k);
     const shared = pointsElsewhere ? `it points at ${pointsElsewhere.name}, still installed` : isMakerKey ? (sharedName(seg) ?? (ownMakers.has(norm(seg)) ? sameMaker(seg) : null)) : null;
-    const makerOnly = isMakerKey && makerLevel(seg);
+    // A key straight under SOFTWARE named after the maker (or only the program's first word), or one the discovery
+    // never takes (Microsoft, Classes, Policies, the big makers), can hold every product of theirs: listed, never removed.
+    const topLevel = /^HK(LM|CU)\\SOFTWARE(\\WOW6432Node)?\\[^\\]+$/i.test(k);
+    const makerWide = topLevel && (makerLevel(seg) || firstWordOnly(seg) || SHARED_ROOTS.test(seg));
+    const makerOnly = isMakerKey && (makerLevel(seg) || makerWide);
     const where = /\\App Paths\\/i.test(k) ? 'App Paths' : /\\CLSID\\/i.test(k) ? 'COM class' : /\\shellex\\/i.test(k) ? 'Explorer menu handler' : /\\Classes\\Applications\\/i.test(k) ? 'Open with entry' : /\\Classes\\/i.test(k) ? 'File type' : 'Settings key';
     const tick = !shared && !makerOnly && (isMakerKey || !folderThere);
+    if (makerWide) {
+      add({ group: 'Registry', kind: 'note', label: k, detail: `${where}${dump ? `, ${dump.values.length} value(s)` : ''}`, removable: false, ticked: false, why: `Named after the maker${firstWordOnly(seg) && !makerLevel(seg) ? ' (the first word of the program\'s name)' : ''}, not the program: it can hold the settings of every program by that maker${shared ? ` (${shared})` : ''}. Listed only: MendKit never removes a maker's whole key.` });
+      continue;
+    }
     add({ group: 'Registry', kind: 'regkey', label: k, detail: `${where}${dump ? `, ${dump.values.length} value(s)` : ''}`, key: k, removable: true, ticked: tick, why: shared ? `Left unticked: ${shared}.` : makerOnly ? 'Named after the maker, not the program: other programs by the same maker may keep their settings in it.' : tick ? (isMakerKey ? 'Its own settings key, named after it.' : 'Points into its old folder, which is gone.') : 'Points into its folder, which is still there: remove the folder first, or leave it.' });
   }
   for (const r of plan.runs) {

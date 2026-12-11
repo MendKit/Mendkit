@@ -58,6 +58,22 @@ export interface LocalNet {
   mac: string;
   /** Private or link-local: only these are ever swept or probed. */
   private: boolean;
+  /**
+   * A VPN or tunnel (WireGuard, OpenVPN, a work VPN): its private addresses belong to the VPN's own network (an
+   * employer's, or a VPN service's other customers), not to this place, so it is never swept or probed.
+   */
+  vpn?: boolean;
+}
+
+/**
+ * Looks like a VPN or tunnel: a tunnel's name (tun, tap, wg, utun, ppp, ipsec, zt, and the VPN programs' adapter
+ * names on Windows), or no hardware address (tunnels have none). Not perfect: a VPN adapter renamed to "Ethernet 3"
+ * with a hardware address is not recognised (docs/SAFETY.md).
+ */
+export function vpnLike(name: string, mac: string): boolean {
+  if (/^(tun|tap|wg|utun|ppp|ipsec|gpd|zt|tailscale|nordlynx|cscotun|vpn)\d*/i.test(name)) return true;
+  if (/vpn|wireguard|wintun|openvpn|tap-windows|nordlynx|tailscale|zerotier|anyconnect|globalprotect|pangp|fortinet|fortissl|forticlient|pulse secure|juniper|mullvad|proton|surfshark|expressvpn|hamachi|cloudflare warp|\bwarp\b/i.test(name)) return true;
+  return /^(00[:-]){5}00$/.test(mac.trim());
 }
 
 /** The computer's own IPv4 networks, from os.networkInterfaces() (or a stand-in in the tests). */
@@ -74,7 +90,7 @@ export function localNets(ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.ne
       const mask = cidrMask(cidr);
       const network = (n & mask) >>> 0;
       const broadcast = (network | (~mask >>> 0)) >>> 0;
-      out.push({ iface: name, address: a.address, cidr, network: intToIp(network), broadcast: intToIp(broadcast), mac: String(a.mac ?? ''), private: isPrivateV4(a.address) });
+      out.push({ iface: name, address: a.address, cidr, network: intToIp(network), broadcast: intToIp(broadcast), mac: String(a.mac ?? ''), private: isPrivateV4(a.address), vpn: vpnLike(name, String(a.mac ?? '')) });
     }
   }
   return out;
@@ -85,7 +101,7 @@ export function inLocalSubnet(ip: string, nets: LocalNet[]): boolean {
   const n = ipToInt(ip);
   if (n === null) return false;
   return nets.some((l) => {
-    if (!l.private) return false;
+    if (!l.private || l.vpn) return false;
     const mask = cidrMask(l.cidr);
     return ((n & mask) >>> 0) === ipToInt(l.network) && ip !== l.broadcast && ip !== l.network;
   });
@@ -110,6 +126,10 @@ export function sweepPlan(nets: LocalNet[]): SweepPlan {
   for (const l of nets) {
     if (!l.private) {
       notes.push(`${l.iface} (${l.address}) is on a public network, so it is not swept: the addresses around it belong to other people.`);
+      continue;
+    }
+    if (l.vpn) {
+      notes.push(`${l.iface} (${l.address}) looks like a VPN connection, so it is not swept: the addresses behind it belong to the VPN's network, not to this place.`);
       continue;
     }
     if (l.cidr >= 31) {
@@ -187,7 +207,7 @@ export interface OuiMaker {
   name: string;
   /** What this maker's devices on a home network usually are. */
   kind: DeviceKind;
-  /** A pattern for the organisation name in the IEEE registry (checked by src/scripts/oui-check.ts). */
+  /** A pattern for the organisation name in the IEEE registry (not re-checked by a script yet; see the note in oui.json). */
   ieee?: string;
   prefixes: string[];
 }

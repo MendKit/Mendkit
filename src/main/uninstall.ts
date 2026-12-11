@@ -74,6 +74,10 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
   const defs = () => path.join(app.getAppPath(), 'definitions');
   const userData = () => app.getPath('userData');
   const programData = () => process.env.ProgramData || 'C:\\ProgramData';
+  // Mac and Linux: the quarantine stays on this computer, in MendKit's usual folder in the account's own settings
+  // folder, even when MendKit runs from a USB stick: a portable copy's data folder is on the stick, and one customer's
+  // removed app data must not leave with it to the next customer (Windows uses ProgramData or the item's own drive).
+  const qBase = () => (platform === 'win32' ? userData() : path.join(app.getPath('appData'), 'MendKit'));
   const recordsFile = () => path.join(userData(), 'uninstall-quarantine.json');
   const readRecords = (): QRecord[] => {
     try {
@@ -96,12 +100,12 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
   const purge = () => {
     const keep: QRecord[] = [];
     for (const r of readRecords()) {
-      if (!expired(r) || qRecordProblems(r, platform, userData(), programData()).length) {
+      if (!expired(r) || qRecordProblems(r, platform, qBase(), programData()).length) {
         keep.push(r);
         continue;
       }
       try {
-        for (const d of r.dirs) if (ownQuarantineDir(d, platform, userData(), programData())) fs.rmSync(d, { recursive: true, force: true });
+        for (const d of r.dirs) if (ownQuarantineDir(d, platform, qBase(), programData())) fs.rmSync(d, { recursive: true, force: true });
       } catch {
         keep.push(r);
       }
@@ -213,20 +217,20 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
       let failed = 0;
       if (platform === 'win32') {
         const startMenu: Record<string, string> = { StartMenu: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'), CommonStartMenu: path.join(programData(), 'Microsoft', 'Windows', 'Start Menu', 'Programs'), Desktop: app.getPath('desktop'), CommonDesktop: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop') };
-        const job = quarantineJob(pick, { stamp, programData: programData(), userData: userData(), startMenu });
+        const job = quarantineJob(pick, { stamp, programData: programData(), userData: qBase(), startMenu });
         const out = scriptOutcome(await runPsJob(WIN_QUARANTINE_SCRIPT, { items: job }, write, app.getPath('temp')));
         for (const j of job) {
           if (!out.done.includes(j.n)) continue;
           rec.items.push({ kind: j.kind, label: j.label, from: j.from, to: j.to, value: j.value, service: j.service, task: j.task, rule: j.rule });
           if (j.to) {
-            const dir = quarantineDirFor(j.to, { platform, stamp, programData: programData(), userData: userData() });
+            const dir = quarantineDirFor(j.to, { platform, stamp, programData: programData(), userData: qBase() });
             if (!rec.dirs.includes(dir)) rec.dirs.push(dir);
           }
         }
         failed = out.failed.length;
         for (const f of out.failed) write(`Could not move ${job.find((j) => j.n === f.n)?.label}: ${f.why}\n`);
       } else {
-        const dir = quarantineDirFor('', { platform, stamp, programData: '', userData: userData() });
+        const dir = quarantineDirFor('', { platform, stamp, programData: '', userData: qBase() });
         rec.dirs.push(dir);
         pick.forEach((i, n) => {
           const to = path.join(dir, `${n}-${path.basename(i.path!)}`);
@@ -250,7 +254,7 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
 
   ipcMain.handle('uninstall-quarantine-list', () =>
     readRecords()
-      .filter((r) => !qRecordProblems(r, platform, userData(), programData()).length)
+      .filter((r) => !qRecordProblems(r, platform, qBase(), programData()).length)
       .map((r) => ({ id: r.id, when: r.when, expires: r.expires, program: r.program, count: r.items.length })),
   );
 
@@ -258,7 +262,7 @@ export function registerUninstall(ctx: { engine: Engine; catalog: Catalog; techn
     requireConfirmed(confirmed, 'Putting back leftovers');
     const r = readRecords().find((x) => x.id === String(id));
     if (!r) throw new Error('MendKit has no record of that. It may have been put back, or kept longer than 30 days and removed.');
-    const bad = qRecordProblems(r, platform, userData(), programData());
+    const bad = qRecordProblems(r, platform, qBase(), programData());
     if (bad.length) throw new Error(`MendKit will not use this record, because ${bad[0]}.`);
     const step: ActionStep = { id: 'uninstall-putback', name: `Put back the leftovers of ${r.program}`, admin: platform === 'win32', ok: 'Everything is back where it was.', problem: 'Some items could not be put back. The log names them.', notes: [{ pattern: 'MK_PUTBACK_RESTART', level: 'attention', message: 'A service was put back: restart the computer for Windows to see it again.' }], action: async (write) => {
       const left: QItem[] = [];
