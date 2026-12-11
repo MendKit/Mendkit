@@ -29,6 +29,7 @@ import { features2Tests } from './features2-test';
 import { jobsTests } from './jobs-test';
 import { winsuiteTests } from './winsuite-test';
 import { migrateCoreAsyncExtras, migrateCoreTests } from './migrate-core-test';
+import { drivesUsbTests } from './drives-usb-test'; // drives-usb
 import { programsTests } from './programs-test';
 
 function assert(cond: unknown, msg: string): void {
@@ -991,6 +992,7 @@ async function main(): Promise<void> {
   await migrateCoreTests(path.join(__dirname, '..', '..'));
   await migrateCoreAsyncExtras();
   await programsTests(path.join(__dirname, '..', '..'));
+  await drivesUsbTests(path.join(__dirname, '..', '..')); // drives-usb
   await runSafetyChecks(path.join(__dirname, '..', '..'));
   console.log(`Smoke test passed. Log: ${summary.logFile}`);
 }

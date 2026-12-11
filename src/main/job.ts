@@ -1,3 +1,4 @@
+import { REPORT_STEPS } from '../engine/disks';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -159,7 +160,8 @@ export function registerJob(ctx: { catalog: Catalog; logDir: string; tweakMgr: T
         try {
           const s = JSON.parse(fs.readFileSync(path.join(ctx.logDir, f), 'utf8')) as RunSummary;
           if (!s || !Array.isArray(s.steps) || new Date(s.startedAt).getTime() < t) return [];
-          const lines = s.steps.filter((x) => ['problem', 'attention'].includes(x.friendly?.level)).map((x) => `${x.friendly.title}: ${x.friendly.message}`);
+          // drives-usb: recovered file counts, the imaging readout and the SSD checks are reported even when good.
+          const lines = s.steps.filter((x) => ['problem', 'attention'].includes(x.friendly?.level) || REPORT_STEPS.test(String(x.command))).map((x) => `${x.friendly.title}: ${x.friendly.message}`);
           return [{ title: s.title, startedAt: s.startedAt, overall: s.overall, outcome: s.outcome, lines: [...new Set(lines)] }];
         } catch {
           return [];

@@ -1,0 +1,57 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<dfxml xmloutputversion='1.0'>
+  <metadata 
+  xmlns='http://www.forensicswiki.org/wiki/Category:Digital_Forensics_XML' 
+  xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' 
+  xmlns:dc='http://purl.org/dc/elements/1.1/'>
+    <dc:type>Carve Report</dc:type>
+  </metadata>
+  <creator>
+    <package>PhotoRec</package>
+    <version>7.1</version>
+    <build_environment>
+      <compiler>GCC 13.2</compiler>
+      <library name='libext2fs' version='1.47.0'/>
+      <library name='libewf' version='none'/>
+      <library name='libjpeg' version='libjpeg-turbo-2.1.5'/>
+      <library name='libntfs' version='libntfs-3g'/>
+      <library name='zlib' version='1.3'/>
+    </build_environment>
+    <execution_environment>
+      <os_sysname>Linux</os_sysname>
+      <os_release>6.18.44-fc-v1523</os_release>
+      <os_version>#1 SMP PREEMPT_DYNAMIC @0</os_version>
+      <host>vm</host>
+      <arch>x86_64</arch>
+      <uid>0</uid>
+      <start_time>2026-12-10T22:22:52-0800</start_time>
+    </execution_environment>
+  </creator>
+  <source>
+    <image_filename>card.img</image_filename>
+    <sectorsize>512</sectorsize>
+    <image_size>33554432</image_size>
+    <volume>
+      <byte_runs>
+        <byte_run offset='0' img_offset='0' len='33554432'/>
+      </byte_runs>
+      <block_size>2048</block_size>
+    </volume>
+  </source>
+  <configuration>
+  </configuration>
+  <fileobject>
+    <filename>f0000164.jpg</filename>
+    <filesize>20707</filesize>
+    <byte_runs>
+      <byte_run offset='0' img_offset='83968' len='22528'/>
+    </byte_runs>
+  </fileobject>
+  <fileobject>
+    <filename>f0000208.jpg</filename>
+    <filesize>20707</filesize>
+    <byte_runs>
+      <byte_run offset='0' img_offset='106496' len='22528'/>
+    </byte_runs>
+  </fileobject>
+</dfxml>

@@ -1,0 +1,6 @@
+/* Drives and USB kits (drives.js). */
+.notice.failing-drive { border-color: var(--problem); }
+.notice.failing-drive strong { color: var(--problem); }
+.tag.bad { color: var(--problem); border-color: color-mix(in srgb, var(--problem) 60%, transparent); }
+.tag.warn { color: var(--attention); border-color: color-mix(in srgb, var(--attention) 60%, transparent); }
+pre.answer-file { max-height: 320px; overflow: auto; font: var(--fs-xs)/1.45 var(--mono); white-space: pre-wrap; background: var(--panel2); border: 1px solid var(--line); padding: 10px 12px; border-radius: var(--r); }
