@@ -132,5 +132,5 @@ async function encryptionUndoSection(view) {
   syncButtons();
 }
 
-ALL_TOOLS.push(['Drive encryption and recovery key', 'Before a BIOS update, motherboard or drive repair, or a reinstall: is the drive encrypted (BitLocker, FileVault, LUKS), is there a recovery key, and where is it kept? Also checks Activation Lock on a Mac.', () => showEncryption()]);
+ALL_TOOLS.push(['Drive encryption and recovery key', 'Before a BIOS update, motherboard or drive repair, or a reinstall: is the drive encrypted (BitLocker, FileVault, LUKS), is there a recovery key, and where is it? Shows and saves the BitLocker key, adds one where none exists, pauses protection for one restart, and checks Activation Lock on a Mac.', () => showEncryption()]);
 UNDO_EXTRAS.push(encryptionUndoSection);

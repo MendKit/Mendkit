@@ -340,8 +340,9 @@ function toolbox(root: string, defs: string): void {
 }
 
 /**
- * The BitLocker actions are held for this release (ENC.BITLOCKER_ACTIONS_ON): no button for them on the
- * screen, and every one refused by the main process. Turned on, everything is as before.
+ * The BitLocker actions follow one switch (ENC.BITLOCKER_ACTIONS_ON, on since they were held in 0.20.0). Off: no
+ * button for them on the screen, and every one refused by the main process. On: everything as designed, the guide
+ * describes the buttons, and a new recovery key can never reach the run log.
  */
 function bitlockerHeld(root: string): void {
   const v = (o: Partial<ENC.WinVolume>): ENC.WinVolume => ({ mount: 'C:', type: 'OperatingSystem', status: 'FullyEncrypted', protection: 'On', percent: 100, method: 'XtsAes128', lock: 'Unlocked', autoUnlock: false, protectors: [{ type: 'Tpm', id: '{A}' }, { type: 'RecoveryPassword', id: '{B}' }], ...o });
@@ -350,19 +351,31 @@ function bitlockerHeld(root: string): void {
   const actions = (cs: ENC.EncCheck[]) => cs.flatMap((c) => c.actions);
   for (const a of ENC.BITLOCKER_HELD_ACTIONS) must(actions(checks).includes(a), `the sample should offer ${a} when the actions are on`);
   must(JSON.stringify(ENC.shownChecks(checks, true)) === JSON.stringify(checks), 'with the BitLocker actions on, the screen must show the checks unchanged');
-  must(!ENC.BITLOCKER_ACTIONS_ON, 'the BitLocker actions are held for this release: BITLOCKER_ACTIONS_ON must be false');
-  const shown = ENC.shownChecks(checks);
+  must(ENC.BITLOCKER_ACTIONS_ON, 'the BitLocker actions were switched back on: BITLOCKER_ACTIONS_ON must be true');
+  must(JSON.stringify(ENC.shownChecks(checks)) === JSON.stringify(checks), 'with the switch on, the screen must offer every BitLocker action');
+  const shown = ENC.shownChecks(checks, false);
   for (const a of ENC.BITLOCKER_HELD_ACTIONS) must(!actions(shown).includes(a), `held BitLocker action ${a} is still offered on the screen`);
   for (const c of shown.filter((x, i) => checks[i].actions.some((a) => ENC.BITLOCKER_HELD_ACTIONS.includes(a)))) must(c.actions.includes('open-bitlocker') && /BitLocker settings|manage-bde/.test(c.message), `${c.id} must say what to do in Windows instead`);
   must(/manage-bde -protectors -add E: -RecoveryPassword/.test(shown.find((c) => c.id === 'vol:E::nokey')?.message ?? ''), 'a drive with no recovery key must say how to add one with Windows');
   let threw = false;
   try {
-    ENC.refuseHeldBitLocker();
+    ENC.refuseHeldBitLocker(false);
   } catch {
     threw = true;
   }
   must(threw, 'a held BitLocker action must be refused');
   ENC.refuseHeldBitLocker(true);
+  ENC.refuseHeldBitLocker();
+  // A new recovery key must never reach the run log: the cmdlet's output (which holds it) and its warning (which
+  // prints it) are thrown away, and the step prints only the key's ID. Showing and saving read the key outside the
+  // runner, so it is never logged either.
+  const add = ENC.addKeyCommand('C:');
+  const addText = JSON.stringify(add);
+  must(/Add-BitLockerKeyProtector[^|]*-WarningAction SilentlyContinue[^|]*\| Out-Null/.test(addText), 'adding a key must discard the cmdlet output and warning, which contain the new key');
+  must(!/RecoveryPassword(?!Protector|')/.test(addText.replace(/KeyProtectorType -eq 'RecoveryPassword'/g, '')), 'adding a key must never print a RecoveryPassword value');
+  must(/NEW_KEY_ID/.test(addText), 'adding a key must print only the new key ID');
+  const probe = fs.readFileSync(path.join(root, 'src', 'main', 'encryptionprobe.ts'), 'utf8');
+  must(/export async function windowsRecoveryKeys[\s\S]{0,200}powershellScript\(/.test(probe), 'the recovery key must be read outside the run log (powershellScript)');
   // Every held action refuses first thing in the main process, and the screen and the Undo Center follow the switch.
   const main = fs.readFileSync(path.join(root, 'src', 'main', 'encryption.ts'), 'utf8');
   for (const ch of ['encryption-keys', 'encryption-save-key', 'encryption-suspend', 'encryption-resume', 'encryption-add-key', 'encryption-remove-added-key']) {
@@ -372,7 +385,8 @@ function bitlockerHeld(root: string): void {
   must(/checks: shownChecks\(encryptionChecks\(facts\)\)/.test(main) && /'encryption-added-keys', \(\) => \(BITLOCKER_ACTIONS_ON \? readAdded\(\) : \[\]\)/.test(main), 'the scan and the Undo Center must follow the BitLocker switch');
   must(/case 'open-bitlocker'/.test(fs.readFileSync(path.join(root, 'renderer', 'encryption.js'), 'utf8')), 'the screen must offer Windows\' BitLocker settings');
   const guide = (JSON.parse(fs.readFileSync(path.join(root, 'definitions', 'guides.json'), 'utf8')) as { id: string }[]).find((g) => g.id === 'mk-encryption');
-  must(!/click (Save the key to a file|Add a recovery key|Pause protection|Show the recovery key|Resume protection and)/i.test(JSON.stringify(guide)), 'the drive encryption guide still tells people to click a held button');
+  must(/click Save the key to a file/i.test(JSON.stringify(guide)) && /click Add a recovery key/i.test(JSON.stringify(guide)), 'with the BitLocker actions on, the guide must describe MendKit\'s buttons');
+  must(!/switched off in this version/i.test(JSON.stringify(guide)), 'the drive encryption guide still says the BitLocker buttons are switched off');
 }
 
 export async function winsuiteTests(root: string): Promise<void> {

@@ -65,14 +65,13 @@ export interface EncryptionFacts {
 export type EncAction = 'show-key' | 'save-key' | 'add-key' | 'suspend' | 'resume' | 'open-msa' | 'open-filevault' | 'open-bitlocker' | 'restart-admin';
 
 /**
- * HELD FOR THIS RELEASE. MendKit's BitLocker actions (show the recovery key, save it to a file, pause and
- * resume protection, add a recovery key, remove the key MendKit added) stay switched off until they have been
- * tested on a real BitLocker laptop. The read-only drive encryption status stays, and FileVault and LUKS are
- * not affected. While this is false the screen leaves the buttons out (shownChecks), offers Windows' own
- * BitLocker settings instead, and the main process refuses every one of those actions (refuseHeldBitLocker).
- * To turn them back on, set this to true; the tests check both ways.
+ * MendKit's BitLocker actions (show the recovery key, save it to a file, pause and resume protection, add a
+ * recovery key, remove the key MendKit added). On since 0.20 at the owner's request; they were held in 0.20.0
+ * until tested on a real BitLocker laptop. Setting this to false switches them off again: the screen leaves the
+ * buttons out (shownChecks), offers Windows' own BitLocker settings instead, and the main process refuses every
+ * one of those actions (refuseHeldBitLocker). The tests check both ways.
  */
-export const BITLOCKER_ACTIONS_ON = false;
+export const BITLOCKER_ACTIONS_ON = true;
 
 /** The actions the switch above holds back. */
 export const BITLOCKER_HELD_ACTIONS: EncAction[] = ['show-key', 'save-key', 'suspend', 'resume', 'add-key'];

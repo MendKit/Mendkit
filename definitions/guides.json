@@ -2669,21 +2669,21 @@
     "heading": "Check it at check-in",
     "steps": [
      {
+      "t": "On Windows, click Restart as administrator on the Dashboard first.",
+      "see": "Without administrator rights MendKit shows which drives are encrypted but cannot read or show the key."
+     },
+     {
       "t": "Tick Technician mode, open Repair, and click Open beside Drive encryption and recovery key.",
-      "see": "One line per drive: not encrypted, encrypted with a recovery key, encrypted with no recovery key, protection paused, or locked.",
-      "tip": "On Windows, click Restart as administrator on the Dashboard first: without administrator rights MendKit only sees which drives are encrypted."
+      "see": "One line per drive: not encrypted, encrypted with a recovery key, encrypted with no recovery key, protection paused, or locked."
      },
      {
-      "t": "If a drive is encrypted, click Open BitLocker settings, then Back up your recovery key beside the drive, and choose Save to a file (on a USB stick) or Print.",
-      "tip": "MendKit's own buttons for showing, saving and adding keys and for pausing protection are switched off in this version until they have been tested on more BitLocker laptops. Windows' own settings do the same jobs.",
-      "warn": "Do not save it on the drive it unlocks, or on another encrypted drive in the same computer: the file cannot be read when that drive is locked."
+      "t": "If a drive is encrypted, click Save the key to a file and choose a USB stick.",
+      "tip": "Show the recovery key puts it on screen so you can write it on the job sheet. Hide it again when you are done; anyone with the key can read the drive.",
+      "warn": "Do not save it on the drive it unlocks, or on another encrypted drive in the same computer: MendKit refuses both, because the file cannot be read when that drive is locked."
      },
      {
-      "t": "If it says \"has no recovery key\", open Terminal as administrator and type the command the screen shows, then back up the new key as above.",
-      "see": "manage-bde prints the new 48-digit key and its ID. Nothing else changes; the drive still unlocks as before.",
-      "ex": [
-       "> manage-bde -protectors -add C: -RecoveryPassword"
-      ]
+      "t": "If it says \"has no recovery key\", click Add a recovery key and confirm, then save it.",
+      "see": "BitLocker makes a new key. Nothing else changes; the drive still unlocks as before. The Undo Center can remove that key again."
      }
     ],
     "kind": "steps"
@@ -2693,12 +2693,12 @@
     "steps": [
      "Save or write down the recovery key first.",
      {
-      "t": "Click Open BitLocker settings, then Suspend protection beside the Windows drive, and click Yes.",
-      "see": "BitLocker stops checking the security chip, so the firmware update does not trigger the recovery screen."
+      "t": "Click Pause protection for one restart and confirm.",
+      "see": "BitLocker unlocks without checking the security chip until the next restart, so the firmware update does not trigger the recovery screen. It comes back on by itself after one restart."
      },
      {
       "t": "Do the update or repair. Afterwards open this screen again and check protection is on.",
-      "tip": "If it says \"protection is paused\", click Open BitLocker settings and Resume protection before the computer goes home."
+      "tip": "If it still says \"protection is paused\", click Resume protection before the computer goes home."
      }
     ],
     "kind": "steps"
