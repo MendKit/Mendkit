@@ -40,6 +40,8 @@ import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, schedul
 import { DestinationHandle, discover, failureAdvice, ItemSpec, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, SourceHandle, startDestination } from '../engine/migrate';
 import { getSpecs, getDrives, getSystemInfo, getTemps, isElevated } from './system';
 import { selfTempFolder } from '../engine/wintools';
+// [migrate-apps] Programs step: program verdicts, settings, copy across and learn mode (src/main/programs.ts).
+import { isProgramItemId, programItemsForSend, programsArrivalNote, PROGRAMS_ITEM_ID, programScanRow, registerPrograms, withProgramRoots } from './programs';
 
 type Mode = 'simple' | 'technician';
 interface Settings {
@@ -414,6 +416,7 @@ function registerIpc(): void {
   registerOffline({ engine, catalog, getWin: () => win });
   registerBatch5({ engine, getWin: () => win, portable });
   registerFeatures2({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' });
+  registerPrograms({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' }); // [migrate-apps]
   // The job behind a check-in (snapshots, hand-back checks, job report), Before and after, and Check a copy.
   registerJob({ catalog, logDir, tweakMgr, getWin: () => win, settings });
   registerCopyCheck({ getWin: () => win });
@@ -481,6 +484,9 @@ function registerIpc(): void {
     }
     const arriving = m.role === 'destination' || m.role === 'restore';
     if (arriving) for (const [i, note] of finishArrival().entries()) steps.push(step(`note-${i}`, 'App settings', 'info', note));
+    // [migrate-apps] Program list and settings that arrived: finished in Migrate, Programs.
+    const progNote = arriving ? programsArrivalNote() : null;
+    if (progNote) steps.push(step('programs', 'Programs', 'info', progNote));
     if (m.appsListed) {
       let text = m.role === 'source' ? 'was sent.' : 'was saved with the backup.';
       const p = arriving ? appPlan() : null;
@@ -530,7 +536,7 @@ function registerIpc(): void {
   ipcMain.handle('mig-receive', async () => {
     stopMigration();
     fs.rmSync(appsFile, { force: true });
-    const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
+    const roots = withProgramRoots(Object.fromEntries(migrateItems().map((i) => [i.id, i.root]))); // [migrate-apps] program items arrive too
     let started = new Date();
     dest = await startDestination({
       name: os.hostname(),
@@ -549,7 +555,11 @@ function registerIpc(): void {
     stopFind?.();
     stopFind = discover((peer) => mig({ phase: 'peer', ...peer }));
   });
-  ipcMain.handle('mig-scan', async () => ({ items: await scanItems(migrateItems()), canApps: process.platform !== 'linux' || catalog.manager !== null || hasFlatpak }));
+  ipcMain.handle('mig-scan', async () => {
+    // [migrate-apps] One line for what the Programs step chose, when it chose something.
+    const row = await programScanRow().catch(() => null);
+    return { items: [...(await scanItems(migrateItems())), ...(row ? [row] : [])], canApps: process.platform !== 'linux' || catalog.manager !== null || hasFlatpak };
+  });
   ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean) => {
     if (!/^[A-Za-z0-9.\-]{1,253}$/.test(String(host))) throw new Error('That does not look like a computer address');
     if (!/^\d{6}$/.test(String(code))) throw new Error('The code is six digits');
@@ -557,6 +567,7 @@ function registerIpc(): void {
     if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error('Bad port');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const items = migrateItems().filter((i) => want.has(i.id));
+    if (want.has(PROGRAMS_ITEM_ID)) items.push(...(await programItemsForSend())); // [migrate-apps]
     if (!items.length && !includeApps) throw new Error('Choose at least one thing to move');
     source?.cancel();
     const apps = includeApps === true ? await exportApps() : null;
@@ -634,6 +645,7 @@ function registerIpc(): void {
     if (!backupDir) throw new Error('Choose where to save the backup first');
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const items = migrateItems().filter((i) => want.has(i.id));
+    if (want.has(PROGRAMS_ITEM_ID)) items.push(...(await programItemsForSend())); // [migrate-apps]
     if (!items.length) throw new Error('Choose at least one thing to back up');
     const apps = includeApps === true ? await exportApps() : null;
     const started = new Date();
@@ -657,12 +669,12 @@ function registerIpc(): void {
     const m = readBackup(dir);
     restoreDir = dir;
     const here = new Set(migrateItems().map((i) => i.id));
-    return { dir, computer: m.computer, platform: m.platform, createdAt: m.createdAt, items: m.items.map((i) => ({ ...i, available: here.has(i.id) })), hasApps: !!m.apps };
+    return { dir, computer: m.computer, platform: m.platform, createdAt: m.createdAt, items: m.items.map((i) => ({ ...i, available: here.has(i.id) || isProgramItemId(i.id) })), hasApps: !!m.apps }; // [migrate-apps]
   });
   ipcMain.handle('mig-restore', async (_e, ids: string[]) => {
     if (!restoreDir) throw new Error('Choose the backup folder first');
     fs.rmSync(appsFile, { force: true });
-    const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
+    const roots = withProgramRoots(Object.fromEntries(migrateItems().map((i) => [i.id, i.root]))); // [migrate-apps]
     const started = new Date();
     const handle = runRestore({ dir: restoreDir, roots, itemIds: Array.isArray(ids) ? ids.map(String) : [], appsFile, onEvent: mig });
     job = handle;

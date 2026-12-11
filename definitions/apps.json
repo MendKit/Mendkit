@@ -9,7 +9,10 @@
     "dnf": "firefox",
     "pacman": "firefox",
     "zypper": "MozillaFirefox",
-    "flatpak": "org.mozilla.firefox"
+    "flatpak": "org.mozilla.firefox",
+    "arp": [
+      "^Mozilla Firefox"
+    ]
   },
   {
     "id": "thunderbird",
@@ -21,7 +24,10 @@
     "dnf": "thunderbird",
     "pacman": "thunderbird",
     "zypper": "MozillaThunderbird",
-    "flatpak": "org.mozilla.Thunderbird"
+    "flatpak": "org.mozilla.Thunderbird",
+    "arp": [
+      "^Mozilla Thunderbird"
+    ]
   },
   {
     "id": "chrome",
@@ -29,7 +35,10 @@
     "winget": "Google.Chrome",
     "brew": "cask:google-chrome",
     "macApp": "Google Chrome.app",
-    "flatpak": "com.google.Chrome"
+    "flatpak": "com.google.Chrome",
+    "arp": [
+      "^Google Chrome$"
+    ]
   },
   {
     "id": "brave",
@@ -37,7 +46,10 @@
     "winget": "Brave.Brave",
     "brew": "cask:brave-browser",
     "macApp": "Brave Browser.app",
-    "flatpak": "com.brave.Browser"
+    "flatpak": "com.brave.Browser",
+    "arp": [
+      "^Brave$"
+    ]
   },
   {
     "id": "vscode",
@@ -45,7 +57,10 @@
     "winget": "Microsoft.VisualStudioCode",
     "brew": "cask:visual-studio-code",
     "macApp": "Visual Studio Code.app",
-    "flatpak": "com.visualstudio.code"
+    "flatpak": "com.visualstudio.code",
+    "arp": [
+      "^Microsoft Visual Studio Code"
+    ]
   },
   {
     "id": "libreoffice",
@@ -57,7 +72,10 @@
     "dnf": "libreoffice",
     "pacman": "libreoffice-fresh",
     "zypper": "libreoffice",
-    "flatpak": "org.libreoffice.LibreOffice"
+    "flatpak": "org.libreoffice.LibreOffice",
+    "arp": [
+      "^LibreOffice \\d"
+    ]
   },
   {
     "id": "vlc",
@@ -69,19 +87,29 @@
     "dnf": "vlc",
     "pacman": "vlc",
     "zypper": "vlc",
-    "flatpak": "org.videolan.VLC"
+    "flatpak": "org.videolan.VLC",
+    "arp": [
+      "^VLC media player"
+    ]
   },
   {
     "id": "gimp",
     "name": "GIMP",
     "winget": "GIMP.GIMP",
+    "wingetAlso": [
+      "GIMP.GIMP.2",
+      "GIMP.GIMP.3"
+    ],
     "brew": "cask:gimp",
     "macApp": "GIMP.app",
     "apt": "gimp",
     "dnf": "gimp",
     "pacman": "gimp",
     "zypper": "gimp",
-    "flatpak": "org.gimp.GIMP"
+    "flatpak": "org.gimp.GIMP",
+    "arp": [
+      "^GIMP \\d"
+    ]
   },
   {
     "id": "inkscape",
@@ -93,7 +121,10 @@
     "dnf": "inkscape",
     "pacman": "inkscape",
     "zypper": "inkscape",
-    "flatpak": "org.inkscape.Inkscape"
+    "flatpak": "org.inkscape.Inkscape",
+    "arp": [
+      "^Inkscape"
+    ]
   },
   {
     "id": "audacity",
@@ -105,7 +136,10 @@
     "dnf": "audacity",
     "pacman": "audacity",
     "zypper": "audacity",
-    "flatpak": "org.audacityteam.Audacity"
+    "flatpak": "org.audacityteam.Audacity",
+    "arp": [
+      "^Audacity \\d"
+    ]
   },
   {
     "id": "obs",
@@ -117,7 +151,10 @@
     "dnf": "obs-studio",
     "pacman": "obs-studio",
     "zypper": "obs-studio",
-    "flatpak": "com.obsproject.Studio"
+    "flatpak": "com.obsproject.Studio",
+    "arp": [
+      "^OBS Studio"
+    ]
   },
   {
     "id": "blender",
@@ -129,7 +166,10 @@
     "dnf": "blender",
     "pacman": "blender",
     "zypper": "blender",
-    "flatpak": "org.blender.Blender"
+    "flatpak": "org.blender.Blender",
+    "arp": [
+      "^Blender"
+    ]
   },
   {
     "id": "krita",
@@ -141,7 +181,10 @@
     "dnf": "krita",
     "pacman": "krita",
     "zypper": "krita",
-    "flatpak": "org.kde.krita"
+    "flatpak": "org.kde.krita",
+    "arp": [
+      "^Krita"
+    ]
   },
   {
     "id": "handbrake",
@@ -151,7 +194,10 @@
     "macApp": "HandBrake.app",
     "apt": "handbrake",
     "pacman": "handbrake",
-    "flatpak": "fr.handbrake.ghb"
+    "flatpak": "fr.handbrake.ghb",
+    "arp": [
+      "^HandBrake"
+    ]
   },
   {
     "id": "telegram",
@@ -160,7 +206,11 @@
     "brew": "cask:telegram",
     "macApp": "Telegram.app",
     "pacman": "telegram-desktop",
-    "flatpak": "org.telegram.desktop"
+    "flatpak": "org.telegram.desktop",
+    "arp": [
+      "^Telegram Desktop"
+    ],
+    "after": "Sign in with the phone number or scan the QR code from the Telegram phone app."
   },
   {
     "id": "signal",
@@ -168,7 +218,11 @@
     "winget": "OpenWhisperSystems.Signal",
     "brew": "cask:signal",
     "macApp": "Signal.app",
-    "flatpak": "org.signal.Signal"
+    "flatpak": "org.signal.Signal",
+    "arp": [
+      "^Signal \\d"
+    ],
+    "after": "Link the computer again from the Signal app on the phone (Settings, Linked devices). Old messages on the computer cannot be moved."
   },
   {
     "id": "slack",
@@ -176,7 +230,11 @@
     "winget": "SlackTechnologies.Slack",
     "brew": "cask:slack",
     "macApp": "Slack.app",
-    "flatpak": "com.slack.Slack"
+    "flatpak": "com.slack.Slack",
+    "arp": [
+      "^Slack"
+    ],
+    "after": "Sign in to each Slack workspace again."
   },
   {
     "id": "discord",
@@ -184,7 +242,11 @@
     "winget": "Discord.Discord",
     "brew": "cask:discord",
     "macApp": "Discord.app",
-    "flatpak": "com.discordapp.Discord"
+    "flatpak": "com.discordapp.Discord",
+    "arp": [
+      "^Discord$"
+    ],
+    "after": "Sign in to Discord, or scan the QR code with the phone app."
   },
   {
     "id": "zoom",
@@ -192,14 +254,25 @@
     "winget": "Zoom.Zoom",
     "brew": "cask:zoom",
     "macApp": "zoom.us.app",
-    "flatpak": "us.zoom.Zoom"
+    "flatpak": "us.zoom.Zoom",
+    "arp": [
+      "^Zoom( Workplace| \\(64-bit\\))?$"
+    ],
+    "after": "Sign in to Zoom. Its settings come from the Zoom account; recordings moved with Documents (Documents\\Zoom)."
   },
   {
     "id": "teams",
     "name": "Microsoft Teams",
     "winget": "Microsoft.Teams",
+    "wingetAlso": [
+      "Microsoft.Teams.Classic"
+    ],
     "brew": "cask:microsoft-teams",
-    "macApp": "Microsoft Teams.app"
+    "macApp": "Microsoft Teams.app",
+    "arp": [
+      "^Microsoft Teams( classic)?$"
+    ],
+    "after": "Sign in to Teams with the work or school account."
   },
   {
     "id": "spotify",
@@ -207,7 +280,11 @@
     "winget": "Spotify.Spotify",
     "brew": "cask:spotify",
     "macApp": "Spotify.app",
-    "flatpak": "com.spotify.Client"
+    "flatpak": "com.spotify.Client",
+    "arp": [
+      "^Spotify$"
+    ],
+    "after": "Sign in to Spotify. Downloaded songs download again on the new computer."
   },
   {
     "id": "qbittorrent",
@@ -218,7 +295,10 @@
     "dnf": "qbittorrent",
     "pacman": "qbittorrent",
     "zypper": "qbittorrent",
-    "flatpak": "org.qbittorrent.qBittorrent"
+    "flatpak": "org.qbittorrent.qBittorrent",
+    "arp": [
+      "^qBittorrent"
+    ]
   },
   {
     "id": "keepassxc",
@@ -230,7 +310,11 @@
     "dnf": "keepassxc",
     "pacman": "keepassxc",
     "zypper": "keepassxc",
-    "flatpak": "org.keepassxc.KeePassXC"
+    "flatpak": "org.keepassxc.KeePassXC",
+    "arp": [
+      "^KeePassXC"
+    ],
+    "after": "Open the password database (.kdbx) from where it was moved. MendKit moves its settings, never the database's password or key file."
   },
   {
     "id": "bitwarden",
@@ -238,7 +322,11 @@
     "winget": "Bitwarden.Bitwarden",
     "brew": "cask:bitwarden",
     "macApp": "Bitwarden.app",
-    "flatpak": "com.bitwarden.desktop"
+    "flatpak": "com.bitwarden.desktop",
+    "arp": [
+      "^Bitwarden"
+    ],
+    "after": "Sign in with the Bitwarden account; the vault comes from the account."
   },
   {
     "id": "steam",
@@ -246,7 +334,11 @@
     "winget": "Valve.Steam",
     "brew": "cask:steam",
     "macApp": "Steam.app",
-    "flatpak": "com.valvesoftware.Steam"
+    "flatpak": "com.valvesoftware.Steam",
+    "arp": [
+      "^Steam$"
+    ],
+    "after": "Sign in to Steam. Games moved with MendKit appear once Steam has checked them; anything else downloads again."
   },
   {
     "id": "filezilla",
@@ -255,7 +347,11 @@
     "dnf": "filezilla",
     "pacman": "filezilla",
     "zypper": "filezilla",
-    "flatpak": "org.filezillaproject.Filezilla"
+    "flatpak": "org.filezillaproject.Filezilla",
+    "arp": [
+      "^FileZilla( Client)? \\d",
+      "^FileZilla$"
+    ]
   },
   {
     "id": "obsidian",
@@ -263,7 +359,10 @@
     "winget": "Obsidian.Obsidian",
     "brew": "cask:obsidian",
     "macApp": "Obsidian.app",
-    "flatpak": "md.obsidian.Obsidian"
+    "flatpak": "md.obsidian.Obsidian",
+    "arp": [
+      "^Obsidian"
+    ]
   },
   {
     "id": "prusaslicer",
@@ -271,13 +370,19 @@
     "winget": "Prusa3D.PrusaSlicer",
     "brew": "cask:prusaslicer",
     "macApp": "PrusaSlicer.app",
-    "flatpak": "com.prusa3d.PrusaSlicer"
+    "flatpak": "com.prusa3d.PrusaSlicer",
+    "arp": [
+      "^PrusaSlicer"
+    ]
   },
   {
     "id": "rustdesk",
     "name": "RustDesk",
     "brew": "cask:rustdesk",
-    "macApp": "RustDesk.app"
+    "macApp": "RustDesk.app",
+    "arp": [
+      "^RustDesk"
+    ]
   },
   {
     "id": "git",
@@ -287,7 +392,11 @@
     "apt": "git",
     "dnf": "git",
     "pacman": "git",
-    "zypper": "git"
+    "zypper": "git",
+    "arp": [
+      "^Git( version)? \\d",
+      "^Git$"
+    ]
   },
   {
     "id": "7zip",
@@ -297,6 +406,1048 @@
     "apt": "7zip",
     "dnf": "7zip",
     "pacman": "7zip",
-    "zypper": "7zip"
+    "zypper": "7zip",
+    "arp": [
+      "^7-Zip"
+    ]
+  },
+  {
+    "id": "notepadpp",
+    "name": "Notepad++",
+    "winget": "Notepad++.Notepad++",
+    "arp": [
+      "^Notepad\\+\\+"
+    ]
+  },
+  {
+    "id": "paintnet",
+    "name": "Paint.NET",
+    "winget": "dotPDN.PaintDotNet",
+    "arp": [
+      "^paint\\.net"
+    ]
+  },
+  {
+    "id": "sumatrapdf",
+    "name": "SumatraPDF",
+    "winget": "SumatraPDF.SumatraPDF",
+    "arp": [
+      "^SumatraPDF"
+    ]
+  },
+  {
+    "id": "acrobat-reader",
+    "name": "Adobe Acrobat Reader",
+    "winget": "Adobe.Acrobat.Reader.64-bit",
+    "wingetAlso": [
+      "Adobe.Acrobat.Reader.32-bit"
+    ],
+    "brew": "cask:adobe-acrobat-reader",
+    "macApp": "Adobe Acrobat Reader.app",
+    "arp": [
+      "^Adobe Acrobat Reader",
+      "^Adobe Reader"
+    ],
+    "after": "If the customer pays for Acrobat Pro, sign in with their Adobe account (Help, Sign In) to unlock it."
+  },
+  {
+    "id": "foxit-reader",
+    "name": "Foxit PDF Reader",
+    "winget": "Foxit.FoxitReader",
+    "brew": "cask:foxitreader",
+    "macApp": "Foxit PDF Reader.app",
+    "arp": [
+      "^Foxit (PDF )?Reader"
+    ]
+  },
+  {
+    "id": "irfanview",
+    "name": "IrfanView",
+    "winget": "IrfanSkiljan.IrfanView",
+    "arp": [
+      "^IrfanView"
+    ]
+  },
+  {
+    "id": "xnviewmp",
+    "name": "XnView MP",
+    "winget": "XnSoft.XnViewMP",
+    "brew": "cask:xnviewmp",
+    "macApp": "XnViewMP.app",
+    "flatpak": "com.xnview.XnViewMP",
+    "arp": [
+      "^XnView MP"
+    ]
+  },
+  {
+    "id": "greenshot",
+    "name": "Greenshot",
+    "winget": "Greenshot.Greenshot",
+    "arp": [
+      "^Greenshot"
+    ]
+  },
+  {
+    "id": "sharex",
+    "name": "ShareX",
+    "winget": "ShareX.ShareX",
+    "arp": [
+      "^ShareX"
+    ]
+  },
+  {
+    "id": "everything",
+    "name": "Everything",
+    "winget": "voidtools.Everything",
+    "arp": [
+      "^Everything \\d"
+    ]
+  },
+  {
+    "id": "winmerge",
+    "name": "WinMerge",
+    "winget": "WinMerge.WinMerge",
+    "arp": [
+      "^WinMerge"
+    ]
+  },
+  {
+    "id": "winrar",
+    "name": "WinRAR",
+    "winget": "RARLab.WinRAR",
+    "arp": [
+      "^WinRAR"
+    ]
+  },
+  {
+    "id": "peazip",
+    "name": "PeaZip",
+    "winget": "Giorgiotani.Peazip",
+    "flatpak": "io.github.peazip.PeaZip",
+    "arp": [
+      "^PeaZip"
+    ]
+  },
+  {
+    "id": "powertoys",
+    "name": "PowerToys",
+    "winget": "Microsoft.PowerToys",
+    "arp": [
+      "^PowerToys"
+    ]
+  },
+  {
+    "id": "windows-terminal",
+    "name": "Windows Terminal",
+    "winget": "Microsoft.WindowsTerminal"
+  },
+  {
+    "id": "putty",
+    "name": "PuTTY",
+    "winget": "PuTTY.PuTTY",
+    "brew": "putty",
+    "apt": "putty",
+    "dnf": "putty",
+    "pacman": "putty",
+    "zypper": "putty",
+    "arp": [
+      "^PuTTY"
+    ]
+  },
+  {
+    "id": "winscp",
+    "name": "WinSCP",
+    "winget": "WinSCP.WinSCP",
+    "arp": [
+      "^WinSCP"
+    ]
+  },
+  {
+    "id": "keepass",
+    "name": "KeePass",
+    "winget": "DominikReichl.KeePass",
+    "apt": "keepass2",
+    "pacman": "keepass",
+    "zypper": "keepass",
+    "arp": [
+      "^KeePass Password Safe"
+    ],
+    "after": "Open the password database (.kdbx) from where it was moved. MendKit moves its settings, never the database's password or key file."
+  },
+  {
+    "id": "calibre",
+    "name": "calibre",
+    "winget": "calibre.calibre",
+    "brew": "cask:calibre",
+    "macApp": "calibre.app",
+    "apt": "calibre",
+    "dnf": "calibre",
+    "pacman": "calibre",
+    "zypper": "calibre",
+    "flatpak": "com.calibre_ebook.calibre",
+    "arp": [
+      "^calibre"
+    ]
+  },
+  {
+    "id": "itunes",
+    "name": "iTunes",
+    "winget": "Apple.iTunes",
+    "arp": [
+      "^iTunes$"
+    ],
+    "after": "Open iTunes and sign in with the Apple Account (Account, Sign In), then Account, Authorizations, Authorize This Computer."
+  },
+  {
+    "id": "apple-devices",
+    "name": "Apple Devices",
+    "msstore": "9NP83LWLPZ9K"
+  },
+  {
+    "id": "icloud",
+    "name": "iCloud for Windows",
+    "msstore": "9PKTQ5699M62",
+    "after": "Sign in with the Apple Account and choose what to sync."
+  },
+  {
+    "id": "whatsapp",
+    "name": "WhatsApp",
+    "msstore": "9NKSQGP7F2NH",
+    "brew": "cask:whatsapp",
+    "macApp": "WhatsApp.app",
+    "after": "Link the computer again: in WhatsApp on the phone, Settings, Linked devices, Link a device, and scan the code."
+  },
+  {
+    "id": "dropbox",
+    "name": "Dropbox",
+    "winget": "Dropbox.Dropbox",
+    "brew": "cask:dropbox",
+    "macApp": "Dropbox.app",
+    "flatpak": "com.dropbox.Client",
+    "arp": [
+      "^Dropbox$"
+    ],
+    "before": "Check the Dropbox icon says everything is up to date.",
+    "after": "Sign in to Dropbox. Choose the same folder location so files already copied are recognised instead of downloaded again."
+  },
+  {
+    "id": "googledrive",
+    "name": "Google Drive",
+    "winget": "Google.GoogleDrive",
+    "brew": "cask:google-drive",
+    "macApp": "Google Drive.app",
+    "arp": [
+      "^Google Drive$"
+    ],
+    "before": "Check Google Drive says everything is up to date.",
+    "after": "Sign in to Google Drive with the same account."
+  },
+  {
+    "id": "onedrive",
+    "name": "OneDrive",
+    "winget": "Microsoft.OneDrive",
+    "brew": "cask:onedrive",
+    "macApp": "OneDrive.app",
+    "arp": [
+      "^Microsoft OneDrive$"
+    ],
+    "before": "Check OneDrive says your files are up to date.",
+    "after": "Sign in to OneDrive with the same Microsoft account."
+  },
+  {
+    "id": "opera",
+    "name": "Opera",
+    "winget": "Opera.Opera",
+    "brew": "cask:opera",
+    "macApp": "Opera.app",
+    "arp": [
+      "^Opera (Stable|GX|\\d)"
+    ]
+  },
+  {
+    "id": "vivaldi",
+    "name": "Vivaldi",
+    "winget": "Vivaldi.Vivaldi",
+    "brew": "cask:vivaldi",
+    "macApp": "Vivaldi.app",
+    "flatpak": "com.vivaldi.Vivaldi",
+    "arp": [
+      "^Vivaldi$"
+    ]
+  },
+  {
+    "id": "edge",
+    "name": "Microsoft Edge",
+    "winget": "Microsoft.Edge",
+    "brew": "cask:microsoft-edge",
+    "macApp": "Microsoft Edge.app",
+    "flatpak": "com.microsoft.Edge",
+    "arp": [
+      "^Microsoft Edge$"
+    ]
+  },
+  {
+    "id": "epic",
+    "name": "Epic Games Launcher",
+    "winget": "EpicGames.EpicGamesLauncher",
+    "brew": "cask:epic-games",
+    "macApp": "Epic Games Launcher.app",
+    "arp": [
+      "^Epic Games Launcher"
+    ],
+    "after": "Sign in to the Epic Games Launcher. For a game folder MendKit moved, click the game, Install, and choose that folder: Epic checks the files instead of downloading them."
+  },
+  {
+    "id": "gog-galaxy",
+    "name": "GOG Galaxy",
+    "winget": "GOG.Galaxy",
+    "brew": "cask:gog-galaxy",
+    "macApp": "GOG Galaxy.app",
+    "arp": [
+      "^GOG GALAXY"
+    ]
+  },
+  {
+    "id": "ea-app",
+    "name": "EA app",
+    "winget": "ElectronicArts.EADesktop",
+    "arp": [
+      "^EA app$",
+      "^EA$"
+    ]
+  },
+  {
+    "id": "ubisoft-connect",
+    "name": "Ubisoft Connect",
+    "winget": "Ubisoft.Connect",
+    "arp": [
+      "^Ubisoft Connect"
+    ]
+  },
+  {
+    "id": "battlenet",
+    "name": "Battle.net",
+    "winget": "Blizzard.BattleNet",
+    "brew": "cask:battle-net",
+    "macApp": "Battle.net.app",
+    "arp": [
+      "^Battle\\.net"
+    ]
+  },
+  {
+    "id": "minecraft",
+    "name": "Minecraft Launcher",
+    "winget": "Mojang.MinecraftLauncher",
+    "brew": "cask:minecraft",
+    "macApp": "Minecraft.app",
+    "flatpak": "com.mojang.Minecraft",
+    "arp": [
+      "^Minecraft Launcher"
+    ]
+  },
+  {
+    "id": "kindle",
+    "name": "Kindle",
+    "winget": "Amazon.Kindle",
+    "arp": [
+      "^(Amazon )?Kindle$"
+    ],
+    "after": "Sign in with the Amazon account; books download again."
+  },
+  {
+    "id": "musescore",
+    "name": "MuseScore Studio",
+    "winget": "Musescore.Musescore",
+    "brew": "cask:musescore",
+    "macApp": "MuseScore 4.app",
+    "flatpak": "org.musescore.MuseScore",
+    "arp": [
+      "^MuseScore"
+    ]
+  },
+  {
+    "id": "foobar2000",
+    "name": "foobar2000",
+    "winget": "PeterPawlowski.foobar2000",
+    "brew": "cask:foobar2000",
+    "macApp": "foobar2000.app",
+    "arp": [
+      "^foobar2000"
+    ]
+  },
+  {
+    "id": "musicbee",
+    "name": "MusicBee",
+    "arp": [
+      "^MusicBee"
+    ]
+  },
+  {
+    "id": "aimp",
+    "name": "AIMP",
+    "winget": "AIMP.AIMP",
+    "arp": [
+      "^AIMP"
+    ]
+  },
+  {
+    "id": "mp3tag",
+    "name": "Mp3tag",
+    "winget": "FlorianHeidenreich.Mp3tag",
+    "arp": [
+      "^Mp3tag"
+    ]
+  },
+  {
+    "id": "kodi",
+    "name": "Kodi",
+    "winget": "XBMCFoundation.Kodi",
+    "brew": "cask:kodi",
+    "macApp": "Kodi.app",
+    "apt": "kodi",
+    "pacman": "kodi",
+    "flatpak": "tv.kodi.Kodi",
+    "arp": [
+      "^Kodi$"
+    ]
+  },
+  {
+    "id": "plex",
+    "name": "Plex",
+    "winget": "Plex.Plex",
+    "brew": "cask:plex",
+    "macApp": "Plex.app",
+    "flatpak": "tv.plex.PlexDesktop",
+    "arp": [
+      "^Plex$",
+      "^Plex for Windows"
+    ]
+  },
+  {
+    "id": "potplayer",
+    "name": "PotPlayer",
+    "winget": "Daum.PotPlayer",
+    "arp": [
+      "^PotPlayer"
+    ]
+  },
+  {
+    "id": "mpc-hc",
+    "name": "MPC-HC",
+    "winget": "clsid2.mpc-hc",
+    "arp": [
+      "^MPC-HC"
+    ]
+  },
+  {
+    "id": "klite",
+    "name": "K-Lite Codec Pack",
+    "winget": "CodecGuide.K-LiteCodecPack.Standard",
+    "arp": [
+      "^K-Lite Codec Pack"
+    ]
+  },
+  {
+    "id": "shotcut",
+    "name": "Shotcut",
+    "winget": "Meltytech.Shotcut",
+    "brew": "cask:shotcut",
+    "macApp": "Shotcut.app",
+    "apt": "shotcut",
+    "pacman": "shotcut",
+    "flatpak": "org.shotcut.Shotcut",
+    "arp": [
+      "^Shotcut"
+    ]
+  },
+  {
+    "id": "kdenlive",
+    "name": "Kdenlive",
+    "winget": "KDE.Kdenlive",
+    "brew": "cask:kdenlive",
+    "macApp": "kdenlive.app",
+    "apt": "kdenlive",
+    "dnf": "kdenlive",
+    "pacman": "kdenlive",
+    "zypper": "kdenlive",
+    "flatpak": "org.kde.kdenlive",
+    "arp": [
+      "^Kdenlive"
+    ]
+  },
+  {
+    "id": "darktable",
+    "name": "darktable",
+    "winget": "darktable.darktable",
+    "brew": "cask:darktable",
+    "macApp": "darktable.app",
+    "apt": "darktable",
+    "dnf": "darktable",
+    "pacman": "darktable",
+    "zypper": "darktable",
+    "flatpak": "org.darktable.Darktable",
+    "arp": [
+      "^darktable"
+    ]
+  },
+  {
+    "id": "rawtherapee",
+    "name": "RawTherapee",
+    "winget": "RawTherapee.RawTherapee",
+    "brew": "cask:rawtherapee",
+    "macApp": "RawTherapee.app",
+    "apt": "rawtherapee",
+    "dnf": "rawtherapee",
+    "pacman": "rawtherapee",
+    "zypper": "rawtherapee",
+    "flatpak": "com.rawtherapee.RawTherapee",
+    "arp": [
+      "^RawTherapee"
+    ]
+  },
+  {
+    "id": "digikam",
+    "name": "digiKam",
+    "winget": "KDE.digiKam",
+    "brew": "cask:digikam",
+    "apt": "digikam",
+    "dnf": "digikam",
+    "pacman": "digikam",
+    "zypper": "digikam",
+    "flatpak": "org.kde.digikam",
+    "arp": [
+      "^digiKam"
+    ]
+  },
+  {
+    "id": "scribus",
+    "name": "Scribus",
+    "winget": "Scribus.Scribus",
+    "brew": "cask:scribus",
+    "macApp": "Scribus.app",
+    "apt": "scribus",
+    "dnf": "scribus",
+    "pacman": "scribus",
+    "zypper": "scribus",
+    "flatpak": "net.scribus.Scribus",
+    "arp": [
+      "^Scribus"
+    ]
+  },
+  {
+    "id": "freecad",
+    "name": "FreeCAD",
+    "winget": "FreeCAD.FreeCAD",
+    "brew": "cask:freecad",
+    "macApp": "FreeCAD.app",
+    "apt": "freecad",
+    "dnf": "freecad",
+    "pacman": "freecad",
+    "zypper": "FreeCAD",
+    "flatpak": "org.freecad.FreeCAD",
+    "arp": [
+      "^FreeCAD"
+    ]
+  },
+  {
+    "id": "openscad",
+    "name": "OpenSCAD",
+    "winget": "OpenSCAD.OpenSCAD",
+    "brew": "cask:openscad",
+    "macApp": "OpenSCAD.app",
+    "apt": "openscad",
+    "dnf": "openscad",
+    "pacman": "openscad",
+    "zypper": "openscad",
+    "flatpak": "org.openscad.OpenSCAD",
+    "arp": [
+      "^OpenSCAD"
+    ]
+  },
+  {
+    "id": "cura",
+    "name": "UltiMaker Cura",
+    "winget": "Ultimaker.Cura",
+    "brew": "cask:ultimaker-cura",
+    "macApp": "UltiMaker Cura.app",
+    "flatpak": "com.ultimaker.cura",
+    "arp": [
+      "^(Ultimaker|UltiMaker) Cura"
+    ]
+  },
+  {
+    "id": "bambustudio",
+    "name": "Bambu Studio",
+    "winget": "Bambulab.Bambustudio",
+    "brew": "cask:bambu-studio",
+    "macApp": "BambuStudio.app",
+    "flatpak": "com.bambulab.BambuStudio",
+    "arp": [
+      "^Bambu ?Studio"
+    ]
+  },
+  {
+    "id": "orcaslicer",
+    "name": "OrcaSlicer",
+    "winget": "SoftFever.OrcaSlicer",
+    "brew": "cask:orcaslicer",
+    "macApp": "OrcaSlicer.app",
+    "flatpak": "com.orcaslicer.OrcaSlicer",
+    "arp": [
+      "^OrcaSlicer"
+    ]
+  },
+  {
+    "id": "librecad",
+    "name": "LibreCAD",
+    "winget": "LibreCAD.LibreCAD",
+    "brew": "cask:librecad",
+    "macApp": "LibreCAD.app",
+    "apt": "librecad",
+    "dnf": "librecad",
+    "pacman": "librecad",
+    "zypper": "librecad",
+    "flatpak": "org.librecad.librecad",
+    "arp": [
+      "^LibreCAD"
+    ]
+  },
+  {
+    "id": "sublime",
+    "name": "Sublime Text",
+    "winget": "SublimeHQ.SublimeText.4",
+    "wingetAlso": [
+      "SublimeHQ.SublimeText.3"
+    ],
+    "brew": "cask:sublime-text",
+    "macApp": "Sublime Text.app",
+    "flatpak": "com.sublimetext.three",
+    "arp": [
+      "^Sublime Text"
+    ]
+  },
+  {
+    "id": "notion",
+    "name": "Notion",
+    "winget": "Notion.Notion",
+    "brew": "cask:notion",
+    "macApp": "Notion.app",
+    "arp": [
+      "^Notion"
+    ]
+  },
+  {
+    "id": "evernote",
+    "name": "Evernote",
+    "winget": "Evernote.Evernote",
+    "brew": "cask:evernote",
+    "macApp": "Evernote.app",
+    "arp": [
+      "^Evernote"
+    ]
+  },
+  {
+    "id": "zotero",
+    "name": "Zotero",
+    "winget": "DigitalScholar.Zotero",
+    "brew": "cask:zotero",
+    "macApp": "Zotero.app",
+    "flatpak": "org.zotero.Zotero",
+    "arp": [
+      "^Zotero"
+    ]
+  },
+  {
+    "id": "joplin",
+    "name": "Joplin",
+    "winget": "Joplin.Joplin",
+    "brew": "cask:joplin",
+    "macApp": "Joplin.app",
+    "flatpak": "net.cozic.joplin_desktop",
+    "arp": [
+      "^Joplin"
+    ]
+  },
+  {
+    "id": "gnucash",
+    "name": "GnuCash",
+    "winget": "GnuCash.GnuCash",
+    "brew": "cask:gnucash",
+    "macApp": "Gnucash.app",
+    "apt": "gnucash",
+    "dnf": "gnucash",
+    "pacman": "gnucash",
+    "zypper": "gnucash",
+    "flatpak": "org.gnucash.GnuCash",
+    "arp": [
+      "^GnuCash"
+    ]
+  },
+  {
+    "id": "postman",
+    "name": "Postman",
+    "winget": "Postman.Postman",
+    "brew": "cask:postman",
+    "macApp": "Postman.app",
+    "flatpak": "com.getpostman.Postman",
+    "arp": [
+      "^Postman"
+    ]
+  },
+  {
+    "id": "github-desktop",
+    "name": "GitHub Desktop",
+    "winget": "GitHub.GitHubDesktop",
+    "brew": "cask:github",
+    "macApp": "GitHub Desktop.app",
+    "arp": [
+      "^GitHub Desktop"
+    ]
+  },
+  {
+    "id": "nodejs",
+    "name": "Node.js",
+    "winget": "OpenJS.NodeJS.LTS",
+    "brew": "node",
+    "apt": "nodejs",
+    "dnf": "nodejs",
+    "pacman": "nodejs",
+    "zypper": "nodejs",
+    "arp": [
+      "^Node\\.js$"
+    ]
+  },
+  {
+    "id": "android-studio",
+    "name": "Android Studio",
+    "winget": "Google.AndroidStudio",
+    "brew": "cask:android-studio",
+    "macApp": "Android Studio.app",
+    "flatpak": "com.google.AndroidStudio",
+    "arp": [
+      "^Android Studio"
+    ]
+  },
+  {
+    "id": "arduino",
+    "name": "Arduino IDE",
+    "winget": "ArduinoSA.IDE.stable",
+    "brew": "cask:arduino-ide",
+    "macApp": "Arduino IDE.app",
+    "flatpak": "cc.arduino.IDE2",
+    "arp": [
+      "^Arduino IDE"
+    ]
+  },
+  {
+    "id": "wireshark",
+    "name": "Wireshark",
+    "winget": "WiresharkFoundation.Wireshark",
+    "brew": "cask:wireshark-app",
+    "macApp": "Wireshark.app",
+    "apt": "wireshark",
+    "dnf": "wireshark",
+    "pacman": "wireshark-qt",
+    "zypper": "wireshark",
+    "flatpak": "org.wireshark.Wireshark",
+    "arp": [
+      "^Wireshark"
+    ]
+  },
+  {
+    "id": "google-earth",
+    "name": "Google Earth Pro",
+    "winget": "Google.EarthPro",
+    "brew": "cask:google-earth-pro",
+    "macApp": "Google Earth Pro.app",
+    "arp": [
+      "^Google Earth Pro"
+    ]
+  },
+  {
+    "id": "1password",
+    "name": "1Password",
+    "winget": "AgileBits.1Password",
+    "brew": "cask:1password",
+    "macApp": "1Password.app",
+    "arp": [
+      "^1Password"
+    ],
+    "after": "Sign in with the 1Password account and its Secret Key (on the Emergency Kit)."
+  },
+  {
+    "id": "tor-browser",
+    "name": "Tor Browser",
+    "winget": "TorProject.TorBrowser",
+    "brew": "cask:tor-browser",
+    "macApp": "Tor Browser.app",
+    "flatpak": "org.torproject.torbrowser-launcher",
+    "arp": [
+      "^Tor Browser"
+    ]
+  },
+  {
+    "id": "imageglass",
+    "name": "ImageGlass",
+    "winget": "DuongDieuPhap.ImageGlass",
+    "arp": [
+      "^ImageGlass"
+    ]
+  },
+  {
+    "id": "ditto",
+    "name": "Ditto",
+    "winget": "Ditto.Ditto",
+    "arp": [
+      "^Ditto"
+    ]
+  },
+  {
+    "id": "autohotkey",
+    "name": "AutoHotkey",
+    "winget": "AutoHotkey.AutoHotkey",
+    "arp": [
+      "^AutoHotkey"
+    ]
+  },
+  {
+    "id": "flameshot",
+    "name": "Flameshot",
+    "winget": "Flameshot.Flameshot",
+    "brew": "cask:flameshot",
+    "macApp": "flameshot.app",
+    "apt": "flameshot",
+    "dnf": "flameshot",
+    "pacman": "flameshot",
+    "zypper": "flameshot",
+    "flatpak": "org.flameshot.Flameshot",
+    "arp": [
+      "^Flameshot"
+    ]
+  },
+  {
+    "id": "transmission",
+    "name": "Transmission",
+    "winget": "Transmission.Transmission",
+    "brew": "cask:transmission",
+    "macApp": "Transmission.app",
+    "apt": "transmission-gtk",
+    "dnf": "transmission-gtk",
+    "pacman": "transmission-gtk",
+    "zypper": "transmission-gtk",
+    "flatpak": "com.transmissionbt.Transmission",
+    "arp": [
+      "^Transmission"
+    ]
+  },
+  {
+    "id": "onlyoffice",
+    "name": "ONLYOFFICE",
+    "winget": "ONLYOFFICE.DesktopEditors",
+    "brew": "cask:onlyoffice",
+    "macApp": "ONLYOFFICE.app",
+    "flatpak": "org.onlyoffice.desktopeditors",
+    "arp": [
+      "^ONLYOFFICE"
+    ]
+  },
+  {
+    "id": "wps-office",
+    "name": "WPS Office",
+    "winget": "Kingsoft.WPSOffice",
+    "arp": [
+      "^WPS Office"
+    ]
+  },
+  {
+    "id": "viber",
+    "name": "Viber",
+    "winget": "Rakuten.Viber",
+    "brew": "cask:viber",
+    "macApp": "Viber.app",
+    "arp": [
+      "^Viber"
+    ]
+  },
+  {
+    "id": "garmin-express",
+    "name": "Garmin Express",
+    "winget": "Garmin.Express",
+    "brew": "cask:garmin-express",
+    "macApp": "Garmin Express.app",
+    "arp": [
+      "^Garmin Express"
+    ]
+  },
+  {
+    "id": "ccleaner",
+    "name": "CCleaner",
+    "winget": "Piriform.CCleaner",
+    "arp": [
+      "^CCleaner"
+    ]
+  },
+  {
+    "id": "msoffice",
+    "name": "Microsoft Office",
+    "winget": "Microsoft.Office",
+    "brew": "cask:microsoft-office",
+    "macApp": "Microsoft Word.app",
+    "arp": [
+      "^Microsoft Office ",
+      "^Microsoft 365"
+    ]
+  },
+  {
+    "id": "malwarebytes",
+    "name": "Malwarebytes",
+    "winget": "Malwarebytes.Malwarebytes",
+    "brew": "cask:malwarebytes",
+    "macApp": "Malwarebytes.app",
+    "arp": [
+      "^Malwarebytes"
+    ]
+  },
+  {
+    "id": "virtualbox",
+    "name": "VirtualBox",
+    "winget": "Oracle.VirtualBox",
+    "brew": "cask:virtualbox",
+    "macApp": "VirtualBox.app",
+    "apt": "virtualbox",
+    "pacman": "virtualbox",
+    "zypper": "virtualbox",
+    "arp": [
+      "^Oracle VM VirtualBox"
+    ]
+  },
+  {
+    "id": "docker",
+    "name": "Docker Desktop",
+    "winget": "Docker.DockerDesktop",
+    "brew": "cask:docker-desktop",
+    "macApp": "Docker.app",
+    "arp": [
+      "^Docker Desktop"
+    ]
+  },
+  {
+    "id": "vs2022",
+    "name": "Visual Studio 2022 Community",
+    "winget": "Microsoft.VisualStudio.2022.Community",
+    "arp": [
+      "^Visual Studio (Community|Professional|Enterprise) 2022"
+    ]
+  },
+  {
+    "id": "python3",
+    "name": "Python 3",
+    "winget": "Python.Python.3.13",
+    "wingetAlso": [
+      "Python.Python.3.10",
+      "Python.Python.3.11",
+      "Python.Python.3.12",
+      "Python.Python.3.14"
+    ],
+    "brew": "python@3.13",
+    "apt": "python3",
+    "dnf": "python3",
+    "pacman": "python",
+    "zypper": "python3",
+    "arp": [
+      "^Python 3\\.\\d+\\.\\d+"
+    ]
+  },
+  {
+    "id": "audacious",
+    "name": "Audacious",
+    "apt": "audacious",
+    "dnf": "audacious",
+    "pacman": "audacious",
+    "zypper": "audacious",
+    "flatpak": "org.atheme.audacious"
+  },
+  {
+    "id": "rhythmbox",
+    "name": "Rhythmbox",
+    "apt": "rhythmbox",
+    "dnf": "rhythmbox",
+    "pacman": "rhythmbox",
+    "zypper": "rhythmbox",
+    "flatpak": "org.gnome.Rhythmbox3"
+  },
+  {
+    "id": "pinta",
+    "name": "Pinta",
+    "winget": "Pinta.Pinta",
+    "brew": "cask:pinta",
+    "macApp": "Pinta.app",
+    "apt": "pinta",
+    "dnf": "pinta",
+    "zypper": "pinta",
+    "flatpak": "com.github.PintaProject.Pinta",
+    "arp": [
+      "^Pinta"
+    ]
+  },
+  {
+    "id": "okular",
+    "name": "Okular",
+    "winget": "KDE.Okular",
+    "apt": "okular",
+    "dnf": "okular",
+    "pacman": "okular",
+    "zypper": "okular",
+    "flatpak": "org.kde.okular",
+    "arp": [
+      "^Okular"
+    ]
+  },
+  {
+    "id": "notepadqq",
+    "name": "Notepadqq",
+    "apt": "notepadqq",
+    "flatpak": "com.notepadqq.Notepadqq"
+  },
+  {
+    "id": "remmina",
+    "name": "Remmina",
+    "apt": "remmina",
+    "dnf": "remmina",
+    "pacman": "remmina",
+    "zypper": "remmina",
+    "flatpak": "org.remmina.Remmina"
+  },
+  {
+    "id": "gparted",
+    "name": "GParted",
+    "apt": "gparted",
+    "dnf": "gparted",
+    "pacman": "gparted",
+    "zypper": "gparted"
+  },
+  {
+    "id": "thonny",
+    "name": "Thonny",
+    "winget": "AivarAnnamaa.Thonny",
+    "brew": "cask:thonny",
+    "macApp": "Thonny.app",
+    "apt": "thonny",
+    "dnf": "thonny",
+    "flatpak": "org.thonny.Thonny",
+    "arp": [
+      "^Thonny"
+    ]
+  },
+  {
+    "id": "webex",
+    "name": "Webex",
+    "winget": "Cisco.Webex",
+    "brew": "cask:webex",
+    "macApp": "Webex.app",
+    "arp": [
+      "^Webex",
+      "^Cisco Webex Meetings"
+    ]
   }
 ]

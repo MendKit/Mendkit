@@ -1,0 +1,34 @@
+{"drives":{"\\Device\\HarddiskVolume3":"C:","\\Device\\HarddiskVolume5":"D:"},"sid":"S-1-5-21-1111111111-2222222222-3333333333-1001"}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112374501","Status":"0","BaseName":"","RelativeName":"\\REGISTRY\\USER\\S-1-5-21-1111111111-2222222222-3333333333-1001"}}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"18446670112374501","KeyObject":"18446670112374777","Status":"0","BaseName":"","RelativeName":"Software\\Notepad++"}}
+{"v":"r","i":7,"p":4242,"d":{"KeyObject":"18446670112374777","Status":"0","KeyName":"","ValueName":"Language"}}
+{"v":"r","i":7,"p":4242,"d":{"KeyObject":"18446670112374777","Status":"0","KeyName":"","ValueName":""}}
+{"v":"r","i":1,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112375000","Status":"0","BaseName":"\\REGISTRY\\USER\\S-1-5-21-1111111111-2222222222-3333333333-1001","RelativeName":"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RecentDocs\\.txt"}}
+{"v":"r","i":5,"p":4242,"d":{"KeyObject":"18446670112375000","Status":"0","KeyName":"\\REGISTRY\\USER\\S-1-5-21-1111111111-2222222222-3333333333-1001\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RecentDocs\\.txt","ValueName":"MRUListEx"}}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112375100","Status":"0","BaseName":"","RelativeName":"\\REGISTRY\\MACHINE\\SOFTWARE\\Notepad++"}}
+{"v":"r","i":7,"p":4242,"d":{"KeyObject":"18446670112375100","Status":"0","KeyName":"\\REGISTRY\\MACHINE\\SOFTWARE\\Notepad++","ValueName":""}}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112375200","Status":"3221225524","BaseName":"","RelativeName":"\\REGISTRY\\MACHINE\\SOFTWARE\\Notepad++\\Plugins"}}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112375300","Status":"0","BaseName":"","RelativeName":"\\REGISTRY\\MACHINE\\SOFTWARE\\NVIDIA Corporation\\Global\\NVTweak"}}
+{"v":"r","i":7,"p":4242,"d":{"KeyObject":"18446670112375300","Status":"0","KeyName":"","ValueName":"Gestalt"}}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112375400","Status":"0","BaseName":"","RelativeName":"\\REGISTRY\\USER\\S-1-5-18\\Software\\Notepad++"}}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112375500","Status":"0","BaseName":"","RelativeName":"\\REGISTRY\\USER\\S-1-5-21-1111111111-2222222222-3333333333-1001_Classes\\.txt"}}
+{"v":"r","i":1,"p":4242,"d":{"BaseObject":"18446670112374777","KeyObject":"18446670112375600","Status":"0","BaseName":"","RelativeName":"Settings"}}
+{"v":"r","i":5,"p":4242,"d":{"KeyObject":"18446670112375600","Status":"0","KeyName":"","ValueName":"WindowPos"}}
+{"v":"r","i":2,"p":4242,"d":{"BaseObject":"0","KeyObject":"18446670112375700","Status":"0","BaseName":"","RelativeName":"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes\\CLSID\\{B298D29A-A6ED-11DE-BA8C-A68E55D89593}"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000001","CreateOptions":"16777216","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Roaming\\Notepad++\\config.xml"}}
+{"v":"f","i":16,"p":4242,"d":{"FileObject":"18446670200000001"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000002","CreateOptions":"83886144","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Roaming\\Notepad++\\session.xml"}}
+{"v":"f","i":30,"p":4242,"d":{"FileObject":"18446670200000003","CreateOptions":"33554464","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Roaming\\Notepad++\\backup\\new 1@2024-12-01_101010"}}
+{"v":"f","i":26,"p":4242,"d":{"FileObject":"18446670200000004","FilePath":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Roaming\\Notepad++\\backup\\new 2@2024-11-30_090000"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000005","CreateOptions":"16777216","FileName":"\\Device\\HarddiskVolume3\\Program Files\\Notepad++\\notepad++.exe"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000006","CreateOptions":"16777216","FileName":"\\Device\\HarddiskVolume3\\Program Files\\Notepad++\\langs.model.xml"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000007","CreateOptions":"16777216","FileName":"\\Device\\HarddiskVolume3\\Windows\\System32\\uxtheme.dll"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000008","CreateOptions":"83886080","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Local\\Temp\\npp123.tmp"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000009","CreateOptions":"16777216","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\Documents\\letter to bank.txt"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000010","CreateOptions":"83886080","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\letter to bank.lnk"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000011","CreateOptions":"16777216","FileName":"\\Device\\HarddiskVolume3\\ProgramData\\Notepad++\\nppLogNulContentCorruptionIssue.xml"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000012","CreateOptions":"16777216","FileName":"\\Device\\Mup\\fileserver\\share\\list.txt"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000013","CreateOptions":"83886080","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Roaming\\SecretStore\\vault.bin"}}
+{"v":"f","i":12,"p":4242,"d":{"FileObject":"18446670200000014","CreateOptions":"16777216","FileName":"\\Device\\HarddiskVolume5\\Projects\\notes.md"}}
+{"v":"f","i":12,"p":4300,"d":{"FileObject":"18446670200000015","CreateOptions":"83886080","FileName":"\\Device\\HarddiskVolume3\\Users\\pat\\AppData\\Roaming\\Notepad++\\plugins\\Config\\converter.ini"}}
+{"done":32,"mode":"xpath"}

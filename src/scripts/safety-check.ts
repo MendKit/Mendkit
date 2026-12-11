@@ -107,7 +107,7 @@ export async function runSafetyChecks(root: string): Promise<void> {
   }
   // The screens must pass that confirmation only from inside a question (confirmFirst) or the typed ERASE box.
   const ui = fs.readdirSync(path.join(root, 'renderer')).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(root, 'renderer', f), 'utf8')).join('\n');
-  for (const call of ['runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true', 'profileApply(p.id, true']) {
+  for (const call of ['runCommand(c.id, true', 'toolAction(tool.id, has ? \'remove\' : \'install\', true', 'undoTool(tool.id, true', 'linuxBootRepair(', 'linuxUpgradeReboot(true', 'upgradeMbr2gpt(true', 'upgradeFirmware(true', 'checkinDelete(c.id, true', 'jobSnapshot(id, true', 'snapshotTake(true', 'snapshotForget(true', 'profileApply(p.id, true', 'programsInstall(', 'programsRestore(', 'programsCopy(', 'programsUndo(', 'learnStart(', 'rulesDelete(', 'programsClearIncoming(']) {
     const at = ui.indexOf(`api.${call}`);
     if (at < 0) problems.push(`The screen no longer calls api.${call}`);
     else if (!/confirmFirst\(|twoStep\(|const act = async/.test(ui.slice(Math.max(0, at - 1500), at))) problems.push(`api.${call} is not behind a question`);

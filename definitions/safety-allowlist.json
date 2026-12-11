@@ -549,6 +549,60 @@
    "kind": "erase-tool",
    "lines": 1,
    "reason": "Only text on the screen: while MendKit's BitLocker buttons are held, it tells the technician how to add a recovery key with Windows' own manage-bde. MendKit runs nothing here."
+  },
+  {
+   "file": "src/engine/appsettings.ts",
+   "kind": "fs-delete",
+   "lines": 3,
+   "reason": "Program settings restore and its undo: removes its own unfinished .mendkit-part file after a failed write; on undo removes a settings file MendKit added only while its SHA-256 is still exactly what MendKit wrote; removes folders it created only when they are empty. The customer's data files are never removed."
+  },
+  {
+   "file": "src/engine/copyacross.ts",
+   "kind": "uninstall",
+   "lines": 2,
+   "reason": "Not uninstalling: the path of Windows' Uninstall registry key, read to find a copied program's own entry, and the check that a key an undo may remove is an Uninstall entry of the kind a copy creates."
+  },
+  {
+   "file": "src/engine/learn.ts",
+   "kind": "delete-recursive",
+   "lines": 1,
+   "reason": "The learn-mode watchdog deletes only its own trace folder in MendKit's data folder (its name is checked to start with learn-), after stopping the trace session, so a crash never leaves a trace behind."
+  },
+  {
+   "file": "src/engine/programs.ts",
+   "kind": "uninstall",
+   "lines": 1,
+   "reason": "Not uninstalling: the paths of Windows' Uninstall registry keys, read to list the installed programs."
+  },
+  {
+   "file": "src/engine/programs.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Deletes MendKit's own temporary winget export file, and its own outgoing staging folder for one move before it is built again. Nothing of the customer's."
+  },
+  {
+   "file": "src/engine/registry.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Deletes the private temporary folder that held one registry script's input and output JSON."
+  },
+  {
+   "file": "src/main/programs.ts",
+   "kind": "fs-delete",
+   "lines": 8,
+   "reason": "Deletes only MendKit's own files: learn-mode trace folders (once the trace is stopped and read, on cancel, or left by a crash), the Programs choices and outgoing staging folder, and the received-programs staging folder when the technician confirms it."
+  },
+  {
+   "file": "src/engine/copyacross.ts",
+   "kind": "registry-delete",
+   "lines": 2,
+   "reason": "Undo of a copied program: removes only the scheduled tasks it registered (by the name it recorded) and the firewall rules it created (named MendKit-<id>), and only after they are found again by that name."
+  },
+  {
+   "file": "src/engine/registry.ts",
+   "kind": "registry-delete",
+   "lines": 4,
+   "reason": "Registry writes are all or nothing: a failed write puts back or removes only the values that run itself wrote and the keys it created. The undo removes a value only while it is still exactly what MendKit wrote (to put the old one back, or none), and removes only keys a copy created, each checked by copyKeyDeletable before any undo runs."
   }
  ],
  "handlers": {
@@ -581,7 +635,14 @@
     "snapshot-forget",
     "debloat-remove",
     "toolbox-run",
-    "profile-apply"
+    "profile-apply",
+    "programs-install",
+    "programs-restore",
+    "programs-copy",
+    "programs-clear-incoming",
+    "programs-undo",
+    "learn-start",
+    "rules-delete"
    ]
   },
   "explicit": {
@@ -663,7 +724,13 @@
     "job-save",
     "job-report",
     "snapshot-compare",
-    "copy-check-csv"
+    "copy-check-csv",
+    "programs-choose",
+    "programs-forget-choices",
+    "learn-save",
+    "rules-import",
+    "learn-cancel",
+    "learn-stop"
    ]
   },
   "opens": {
@@ -712,7 +779,9 @@
     "encryption-open",
     "build-open",
     "copy-pick",
-    "debloat-open-store"
+    "debloat-open-store",
+    "rules-export",
+    "learn-pick-exe"
    ]
   },
   "reads": {
@@ -816,7 +885,15 @@
     "sysinfo-wifi-password",
     "sysinfo-programs",
     "toolbox-groups",
-    "profile-plan"
+    "profile-plan",
+    "programs-report",
+    "licenses-list",
+    "office-keys",
+    "programs-incoming",
+    "programs-undo-list",
+    "rules-list",
+    "programs-installed-list",
+    "programs-copy-plan"
    ]
   }
  }

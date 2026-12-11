@@ -3550,6 +3550,9 @@ function renderMigrate(view) {
     view.append(el('h2', { textContent: 'With an external drive' }), el('div', { className: 'cards' },
       pick('backup', 'Back up to a drive', 'Copies this computer\'s files, settings and app list to an external drive or USB stick.'),
       pick('restore', 'Restore from a drive', 'Copies a MendKit backup from a drive onto this computer. Nothing already here is overwritten.')));
+    // [migrate-apps] Programs: verdicts, settings, copy across and learn mode (renderer/programs.js).
+    view.append(el('h2', { textContent: 'Programs and their settings' }), el('div', { className: 'cards' },
+      pick('programs', 'Programs', 'On the old computer: what each program needs (reinstall, copy across or by hand), its settings, and licences to deactivate. On the new computer: install them and put their settings back.')));
     view.append(el('h2', { textContent: 'From a computer that will not start' }), el('div', { className: 'cards' },
       pick('olddrive', 'Copy from an old drive', 'Take the drive out of the old computer and connect it to this one (a USB adapter or dock works), or open a backup image of it. MendKit finds the people on it and copies their files and settings here.')));
     const check = el('button', { className: 'big', textContent: 'Check a copy' });
@@ -3585,6 +3588,7 @@ function renderMigrate(view) {
   else if (mig.role === 'restore') renderRestore(view);
   else if (mig.role === 'passwords') renderPasswords(view);
   else if (mig.role === 'olddrive') renderOldDrive(view);
+  else if (mig.role === 'programs') renderPrograms(view); // [migrate-apps]
   else renderSend(view);
 }
 

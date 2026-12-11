@@ -30,7 +30,7 @@ function cellWidth(ch: string): number {
 }
 
 /** A console line as characters with the column each one starts at, so columns line up as winget drew them. */
-function cells(line: string): { ch: string; col: number }[] {
+export function cells(line: string): { ch: string; col: number }[] {
   const out: { ch: string; col: number }[] = [];
   let col = 0;
   for (const ch of line) {
