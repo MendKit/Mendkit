@@ -72,7 +72,7 @@ async function windows(o: MigrateRealOptions): Promise<void> {
     ['certificate', certImportCommand('win32', { subject: 'x', issuer: 'y', thumb: 'A'.repeat(40), expires: '2099-01-01', hasKey: false, exportable: false }, "C:\\it's.cer")!],
     ...(['wifi', 'drive', 'font', 'cert', 'printer'] as const).map((k) => [`undo ${k}`, undoCommand(k === 'wifi' ? { kind: 'wifi', platform: 'win32', name: "it's" } : k === 'drive' ? { kind: 'drive', letter: 'Y' } : k === 'font' ? { kind: 'font', valueName: "it's" } : k === 'cert' ? { kind: 'cert', platform: 'win32', thumb: 'A'.repeat(40) } : { kind: 'printer', platform: 'win32', name: "it's" })!] as [string, CommandDef]),
   ];
-  for (const [name, s] of scripts) parsePs(`Migrate ${name}`, typeof s === 'string' ? s : s.args[s.args.length - 1]);
+  for (const [name, s] of scripts) if (typeof s === 'string' || /powershell/i.test(s.exec)) parsePs(`Migrate ${name}`, typeof s === 'string' ? s : s.args[s.args.length - 1]);
   say('Migrate PowerShell (hive load and sweep, printers, drives, fonts, wallpaper, certificates and every undo) parses OK');
 
   const locked = await lockedBitlocker();
@@ -95,7 +95,9 @@ async function windows(o: MigrateRealOptions): Promise<void> {
     // Plant: a printer on a TCP/IP port with an inbox driver, a certificate with an exportable key.
     const drv = ps("(Get-PrinterDriver | Where-Object { $_.Name -match 'Generic|Text Only|Microsoft Print To PDF|XPS' } | Select-Object -First 1).Name").stdout.trim();
     const planted = drv ? ps(`Add-PrinterPort -Name '${port}' -PrinterHostAddress '127.0.0.1'; Add-Printer -Name '${printer}' -DriverName '${drv.replace(/'/g, "''")}' -PortName '${port}'; 'ok'`).stdout.includes('ok') : false;
-    thumb = ps(`(New-SelfSignedCertificate -Subject 'CN=MendKit Test ${tag}' -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(2)).Thumbprint`).stdout.trim();
+    const made = ps(`$c = New-SelfSignedCertificate -Subject 'CN=MendKit Test ${tag}' -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy Exportable -KeyAlgorithm RSA -KeyLength 2048 -NotAfter (Get-Date).AddDays(2); 'MK_THUMB ' + $c.Thumbprint`);
+    thumb = /MK_THUMB ([0-9A-F]{40})/.exec(made.stdout)?.[1] ?? '';
+    if (!thumb) fail(`the test certificate could not be made: ${(made.stdout + made.stderr).trim().slice(0, 600)}`);
 
     // Capture as the old computer would, with the certificate keys under a password.
     const b = await captureSettings({ computer: 'ci', staging, wifiKeys: true, pfxPassword: pfxPw, elevated: o.elevated });
@@ -170,15 +172,17 @@ async function windows(o: MigrateRealOptions): Promise<void> {
 
     // The old drive's registry: a real hive saved from a test key, read by MendKit's own reader and by reg load.
     sh('reg.exe', ['add', `${regKey}\\Network\\Z`, '/v', 'RemotePath', '/d', '\\\\nas\\share', '/f']);
-    sh('reg.exe', ['add', `${regKey}\\Big`, '/v', 'Blob', '/t', 'REG_BINARY', '/d', 'ab'.repeat(20000), '/f']);
     sh('reg.exe', ['add', `${regKey}\\Big`, '/v', 'Count', '/t', 'REG_DWORD', '/d', '42', '/f']);
+    // A value larger than 16 KB, which a hive stores in pieces (set through PowerShell: too long for a command line).
+    ps(`New-ItemProperty -Path 'HKCU:\\Software\\MendKitTest${tag}\\Big' -Name Blob -PropertyType Binary -Value ([byte[]](@(171) * 20000)) | Out-Null`);
     const hiveFile = path.join(staging, 'NTUSER.DAT');
     const saved = sh('reg.exe', ['save', regKey, hiveFile, '/y']);
     if (saved.status !== 0) fail(`reg save failed: ${saved.stdout}${saved.stderr}`);
     else {
       const before = crypto.createHash('sha256').update(fs.readFileSync(hiveFile)).digest('hex');
       const d = dumpHive(Hive.open(hiveFile), ['Network', 'Big'], 3);
-      if (dumpText(d, 'Network\\Z', 'RemotePath') !== '\\\\nas\\share' || dumpText(d, 'Big', 'Count') !== '42' || Buffer.from(String(d.keys.Big.values.Blob.data), 'base64').length !== 20000) fail(`MendKit's hive reader misread a real hive: ${JSON.stringify(Object.keys(d.keys))}`);
+      const blob = d.keys.Big?.values?.Blob?.data;
+      if (dumpText(d, 'Network\\Z', 'RemotePath') !== '\\\\nas\\share' || dumpText(d, 'Big', 'Count') !== '42' || !blob || !Buffer.from(String(blob), 'base64').equals(Buffer.alloc(20000, 171))) fail(`MendKit's hive reader misread a real hive: ${JSON.stringify(d.keys)}`.slice(0, 2000));
       if (o.elevated) {
         const r = await readOldHive(hiveFile, ['Network', 'Big'], { workDir: os.tmpdir(), useReg: true, runner: { run: async (script) => ps(script).stdout } });
         const left = ps("@(Get-ChildItem -LiteralPath 'Registry::HKEY_USERS' | Where-Object { $_.PSChildName -like 'MendKit-Old-*' }).Count").stdout.trim();

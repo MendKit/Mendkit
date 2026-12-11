@@ -264,14 +264,17 @@ export function defaultAppCommand(mime: string, id: string): CommandDef {
 
 /** Windows: registers fonts that arrived in this account's fonts folder (HKCU), only names not already there. */
 export function windowsFontsCommand(fonts: FontInfo[], dir: string): CommandDef {
-  const lines = fonts.map((f) => `@(${psq(f.name)}, ${psq(path.win32.join(dir, f.file))})`).join(',\n');
+  // Each pair is added with a leading comma, so one font is not flattened into two strings.
+  const lines = fonts.map((f) => `$fonts += ,@(${psq(f.name)}, ${psq(path.win32.join(dir, f.file))})`);
   const script = [
     "$ErrorActionPreference = 'Continue'",
     "$k = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'",
     'if (-not (Test-Path -LiteralPath $k)) { $null = New-Item -Path $k -Force }',
     "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class MkFonts { [DllImport(\"gdi32.dll\", CharSet = CharSet.Unicode)] public static extern int AddFontResource(string f); }'",
     '$added = 0',
-    `foreach ($f in @(${lines ? `\n${lines}\n` : ''})) {`,
+    '$fonts = @()',
+    ...lines,
+    'foreach ($f in $fonts) {',
     '  if (-not (Test-Path -LiteralPath $f[1])) { continue }',
     '  if ($null -ne (Get-ItemProperty -LiteralPath $k -Name $f[0] -ErrorAction SilentlyContinue)) { continue }',
     '  New-ItemProperty -LiteralPath $k -Name $f[0] -Value $f[1] -PropertyType String | Out-Null',
@@ -473,7 +476,7 @@ export function undoCommand(r: UndoRecord): CommandDef | null {
       if (!r.previous) return null;
       return defaultAppCommand(r.mime, r.previous);
     case 'font':
-      return mk('move-undo-font', `Take away the font ${r.valueName}`, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Remove-ItemProperty -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts' -Name ${psq(r.valueName)} -ErrorAction SilentlyContinue`]);
+      return mk('move-undo-font', `Take away the font ${r.valueName}`, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$k = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'; if ($null -ne (Get-ItemProperty -LiteralPath $k -Name ${psq(r.valueName)} -ErrorAction SilentlyContinue)) { Remove-ItemProperty -LiteralPath $k -Name ${psq(r.valueName)} }`]);
     case 'cert':
       if (!/^[0-9A-F]{40}$/i.test(r.thumb)) return null;
       if (r.platform === 'win32') return mk('move-undo-cert', 'Remove a certificate MendKit added', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$c = ${psq(`Cert:\\CurrentUser\\My\\${r.thumb.toUpperCase()}`)}; if (Test-Path -LiteralPath $c) { Remove-Item -LiteralPath $c }`]);

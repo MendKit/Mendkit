@@ -44,7 +44,7 @@ export function printersFromWindows(raw: { printers?: any[]; ports?: any[]; defa
     if (/^\\\\[^\\]+\\.+/.test(name) || String(p.Type ?? '') === 'Connection' || Number(p.Type) === 1) {
       connection = 'shared';
       uri = name.startsWith('\\\\') ? name : String(p.ShareName ?? '') && p.ComputerName ? `\\\\${p.ComputerName}\\${p.ShareName}` : undefined;
-    } else if (VIRTUAL.test(name) || /^(PORTPROMPT:|FILE:|nul:|XPSPort:|PDF|SHRFAX:|Microsoft\.Office\.OneNote|ONENOTE)/i.test(portName) || /Microsoft (Print To PDF|XPS)|Send to Microsoft OneNote|OneNote/i.test(driver)) connection = 'virtual';
+    } else if (VIRTUAL.test(name) || /^(PORTPROMPT:|FILE:|nul:|XPSPort:|PDF|SHRFAX:|Microsoft\.Office\.OneNote|ONENOTE)/i.test(portName)) connection = 'virtual';
     else if (/^USB\d+|^DOT4_|^LPT\d|^COM\d/i.test(portName)) connection = 'usb';
     else if (/^WSD-/i.test(portName)) connection = 'network';
     else if (port && (port.PrinterHostAddress || /^https?:\/\//i.test(portName))) {
@@ -55,7 +55,7 @@ export function printersFromWindows(raw: { printers?: any[]; ports?: any[]; defa
       connection = 'network';
       host = /(\d{1,3}(\.\d{1,3}){3})/.exec(portName)![1];
       uri = `socket://${host}:9100`;
-    }
+    } else if (/Microsoft (Print To PDF|XPS)|Send to Microsoft OneNote|OneNote/i.test(driver)) connection = 'virtual';
     out.push({ name, driver, connection, ...(uri ? { uri } : {}), ...(host ? { host } : {}), isDefault: String(raw.default ?? '') === name, ...(p.Location ? { location: String(p.Location) } : {}) });
   }
   return out;
