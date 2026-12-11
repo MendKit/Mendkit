@@ -90,6 +90,11 @@ export interface MigrateSummary {
   topUp?: TopUpSummary;
   /** Who sent it (destination side), when the other MendKit says. */
   from?: PeerInfo;
+  /**
+   * Shortcuts (.lnk, .url and the like) whose name was already taken here, usually by the same program installed
+   * on this computer: the old computer's copy was not added beside it as "(migrated)".
+   */
+  shortcutsHere?: string[];
 }
 
 /** What a top-up did, file by file (relative names as "Documents/letter.docx"). */
@@ -132,7 +137,9 @@ export type MigrateEvent =
   /** Send screen: the other computer did not answer the 0.21 pairing (it may be an older MendKit). */
   | { phase: 'pairing-unanswered'; message: string }
   | { phase: 'done'; summary: MigrateSummary }
-  | { phase: 'error'; message: string };
+  | { phase: 'error'; message: string }
+  /** Send screen: the next move to this computer needs no code (peer), or that pairing ended (null). */
+  | { phase: 'pairing-kept'; peer: string | null };
 
 // ---------- encrypted channel ----------
 
@@ -367,6 +374,53 @@ export interface SessionKeys {
   sessionId: string;
   /** Extra connections prove they belong to the session with keys from this one. */
   laneKey: Buffer;
+  /**
+   * Kept in memory (never on disk) by both computers for a while after pairing, so the next move between them
+   * needs no new code (see resumeAsSource). The same for every move resumed from one pairing.
+   */
+  pairKey: Buffer;
+  /** Names the kept pairing to the new computer. Not a secret: resuming also needs `pairKey`. */
+  pairId: string;
+}
+
+/** A pairing both computers keep in memory after the code was used once. */
+export interface KeptPairing {
+  id: string;
+  key: Buffer;
+}
+
+/** How long a kept pairing lasts when nobody uses it. Closing MendKit, or Stop receiving, forgets it sooner. */
+export const KEEP_PAIRING_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Pairings kept in memory, never written anywhere, so that a second move between the same two computers (the
+ * programs after the files, or a move run again after the connection dropped) needs no new code. Resuming needs
+ * the pairing's key, which only the two computers that paired with the code have.
+ */
+export class KeptPairings {
+  private list: { id: string; key: Buffer; peer: string; until: number }[] = [];
+  constructor(private readonly ttlMs = KEEP_PAIRING_MS) {}
+  remember(p: KeptPairing, peer: string): void {
+    const now = Date.now();
+    this.list = this.list.filter((x) => x.id !== p.id && x.until > now).slice(-3);
+    this.list.push({ id: p.id, key: p.key, peer, until: now + this.ttlMs });
+  }
+  find(id: unknown): KeptPairing | null {
+    const now = Date.now();
+    this.list = this.list.filter((x) => x.until > now);
+    const want = Buffer.from(typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? id : '', 'hex');
+    for (const x of this.list) if (sameTag(Buffer.from(x.id, 'hex'), want)) return { id: x.id, key: x.key };
+    return null;
+  }
+  /** The names of the computers paired now. */
+  peers(): string[] {
+    const now = Date.now();
+    return this.list.filter((x) => x.until > now).map((x) => x.peer);
+  }
+  forget(): void {
+    for (const x of this.list) x.key.fill(0);
+    this.list = [];
+  }
 }
 
 export interface PairOptions {
@@ -376,7 +430,7 @@ export interface PairOptions {
   record?: (dir: 'sent' | 'received', msg: any) => void;
 }
 
-export type PairingFailure = 'unanswered' | 'wrong-code' | 'bad-message' | 'not-proven' | 'busy' | 'locked';
+export type PairingFailure = 'unanswered' | 'wrong-code' | 'bad-message' | 'not-proven' | 'busy' | 'locked' | 'forgotten';
 
 /** Why a pairing did not happen. `kind` tells the screens apart; the message is in plain words. */
 export class PairingError extends Error {
@@ -404,7 +458,78 @@ export function sessionKeys(isk: Buffer, sid: Buffer): SessionKeys {
     newToOld: hkdf(isk, sid, `${MAGIC2} control new-to-old`, 32),
     sessionId: hkdf(isk, sid, `${MAGIC2} session id`, 16).toString('hex'),
     laneKey: hkdf(isk, sid, `${MAGIC2} lane key`, 32),
+    ...keptFrom(hkdf(isk, sid, `${MAGIC2} stay paired`, 32)),
   };
+}
+
+const keptFrom = (pairKey: Buffer): { pairKey: Buffer; pairId: string } => ({ pairKey, pairId: hkdf(pairKey, Buffer.alloc(0), `${MAGIC2} pairing id`, 16).toString('hex') });
+
+/** A resumed move's secrets: from the kept pairing's key and both sides' fresh nonces, so no two moves share a key. */
+export function resumeSecrets(pairKey: Buffer, nonceOld: Buffer, nonceNew: Buffer): { sid: Buffer; ikm: Buffer; tagOld: Buffer; tagNew: Buffer } {
+  const sid = Buffer.concat([nonceOld, nonceNew]);
+  const confirm = hkdf(pairKey, sid, `${MAGIC2} resume confirm`, 32);
+  return {
+    sid,
+    ikm: hkdf(pairKey, sid, `${MAGIC2} resume session`, 64),
+    tagOld: crypto.createHmac('sha256', confirm).update('old computer').digest(),
+    tagNew: crypto.createHmac('sha256', confirm).update('new computer').digest(),
+  };
+}
+
+/** Fresh keys for a resumed move; the kept pairing stays the same one. */
+function resumedKeys(p: KeptPairing, r: { sid: Buffer; ikm: Buffer }): SessionKeys {
+  return { ...sessionKeys(r.ikm, r.sid), pairKey: p.key, pairId: p.id };
+}
+
+/**
+ * A move between two computers that paired earlier, without a new code (old computer's side):
+ *   1. old -> new  { magic, resume: pairing id, nonce }
+ *   2. new -> old  { magic, nonce, tag }   (the new computer proves it holds the kept pairing's key)
+ *   3. old -> new  { tag }                 (and so does the old computer)
+ * Nothing is sent before 2 is checked. Then both directions use fresh keys from the pairing key and both nonces.
+ */
+export async function resumeAsSource(ch: Channel, p: KeptPairing, o: PairOptions = {}): Promise<SessionKeys> {
+  const random = o.random ?? crypto.randomBytes;
+  const nonceOld = Buffer.from(random(NONCE_BYTES));
+  await ch.writePlain({ magic: MAGIC2, resume: p.id, nonce: b64(nonceOld) });
+  let m2: any;
+  try {
+    m2 = await ch.readPlain();
+  } catch {
+    throw new PairingError('unanswered', 'The new computer did not answer. Check that it still shows the Receive screen.');
+  }
+  if (m2.magic !== MAGIC2) throw new PairingError('unanswered', 'The other computer did not answer MendKit\'s pairing.');
+  if (m2.refused === 'busy') throw new PairingError('busy', 'The new computer is busy with another transfer. Wait for it to finish, then try again.');
+  if (m2.refused === 'locked') throw new PairingError('locked', 'The new computer stopped accepting connections after too many wrong codes. Choose New code there, then type the new code here.');
+  if (m2.refused === 'forgotten') throw new PairingError('forgotten', 'The new computer no longer remembers this pairing (MendKit was closed there, or receiving was stopped). Type the code it shows now.');
+  const nonceNew = field(m2.nonce, NONCE_BYTES);
+  if (!nonceNew) throw new PairingError('bad-message', 'The other computer sent a pairing message that is not valid. Nothing was sent.');
+  const r = resumeSecrets(p.key, nonceOld, nonceNew);
+  if (!sameTag(r.tagNew, field(m2.tag, r.tagNew.length))) throw new PairingError('not-proven', 'The other computer could not prove it is the computer paired before, so nothing was sent. Type the code shown on the new computer to pair again.');
+  await ch.writePlain({ tag: b64(r.tagOld) });
+  const keys = resumedKeys(p, r);
+  ch.setKeys(keys.oldToNew, keys.newToOld, true);
+  return keys;
+}
+
+/** The new computer's side of a resumed move, once message 1 (`first`) has been read. */
+export async function resumeAsDestination(ch: Channel, first: any, find: (id: unknown) => KeptPairing | null, o: PairOptions = {}): Promise<SessionKeys> {
+  const random = o.random ?? crypto.randomBytes;
+  const nonceOld = field(first.nonce, NONCE_BYTES);
+  if (first.magic !== MAGIC2 || !nonceOld) throw new PairingError('bad-message', 'A pairing message that is not valid was refused.');
+  const p = find(first.resume);
+  if (!p) {
+    await ch.writePlain({ magic: MAGIC2, refused: 'forgotten' }).catch(() => undefined);
+    throw new Error('forgotten');
+  }
+  const nonceNew = Buffer.from(random(NONCE_BYTES));
+  const r = resumeSecrets(p.key, nonceOld, nonceNew);
+  await ch.writePlain({ magic: MAGIC2, nonce: b64(nonceNew), tag: b64(r.tagNew) });
+  const m3 = await ch.readPlain();
+  if (!sameTag(r.tagOld, field(m3.tag, r.tagOld.length))) throw new PairingError('not-proven', 'not-proven');
+  const keys = resumedKeys(p, r);
+  ch.setKeys(keys.newToOld, keys.oldToNew, true);
+  return keys;
 }
 
 /** One extra connection's keys: from the session's lane key and both sides' fresh nonces. */
@@ -443,7 +568,7 @@ export async function pairAsSource(ch: Channel, code: string, o: PairOptions = {
   o.record?.('received', m2);
   if (m2.magic !== MAGIC2) throw new PairingError('unanswered', 'The other computer did not answer MendKit\'s pairing.');
   // Not a secret and not trusted: only so the screen can say why (anyone could also just hang up).
-  if (m2.refused === 'busy') throw new PairingError('busy', 'The new computer is busy with another transfer. Wait for it to finish, or choose Start over there.');
+  if (m2.refused === 'busy') throw new PairingError('busy', 'The new computer is busy with another transfer. Wait for it to finish, or choose Stop receiving there and Receive again.');
   if (m2.refused === 'locked') throw new PairingError('locked', 'The new computer stopped accepting codes after too many wrong ones. Choose New code there, then type the new code here.');
   const nonceNew = field(m2.nonce, NONCE_BYTES);
   const yNew = field(m2.y, POINT_BYTES);
@@ -551,8 +676,9 @@ export async function joinAsDestination(ch: Channel, first: any, s: SessionKeys,
  *  - settings: the settings bundle (Wi-Fi, printers and the rest) is sent once, after the manifest.
  *  - probe: a short speed test after pairing, for the time estimate.
  *  - info: the computer, account and home folder of each side.
+ *  - resume: both sides keep the pairing in memory for a while, so the next move needs no new code.
  */
-export const FEATURES = ['hash', 'parallel', 'settings', 'probe', 'info'];
+export const FEATURES = ['hash', 'parallel', 'settings', 'probe', 'info', 'resume'];
 /** Files in flight at once when both sides can (one encrypted connection each). */
 export const DEFAULT_WORKERS = 4;
 const MAX_WORKERS = 8;
@@ -944,6 +1070,8 @@ const LENGTH_CHANGED = 'The file changed while it was being copied: its length d
 export interface DestinationHandle {
   /** The code to type on the old computer now. It changes after every pairing attempt and when it expires. */
   readonly code: string;
+  /** A move is arriving right now. */
+  readonly busy: boolean;
   port: number;
   stop(): void;
 }
@@ -984,6 +1112,19 @@ export interface DestinationOptions {
   rootsFor?: (peer: PeerInfo) => Record<string, string>;
   /** Top up: the main move's record for this sender, or null for an ordinary transfer. */
   topUpFor?: (peer: PeerInfo) => { get(item: string, rel: string): MovedBefore | undefined } | null;
+  /**
+   * An ordinary move: what earlier moves from this sender put here. A move run again (after MendKit was closed or
+   * the connection dropped) skips a file the record has, unchanged on both computers, without reading it again.
+   */
+  movedBeforeFor?: (peer: PeerInfo) => { get(item: string, rel: string): MovedBefore | undefined } | null;
+  /**
+   * MendKit's own data folder. What arrives inside it (the programs and settings that come with a move) is
+   * MendKit's own copy, never the customer's: a move run again replaces a changed file there instead of saving
+   * it beside the earlier one as "(migrated)".
+   */
+  ownFolder?: string;
+  /** Pairings kept in memory, so the next move from a computer that paired here needs no new code. */
+  pairings?: KeptPairings;
   /** Every file put in place (or found already here), for the move record. */
   onArrived?: (peer: PeerInfo, f: ArrivedFile) => void;
   /** The settings bundle (Wi-Fi, printers and the rest). Held in memory by the caller; it may hold Wi-Fi passwords. */
@@ -1023,6 +1164,8 @@ interface Session {
   peerHashes: boolean;
   roots: Record<string, string>;
   topUp: { get(item: string, rel: string): MovedBefore | undefined } | null;
+  /** What earlier moves from this sender put here (an ordinary move), for skipping without reading again. */
+  prior: { get(item: string, rel: string): MovedBefore | undefined } | null;
   summary: MigrateSummary;
   bytesDone: number;
   filesDone: number;
@@ -1036,7 +1179,65 @@ interface Session {
 }
 
 /** Failures of connections that never paired, and need no word on the screen. */
-const QUIET = new Set(['not-this-session', 'busy', 'older-refused', 'Not a MendKit connection', 'Bad handshake']);
+const QUIET = new Set(['not-this-session', 'busy', 'older-refused', 'forgotten', 'Not a MendKit connection', 'Bad handshake']);
+
+/** Shortcuts: one whose name is taken here is the same program's, so it is not added beside it. */
+export const SHORTCUT_NAME = /\.(lnk|url|appref-ms|desktop|webloc)$/i;
+const SHORTCUT = SHORTCUT_NAME;
+
+/** "name (migrated).ext" or "name (migrated 2).ext": a copy MendKit 0.21.0 saved beside its own earlier one. */
+const AGAIN = /^(.*) \(migrated(?: \d+)?\)(\.[^.\\/]*)?$/;
+
+/**
+ * The files of one folder of MendKit's own staging (the programs and settings that came with a move), each under
+ * its own name. MendKit 0.21.0 saved a file that changed between two moves beside the first copy, as
+ * "name (migrated).ext": such a copy is folded into the file of the same name, and the newest of them is used.
+ * A "(migrated)" file with no file of the plain name beside it keeps its name.
+ */
+export function stagedFiles(dir: string, names: string[]): { name: string; file: string }[] {
+  const groups = new Map<string, string[]>();
+  for (const n of names) {
+    const m = AGAIN.exec(n);
+    const base = m ? `${m[1]}${m[2] ?? ''}` : n;
+    groups.set(base, [...(groups.get(base) ?? []), n]);
+  }
+  const out: { name: string; file: string }[] = [];
+  for (const [base, list] of groups) {
+    if (list.length === 1 || !list.includes(base)) {
+      for (const n of list) out.push({ name: n, file: path.join(dir, n) });
+      continue;
+    }
+    let best = base;
+    let bestT = -1;
+    for (const n of list) {
+      let t = -1;
+      try {
+        t = fs.statSync(path.join(dir, n)).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (t > bestT) [best, bestT] = [n, t];
+    }
+    out.push({ name: base, file: path.join(dir, best) });
+  }
+  return out;
+}
+
+/** Is `p` inside folder `dir` (or the folder itself)? */
+function inside(dir: string, p: string): boolean {
+  const win = process.platform === 'win32';
+  const a = path.resolve(dir);
+  const b = path.resolve(p);
+  const r = win ? path.relative(a.toLowerCase(), b.toLowerCase()) : path.relative(a, b);
+  return !r.startsWith('..') && !path.isAbsolute(r);
+}
+
+/** The same folder, by name (Windows ignores capitals). */
+function sameFolder(a: string, b: string): boolean {
+  const x = path.dirname(path.resolve(a));
+  const y = path.dirname(path.resolve(b));
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+}
 
 export async function startDestination(opts: DestinationOptions): Promise<DestinationHandle> {
   const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
@@ -1090,11 +1291,15 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     const ch = new Channel(sock);
     open.add(ch);
     sock.setTimeout(120000, () => sock.destroy());
-    const state = { usedCode: false, paired: false };
+    const state = { usedCode: false, paired: false, resuming: false };
     handle(ch, state)
       .catch((err: Error) => {
         const kind = err instanceof PairingError ? err.kind : err.message === 'wrong-code' ? 'wrong-code' : null;
-        if (kind === 'wrong-code' || kind === 'bad-message') {
+        if (state.resuming && (kind === 'not-proven' || kind === 'bad-message')) {
+          // A computer named an earlier pairing but could not prove it holds its key. The code is not involved.
+          failures++;
+          opts.onEvent(failures >= 5 ? { phase: 'locked' } : { phase: 'error', message: 'A computer tried to continue an earlier pairing and could not prove it was the one paired, so it was refused.' });
+        } else if (kind === 'wrong-code' || kind === 'bad-message') {
           failures++;
           opts.onEvent(
             failures >= 5
@@ -1129,7 +1334,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
    * an extra connection of the paired transfer (with keys from that pairing), or the 0.20 pairing, which is
    * refused unless the technician allowed an older MendKit. Pairing must finish within `pairingMs`.
    */
-  async function handle(ch: Channel, state: { usedCode: boolean; paired: boolean }): Promise<void> {
+  async function handle(ch: Channel, state: { usedCode: boolean; paired: boolean; resuming: boolean }): Promise<void> {
     const deadline = setTimeout(() => ch.close(), pairingMs);
     try {
       const first = await ch.readPlain();
@@ -1141,6 +1346,20 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
         if (session !== s) throw new Error('not-this-session');
         state.paired = true;
         return await worker(ch, s);
+      }
+      if (first.magic === MAGIC2 && first.resume !== undefined) {
+        // A computer that paired here before, starting another move without a new code. The code stays as it is.
+        if (session || control) {
+          await ch.writePlain({ magic: MAGIC2, refused: 'busy' }).catch(() => undefined);
+          throw new Error('busy');
+        }
+        control = ch;
+        state.resuming = true;
+        const keys = await resumeAsDestination(ch, first, (id) => opts.pairings?.find(id) ?? null);
+        const hello = await ch.recvJson('hello');
+        clearTimeout(deadline);
+        state.paired = true;
+        return await receive(ch, hello, keys);
       }
       if (first.magic === MAGIC2) {
         if (session || control) {
@@ -1214,8 +1433,12 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     // A top-up may replace MendKit's own earlier copies; never on the weaker pairing.
     const topUp = !legacy && opts.topUpFor ? opts.topUpFor(peer) : null;
     if (topUp) summary.topUp = { added: [], updated: [], keptBoth: [], unchanged: 0, deletedHere: [] };
-    const s: Session = { keys, legacy, peer, peerHashes, roots, topUp, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
+    // An ordinary move uses what earlier moves from this computer put here; never on the weaker pairing.
+    const prior = !legacy && !topUp && opts.movedBeforeFor ? opts.movedBeforeFor(peer) : null;
+    const s: Session = { keys, legacy, peer, peerHashes, roots, topUp, prior, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
     session = s;
+    // Kept in memory so the next move from this computer needs no new code (only on the 0.21 pairing).
+    if (keys && opts.pairings) opts.pairings.remember({ id: keys.pairId, key: keys.pairKey }, peer.name);
     await ch.sendJson(
       legacy
         ? { t: 'welcome', name: opts.name, roots: Object.keys(roots), features: ['hash'] }
@@ -1226,9 +1449,27 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     const manifest = await ch.recvJson('manifest');
     s.totalBytes = Number(manifest.totalBytes) || 0;
     s.totalFiles = Number(manifest.totalFiles) || 0;
-    if (manifest.apps && opts.appsFile) {
-      fs.writeFileSync(opts.appsFile, JSON.stringify(manifest.apps));
-      summary.appsListed = countApps(manifest.apps);
+    if (opts.appsFile) {
+      // The app list stays until a list (or a move) from another computer arrives: a second move from the same
+      // computer (the files first, the programs later) keeps the list that came with the first.
+      const fromFile = `${opts.appsFile}.from`;
+      const from = peer.machine ?? `name-${peer.name}`;
+      if (manifest.apps) {
+        fs.writeFileSync(opts.appsFile, JSON.stringify(manifest.apps));
+        fs.writeFileSync(fromFile, from);
+        summary.appsListed = countApps(manifest.apps);
+      } else {
+        let was: string | null = null;
+        try {
+          was = fs.readFileSync(fromFile, 'utf8');
+        } catch {
+          /* none kept */
+        }
+        if (was !== from) {
+          fs.rmSync(opts.appsFile, { force: true });
+          fs.rmSync(fromFile, { force: true });
+        }
+      }
     }
     // Settings (Wi-Fi passwords, certificates) only ever arrive over the 0.21 pairing.
     if (!legacy && manifest.settings === true && features.includes('settings')) {
@@ -1337,9 +1578,54 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
       if (mine && !s.reserved.has(reserveKey(before.target))) replace = before;
     }
 
+    // A move run again: the record says this file, unchanged on the old computer, was put here before, and the
+    // copy here is still as MendKit left it (same size and date). Skipped without reading either copy again.
+    if (!replace && s.prior) {
+      const p = s.prior.get(item, rel);
+      if (p && p.size === size && p.mtime === Math.floor(mtime) && sameFolder(p.target, target)) {
+        const st = await fs.promises.lstat(p.target).catch(() => null);
+        if (st && st.isFile() && st.size === size && Math.floor(st.mtimeMs) === p.mtime) {
+          summary.skipped++;
+          done('skip', size);
+          return void (await ch.sendJson({ t: 'file-reply', action: 'skip' }));
+        }
+      }
+    }
+
+    // MendKit's own copies (the programs and settings that come with a move) are replaced when they changed.
+    const own = !replace && !!opts.ownFolder && inside(opts.ownFolder, target);
+    let overwrite = false;
+    if (!replace && !own && SHORTCUT.test(target)) {
+      const st = await fs.promises.lstat(target).catch(() => null);
+      if (st && st.isFile()) {
+        summary.skipped++;
+        (summary.shortcutsHere ??= []).push(label);
+        done('skip', size);
+        return void (await ch.sendJson({ t: 'file-reply', action: 'skip' }));
+      }
+    }
+
     let place: { target: string; exists: boolean; same: string[] };
     if (replace) place = { target: replace.target, exists: false, same: [] };
-    else {
+    else if (own && !s.reserved.has(reserveKey(target))) {
+      const st = await fs.promises.lstat(target).catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : undefined));
+      if (st === null) place = { target, exists: false, same: [] };
+      else if (st && st.isFile()) {
+        let same = false;
+        if (st.size === size && askHash) {
+          const w = await askHash();
+          same = !!w && (await ch.busyWhile(hashFile(target), s.peerHashes).catch(() => null)) === w;
+        }
+        place = { target, exists: same, same: [] };
+        overwrite = !same;
+      } else {
+        try {
+          place = await ch.busyWhile(freeTarget(target, size, 'migrated', askHash, s.reserved), s.peerHashes);
+        } catch (err) {
+          return skip(reason(err));
+        }
+      }
+    } else {
       try {
         // Never overwrite, and never take a file of the same size for the same file: the content decides. A copy
         // that can send its file's hash is asked for it only when a file of the same size is already here.
@@ -1455,6 +1741,11 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
               } else target = await settle(part, (await freeTarget(replace.target, size, 'migrated', undefined, s.reserved)).target, 'migrated', size, s.reserved);
               const m = new Date(mtime);
               await fs.promises.utimes(target, m, m);
+            } else if (overwrite) {
+              // MendKit's own earlier copy, from a move run before: the newer one takes its place.
+              await fs.promises.rename(part, target);
+              const m = new Date(mtime);
+              await fs.promises.utimes(target, m, m);
             } else if (await ch.busyWhile(sameContent(place.same, got), s.peerHashes)) {
               // An older MendKit could not be asked for the hash: compare with the files of the same size now.
               await fs.promises.unlink(part).catch(() => undefined);
@@ -1541,6 +1832,9 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     get code() {
       return code;
     },
+    get busy() {
+      return session !== null;
+    },
     port,
     stop() {
       stopped = true;
@@ -1595,6 +1889,13 @@ export interface SourceOptions {
    * is never sent anything.
    */
   legacyPeer?: boolean;
+  /** A pairing kept from an earlier move to this computer: used instead of a code. */
+  resume?: KeptPairing;
+  /**
+   * Told the pairing to keep (when the new computer can resume), or null when a kept pairing no longer works.
+   * The key stays in the main process: it is never sent to the screen, a log or a file.
+   */
+  onPairing?: (p: (KeptPairing & { peer: string }) | null) => void;
 }
 
 function connect(host: string, port: number): Promise<net.Socket> {
@@ -1656,12 +1957,13 @@ export function runSource(opts: SourceOptions): SourceHandle {
           // Exactly what MendKit 0.20 said: no account, home folder or other accounts.
           await ch.sendJson({ t: 'hello', name: opts.name, features: ['hash'] });
         } else {
-          keys = await pairAsSource(ch, opts.code);
+          keys = opts.resume ? await resumeAsSource(ch, opts.resume) : await pairAsSource(ch, opts.code);
           await ch.sendJson({ t: 'hello', name: opts.name, features: FEATURES, ...(opts.info ?? {}) });
         }
         welcome = await ch.recvJson('welcome');
       } catch (err) {
-        if (late) throw new Error('The other computer did not answer. Check that it is the one showing this code, on the Receive screen, and try again.');
+        if (late) throw new Error(opts.resume ? 'The new computer did not answer. Check that it still shows the Receive screen, or type the code it shows.' : 'The other computer did not answer. Check that it is the one showing this code, on the Receive screen, and try again.');
+        if (opts.resume && err instanceof PairingError && (err.kind === 'forgotten' || err.kind === 'not-proven')) opts.onPairing?.(null);
         if (err instanceof PairingError) {
           if (err.kind === 'unanswered' && !legacy) {
             const message = 'The new computer did not answer MendKit\'s pairing. Check that it shows the Receive screen. If it has MendKit 0.20 or earlier, update MendKit there (best). If you cannot, tick "The new computer has an older MendKit": its pairing is weaker, so only files move, and settings, Wi-Fi passwords and certificates stay behind.';
@@ -1679,6 +1981,7 @@ export function runSource(opts: SourceOptions): SourceHandle {
       // On the older pairing only what 0.20 knew is used, whatever the other side claims.
       const theirs = legacy ? said.filter((f) => f === 'hash') : said;
       const peerKnowsBusy = theirs.includes('hash');
+      if (keys && theirs.includes('resume')) opts.onPairing?.({ id: keys.pairId, key: keys.pairKey, peer });
       opts.onEvent({ phase: 'paired', peer });
       if (legacy || !theirs.includes('parallel')) opts.onEvent({ phase: 'older-peer', message: 'The new computer has an older MendKit (0.20 or earlier), paired the older, weaker way. Only files move, one at a time; settings, Wi-Fi passwords, certificates and other accounts stay behind. Update MendKit on the new computer to move those too.' });
 

@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { freeTarget, hashFile } from './migrate';
+import { freeTarget, hashFile, stagedFiles } from './migrate';
 import { PathMap, rewriteText } from './pathmap';
 import { normKey, RegKeyDump, RegistryIO, RegType, sameValue, UndoValue } from './registry';
 import { Platform } from './types';
@@ -727,7 +727,19 @@ export interface RestoreLog {
  * backup) or is already there, for settings; and whether it would be saved under another name, for data.
  */
 function unitFiles(u: RestoreUnit): { from: string; to: string; rel: string }[] {
-  if (u.isFile) return [{ from: u.from, to: u.to, rel: path.basename(u.to) }];
+  if (u.isFile) {
+    // The newest copy if this file arrived more than once (MendKit 0.21.0 kept each under "(migrated)").
+    let from = u.from;
+    if (u.kind === 'settings') {
+      try {
+        const dir = path.dirname(u.from);
+        from = stagedFiles(dir, fs.readdirSync(dir)).find((f) => f.name === path.basename(u.from))?.file ?? u.from;
+      } catch {
+        /* as it is */
+      }
+    }
+    return [{ from, to: u.to, rel: path.basename(u.to) }];
+  }
   const out: { from: string; to: string; rel: string }[] = [];
   const stack = [''];
   while (stack.length) {
@@ -738,10 +750,19 @@ function unitFiles(u: RestoreUnit): { from: string; to: string; rel: string }[] 
     } catch {
       continue;
     }
+    const files: string[] = [];
     for (const d of ents) {
       const r = rel ? path.join(rel, d.name) : d.name;
       if (d.isDirectory()) stack.push(r);
-      else if (d.isFile() && !d.name.endsWith('.mendkit-part')) out.push({ from: path.join(u.from, r), to: path.join(u.to, r), rel: r });
+      else if (d.isFile() && !d.name.endsWith('.mendkit-part')) files.push(d.name);
+    }
+    // Settings: one file per name, the newest copy (MendKit 0.21.0 kept a file that arrived twice as "(migrated)").
+    // The customer's data files keep every name.
+    const here = path.join(u.from, rel);
+    const list = u.kind === 'settings' ? stagedFiles(here, files) : files.map((n) => ({ name: n, file: path.join(here, n) }));
+    for (const f of list) {
+      const r = rel ? path.join(rel, f.name) : f.name;
+      out.push({ from: f.file, to: path.join(u.to, r), rel: r });
     }
   }
   return out.sort((a, b) => a.rel.localeCompare(b.rel));

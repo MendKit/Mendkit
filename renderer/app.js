@@ -3439,7 +3439,9 @@ async function renderTweaks(view) {
 
 // ---------- Migrate ----------
 
-const mig = { role: null, recv: null, peers: new Map(), paint: null, status: null };
+// Kept while MendKit is open, whichever screen is shown: leaving Migrate (or going back to its menu) never stops
+// receiving, a move in progress or a pairing. Only Stop receiving, Disconnect or Cancel do.
+const mig = { role: null, recv: null, peers: new Map(), paint: null, status: null, sending: null, last: null, sendMemo: { ticks: new Map(), report: null, at: 0 }, paired: null };
 
 function migSafeStatus(text) {
   $('#runStatus').textContent = text;
@@ -3459,6 +3461,7 @@ function migStatus(text) {
 function renderMigrate(view) {
   view.append(el('h1', { textContent: 'Migrate' }), el('p', { className: 'lead', textContent: 'Move files, settings and an app list from an old computer to a new one, over your network or with an external drive.' }));
   if (!mig.role) {
+    migLiveCard(view);
     const pick = (role, title, text) => {
       const b = el('button', { className: 'big', textContent: title });
       b.onclick = () => {
@@ -3512,16 +3515,11 @@ function renderMigrate(view) {
     view.append(el('div', { className: 'notice info' }, el('span', { textContent: 'Saved passwords are not moved with the files above, because browsers lock them to each computer. MendKit can show you the safe way to move them yourself.' }), pw));
     return;
   }
-  const back = el('button', { className: 'ghost', textContent: 'Start over' });
-  back.onclick = async () => {
-    await api.migStop();
+  // Back to the Migrate choices: receiving, a move in progress and the pairing all carry on (the files first, then
+  // the programs, with no new code). Stop receiving and Disconnect end them.
+  const back = el('button', { className: 'ghost', textContent: 'Back to Migrate' });
+  back.onclick = () => {
     mig.role = null;
-    mig.recv = null;
-    mig.recvOpts = {};
-    mig.peers.clear();
-    setProgress(null);
-    // The bottom panel no longer says it is waiting for, or sending to, the other computer.
-    if (!state.running) $('#runStatus').textContent = 'Ready';
     show('migrate');
   };
   view.append(el('div', { className: 'toolbar' }, back));
@@ -3549,11 +3547,28 @@ async function renderReceive(view) {
   await movePlus.receiveOptions(view);
   if (state.screen !== 'migrate' || mig.role !== 'receive') return;
   const restart = async (allowOlder) => {
-    await api.migStop();
+    if (await migArriving()) return;
+    // A new code (or listening again): a computer that paired here can still send without one.
+    await api.migStop({ keepPairing: true });
     mig.recv = null;
     mig.recvOpts = { ...(mig.recvOpts || {}), allowOlder: allowOlder || undefined };
     show('migrate');
   };
+  const stop = el('button', { className: 'ghost', textContent: 'Stop receiving' });
+  stop.onclick = () => confirmFirst(stop, {
+    title: 'Stop receiving on this computer?',
+    lines: ['MendKit stops listening, and the old computer needs a new code to send again.', 'A move arriving right now stops. Files that already arrived stay, and sending again carries on where it stopped.'],
+    undo: 'Choose Receive again: it shows a new code.',
+    yes: 'Yes, stop receiving',
+  }, async () => {
+    await api.migStop();
+    mig.recv = null;
+    mig.recvOpts = {};
+    mig.role = null;
+    setProgress(null);
+    if (!state.running) $('#runStatus').textContent = 'Ready';
+    show('migrate');
+  });
   // The code works for one pairing only: it changes after every try (right or wrong) and after 10 minutes.
   mig.codeEl = el('div', { className: 'code', textContent: `${r.code.slice(0, 3)} ${r.code.slice(3)}` });
   const fresh = el('button', { className: 'ghost', textContent: 'New code' });
@@ -3573,11 +3588,61 @@ async function renderReceive(view) {
       el('div', {}, el('strong', { textContent: 'Type this code on the old computer' }),
         el('p', { textContent: `On the old computer open MendKit, choose Migrate, then Send, pick "${r.name}" and type the code. If this computer is not listed there, type this address instead: ${addr}. The code works once: it changes after every try and every 10 minutes.` })),
       mig.codeEl),
-    el('div', { className: 'toolbar' }, fresh),
+    el('div', { className: 'toolbar' }, fresh, stop),
     mig.olderBox,
     el('p', { className: 'lead note', textContent: 'If Windows asks, allow MendKit on private networks. Both computers must be on the same network, or joined by a cable: an Ethernet cable straight between them, or a USB-C or Thunderbolt cable (Thunderbolt networking) is fastest.' }),
     mig.status);
+  const live = await api.migLive().catch(() => null);
+  if (state.screen !== 'migrate' || mig.role !== 'receive') return;
+  if (live && live.receivePaired.length) {
+    view.insertBefore(el('div', { className: 'notice info' }, el('span', { textContent: `Paired with ${live.receivePaired.join(', ')}. It can send again (the programs after the files, or a move that stopped part-way) without a new code, until MendKit is closed here or you choose Stop receiving.` })), mig.status);
+  }
+  if (mig.last && mig.last.role === 'receive') view.insertBefore(migLastCard(), mig.status);
+  if (live && live.arriving) return; // the progress keeps coming in below
   migStatus(r.topUp ? 'Waiting for the old computer to send again (top up)...' : 'Waiting for the old computer...');
+}
+
+/** True (and says why) when a move is arriving: listening again would stop it. */
+async function migArriving() {
+  const live = await api.migLive().catch(() => null);
+  if (!live || !live.arriving) return false;
+  migSafeStatus('A move is arriving right now. Wait for it to finish first.');
+  return true;
+}
+
+/** The last move's results, still there after looking at other screens. */
+function migLastCard() {
+  const r = mig.last.summary;
+  const b = el('button', { className: 'ghost', textContent: 'See the results' });
+  b.onclick = () => {
+    showResults(r);
+    if (mig.last.canInstallApps) addAppsButton();
+    movePlus.afterResults(mig.last.event || r);
+  };
+  return el('div', { className: 'notice info' }, el('span', { textContent: `${r.title}: finished ${new Date(r.finishedAt).toLocaleString()}.` }), b);
+}
+
+/** Migrate's choices screen: what is still going on (receiving, a move, a pairing kept for the next move). */
+function migLiveCard(view) {
+  const box = el('div');
+  view.append(box);
+  api.migLive().then((live) => {
+    if (!box.isConnected || !live) return;
+    const open = (role, text) => {
+      const b = el('button', { textContent: text });
+      b.onclick = () => {
+        mig.role = role;
+        show('migrate');
+      };
+      return b;
+    };
+    const rows = [];
+    if (live.sending || mig.sending) rows.push(el('div', { className: 'notice info' }, el('span', { textContent: `Sending to ${(mig.sending && mig.sending.peer) || (live.sendPaired && live.sendPaired.peer) || 'the new computer'}: ${$('#runStatus').textContent}` }), open('send', 'Open Send')));
+    else if (live.sendPaired) rows.push(el('div', { className: 'notice info' }, el('span', { textContent: `Paired with ${live.sendPaired.peer}: the next move to it needs no code (the programs after the files, or a move that stopped part-way).` }), open('send', 'Open Send')));
+    if (live.receiving) rows.push(el('div', { className: 'notice info' }, el('span', { textContent: live.arriving ? `A move is arriving: ${$('#runStatus').textContent}` : `Receiving is on${live.receivePaired.length ? `, paired with ${live.receivePaired.join(', ')}` : ''}. The old computer can send whenever it is ready.` }), open('receive', 'Open Receive')));
+    if (rows.length) box.append(...rows);
+  }, () => undefined);
+  movePlus.browserButton(box, true);
 }
 
 /** Receive screen: an older MendKit was refused. Accepting it is a choice made after reading what it means. */
@@ -3592,7 +3657,7 @@ function migOlderRefused(message) {
       'Only files move from it. Settings, Wi-Fi passwords and certificates stay behind, nothing is sent for other accounts, and a top-up does not replace earlier copies.',
       'Better: update MendKit on the old computer, then send again.',
     ],
-    undo: 'Choose "Stop accepting an older MendKit", or Start over.',
+    undo: 'Choose "Stop accepting an older MendKit", or Stop receiving.',
     yes: 'Yes, accept the older MendKit',
   }, () => box.onAccept());
   box.append(el('div', { className: 'notice' }, el('span', { textContent: message }), accept));
@@ -4028,14 +4093,51 @@ async function renderDrive(view) {
 }
 
 async function renderSend(view) {
+  // A move in progress: its progress, not a new form (leaving and coming back never starts it again).
+  if (mig.sending) {
+    const cancel = el('button', { className: 'ghost', textContent: 'Cancel the move' });
+    cancel.onclick = () => api.migCancel();
+    mig.sendPanel = el('div', {}, el('h2', { textContent: `Moving to ${mig.sending.peer || 'the new computer'}` }), mig.status, el('div', { className: 'toolbar' }, cancel));
+    view.append(mig.sendPanel);
+    migStatus($('#runStatus').textContent);
+    return;
+  }
   mig.peers.clear();
   await api.migFind();
   if (state.screen !== 'migrate' || mig.role !== 'send') return;
+  if (mig.last && mig.last.role === 'send') view.append(migLastCard());
   view.append(el('h2', { textContent: '1. What to move' }));
-  const list = await movePlus.reportBox(view, 'send');
+  // The ticks are kept while MendKit is open, so coming back to Send keeps the technician's choices.
+  const list = await movePlus.reportBox(view, 'send', undefined, mig.sendMemo);
   if (state.screen !== 'migrate' || mig.role !== 'send') return;
+  const live = await api.migLive().catch(() => null);
+  if (state.screen !== 'migrate' || mig.role !== 'send') return;
+  mig.paired = live && live.sendPaired ? live.sendPaired.peer : null;
 
-  view.append(el('h2', { textContent: '2. The new computer' }));
+  // Paired with the new computer by an earlier move: send again with no code, or pair with another computer.
+  const pairBox = el('div');
+  const other = el('div');
+  let useCode = !mig.paired;
+  mig.paintPaired = () => {
+    if (!pairBox.isConnected) return;
+    if (!mig.paired) useCode = true;
+    pairBox.replaceChildren();
+    other.hidden = !useCode;
+    if (useCode || !mig.paired) return;
+    const another = el('button', { className: 'ghost', textContent: 'Send to another computer' });
+    another.onclick = () => {
+      useCode = true;
+      mig.paintPaired();
+    };
+    const disconnect = el('button', { className: 'ghost', textContent: 'Disconnect' });
+    disconnect.onclick = async () => {
+      await api.migStop();
+      mig.paired = null;
+      mig.paintPaired();
+    };
+    pairBox.append(el('div', { className: 'notice info' }, el('span', { textContent: `Paired with ${mig.paired}. Start moving sends to it again without a new code: tick the programs (or anything else) above. Files already there are skipped.` }), another, disconnect));
+  };
+  view.append(el('h2', { textContent: '2. The new computer' }), pairBox, other);
   const peerBox = el('div', { className: 'peers' });
   const manual = el('input', { type: 'text', placeholder: 'or type its address, like 192.168.1.20 or 169.254.10.2', className: 'text' });
   let chosen = null;
@@ -4060,10 +4162,10 @@ async function renderSend(view) {
     }
   };
   mig.paint();
-  view.append(peerBox, manual);
+  other.append(peerBox, manual);
 
-  view.append(el('h2', { textContent: '3. The code shown on the new computer' }));
   const code = el('input', { type: 'text', placeholder: '6 digits', className: 'text code-in', maxLength: 7, inputMode: 'numeric' });
+  other.append(el('h2', { textContent: '3. The code shown on the new computer' }));
   const go = el('button', { className: 'big run', textContent: 'Start moving' });
   // Only offered after the new computer did not answer MendKit's pairing, and never ticked for the technician.
   const older = el('input', { type: 'checkbox' });
@@ -4071,6 +4173,18 @@ async function renderSend(view) {
     el('label', { className: 'mv-opt' }, older, el('strong', { textContent: ' The new computer has an older MendKit (0.20 or earlier).' })),
     el('p', { textContent: 'Its pairing is weaker: someone on this network who gets this computer to connect to them instead could work out the code. Only files are sent then: settings, Wi-Fi passwords, certificates and other people\'s accounts stay behind. Better: update MendKit on the new computer.' })));
   go.onclick = () => {
+    const ids = list.ids();
+    let opts;
+    try {
+      opts = list.opts();
+    } catch (err) {
+      return migStatus(err.message);
+    }
+    if (!useCode && mig.paired) {
+      // The computer paired before: no code, no address (MendKit remembers where it is).
+      migStatus(`Connecting to ${mig.paired}...`);
+      return startSend(mig.paired, '', 0, '', ids, list.apps(), opts);
+    }
     let host = manual.value.trim() || chosen;
     let port = 47601;
     const typed = manual.value.trim();
@@ -4082,25 +4196,45 @@ async function renderSend(view) {
     const digits = code.value.replace(/\D/g, '');
     if (!host) return migStatus('Choose the new computer or type its address.');
     if (digits.length !== 6) return migStatus('Type the six-digit code shown on the new computer.');
-    const ids = list.ids();
-    let opts;
-    try {
-      opts = list.opts();
-    } catch (err) {
-      return migStatus(err.message);
-    }
     if (older.checked && !mig.olderOffer.hidden) opts.olderPeer = true;
     migStatus('Connecting...');
-    run(async () => {
-      const summary = await api.migSend(host, port, digits, ids, list.apps(), opts);
+    const name = (mig.peers.get(host) || {}).name || host;
+    startSend(name, host, port, digits, ids, list.apps(), opts);
+  };
+  other.append(el('div', { className: 'toolbar' }, code), mig.olderOffer);
+  view.append(el('div', { className: 'toolbar' }, go), mig.status);
+  mig.paintPaired();
+  syncButtons();
+}
+
+/** Starts a send. It runs on whichever screen is shown; its results show on Send, or wait there. */
+function startSend(peer, host, port, digits, ids, apps, opts) {
+  mig.sending = { peer };
+  run(async () => {
+    try {
+      const summary = await api.migSend(host, port, digits, ids, apps, opts);
       setProgress(1);
       $('#runStatus').textContent = `${summary.title}: finished.`;
-      showResults(summary);
-      movePlus.afterResults(summary);
-    }, api.migCancel).then(() => mig.status && mig.status.isConnected && (mig.status.textContent = $('#runStatus').textContent));
-  };
-  view.append(el('div', { className: 'toolbar' }, code, go), mig.olderOffer, mig.status);
-  syncButtons();
+      mig.last = { role: 'send', summary };
+      mig.sending = null;
+      if (state.screen === 'migrate' && mig.role === 'send') {
+        showResults(summary);
+        movePlus.afterResults(summary);
+      } else migSafeStatus(`${summary.title}: finished. Migrate, Send shows the results.`);
+    } finally {
+      mig.sending = null;
+    }
+  }, api.migCancel).then(() => {
+    if (mig.status && mig.status.isConnected) mig.status.textContent = $('#runStatus').textContent;
+    // A send that stopped (cancelled, or the connection dropped) while its progress was shown: back to the form,
+    // with the same ticks. The reason stays in the bottom panel.
+    if (mig.sendPanel && mig.sendPanel.isConnected) {
+      const why = $('#runStatus').textContent;
+      show('migrate');
+      migStatus(why);
+    }
+    mig.sendPanel = null;
+  });
 }
 
 api.onMigrate((e) => {
@@ -4126,14 +4260,20 @@ api.onMigrate((e) => {
     if (mig.olderOffer && mig.olderOffer.isConnected) mig.olderOffer.hidden = false;
   } else if (e.phase === 'error') migStatus(e.message);
   else if (e.phase === 'locked') migStatus('Five wrong codes were entered, so this computer stopped listening. Choose New code to start again.');
-  else if (e.phase === 'done') {
+  else if (e.phase === 'pairing-kept') {
+    mig.paired = e.peer;
+    if (mig.paintPaired) mig.paintPaired();
+  } else if (e.phase === 'done') {
     setProgress(1);
-    migStatus('Finished.');
-    if (state.screen !== 'migrate') state.screen = 'migrate';
-    renderNav();
-    showResults(e.summary);
-    if (e.canInstallApps) addAppsButton();
-    movePlus.afterResults(e);
+    mig.last = { role: 'receive', summary: e.summary, canInstallApps: e.canInstallApps, event: e };
+    // On the Receive screen: the results now. Anywhere else (the Programs screen, a repair): a note, so the work
+    // there is not swept away; Migrate, Receive shows the results.
+    if (state.screen === 'migrate' && mig.role === 'receive') {
+      migStatus('Finished.');
+      showResults(e.summary);
+      if (e.canInstallApps) addAppsButton();
+      movePlus.afterResults(e);
+    } else migSafeStatus(`${e.summary.title}: finished. Migrate, Receive shows the results.`);
   }
 });
 

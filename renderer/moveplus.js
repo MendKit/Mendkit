@@ -23,12 +23,14 @@ const mvDuration = (s) => {
  * what to do before and after, in short lines. Technician mode adds paths and technical detail.
  * Returns ids() (item ids and settings parts to send), apps(), unticked() and opts() for the start call.
  */
-movePlus.reportBox = async function reportBox(view, role, old) {
+movePlus.reportBox = async function reportBox(view, role, old, memo) {
   const holder = el('div', { className: 'mv-report' }, el('p', { className: 'lead', textContent: role === 'olddrive' ? 'Reading the old drive (files, and its registry for printers, Wi-Fi names and Outlook)...' : 'Looking at what is on this computer, and how long moving it will take...' }));
   view.append(holder);
   let r;
   try {
-    r = role === 'olddrive' ? await api.moveOldReport(old.index, old.apps) : await api.moveReport(role);
+    // memo (Send): the same report and ticks when the technician comes back, instead of looking again.
+    r = role === 'olddrive' ? await api.moveOldReport(old.index, old.apps) : await api.moveReport(role, { reuse: !!(memo && memo.reuse) });
+    if (memo) memo.reuse = true;
   } catch (err) {
     holder.replaceChildren(el('div', { className: 'notice bad' }, el('span', { textContent: `The report could not be made: ${errText(err)}` })));
     return { ids: () => [], apps: () => false, unticked: () => [], opts: () => ({}) };
@@ -57,9 +59,13 @@ movePlus.reportBox = async function reportBox(view, role, old) {
     for (const i of s.items) {
       if (!tech && i.verdict === 'skip' && i.name === 'Note') continue;
       const key = `${s.id}/${i.id}`;
-      const box = el('input', { type: 'checkbox', checked: !!i.selected, disabled: !mvTickable(i) });
+      const kept = memo && memo.ticks.has(key) ? memo.ticks.get(key) : undefined;
+      const box = el('input', { type: 'checkbox', checked: kept !== undefined ? kept : !!i.selected, disabled: !mvTickable(i) });
       if (mvTickable(i)) boxes.set(key, box);
-      box.onchange = paint;
+      box.onchange = () => {
+        if (memo) memo.ticks.set(key, box.checked);
+        paint();
+      };
       const size = i.bytes || i.files ? `${i.files ? `${i.files.toLocaleString()} files` : ''}${i.files && i.bytes ? ', ' : ''}${i.bytes ? fmtSize(i.bytes) : ''}` : '';
       const body = el('td', {}, el('strong', { textContent: i.name }), el('span', { className: `tag mv-${i.verdict}`, textContent: MV_WORDS[i.verdict] }), el('br'), el('small', { textContent: i.detail }));
       if (tech && i.technical) body.append(el('pre', { className: 'mv-tech', textContent: i.technical }));
@@ -120,7 +126,17 @@ movePlus.reportBox = async function reportBox(view, role, old) {
   };
   const prn = el('button', { className: 'ghost', textContent: 'Print' });
   prn.onclick = () => api.moveReportSave('print', state.mode, unticked()).catch((err) => migSafeStatus(errText(err)));
-  holder.append(el('div', { className: 'toolbar' }, pdf, prn));
+  const tools = el('div', { className: 'toolbar' }, pdf, prn);
+  if (memo) {
+    // Coming back keeps the report as it was made; this looks through the computer again (the ticks stay).
+    const again = el('button', { className: 'ghost', textContent: 'Look again' });
+    again.onclick = () => {
+      memo.reuse = false;
+      show('migrate');
+    };
+    tools.append(again);
+  }
+  holder.append(tools);
   paint();
   return {
     ids: () => [...boxes.entries()].filter(([k, b]) => b.checked && !k.startsWith('apps/')).map(([k]) => k.split('/').slice(1).join('/')),
@@ -146,6 +162,7 @@ movePlus.reportBox = async function reportBox(view, role, old) {
 movePlus.afterResults = async function afterResults(r) {
   const foot = $('.result-foot');
   if (!foot) return;
+  movePlus.browserButton(foot);
   if (r && r.canApplySettings) {
     const b = el('button', { className: 'run', textContent: 'Apply settings from the old computer' });
     b.onclick = () => movePlus.applyScreen();
@@ -241,7 +258,9 @@ movePlus.receiveOptions = async function receiveOptions(view) {
   const box = el('div', { className: 'card up mv-options' });
   mig.recvOpts = mig.recvOpts || {};
   const restart = async () => {
-    await api.migStop();
+    if (await migArriving()) return;
+    // Listening again for another account or a top-up: a computer that paired here still needs no new code.
+    await api.migStop({ keepPairing: true });
     mig.recv = null;
     show('migrate');
   };
@@ -298,3 +317,31 @@ UNDO_EXTRAS.push(async (view, again) => {
   }
   view.append(t);
 });
+
+/**
+ * "Put browser data in place": the old computer's bookmarks and history arrived beside the browser's own (it
+ * already had a profile here), so the browser does not show them yet. Shown on a move's results and on the
+ * Migrate choices while any browser here has some waiting.
+ */
+movePlus.browserButton = async function browserButton(holder, asCard) {
+  const list = await api.browserWaiting().catch(() => []);
+  if (!list.length || !holder.isConnected) return;
+  const names = list.map((b) => b.name).join(', ');
+  const b = el('button', { className: 'run', textContent: 'Put browser data in place' });
+  b.onclick = () => confirmFirst(b, {
+    title: `Show the old computer's bookmarks and history in ${names}?`,
+    lines: [
+      'Bookmarks: the old computer\'s are added to the ones here (in a folder "From the old computer" where there are some already). A link already here is not added twice.',
+      'History, the sites\' icons, the most visited sites and the address bar\'s suggestions: the old computer\'s replace this computer\'s. Firefox: it opens the old computer\'s profile; this computer\'s stays, and about:profiles switches back.',
+      `Close ${names} first.${list.some((x) => x.id === 'edge') ? ' Edge can keep running after its window is closed: right-click its icon by the clock and choose Close.' : ''} Passwords, cookies and sign-ins are never moved.`,
+    ],
+    undo: 'Migrate, Undo Center (Settings from the old computer) puts each browser back as it was.',
+    yes: 'Yes, put them in place',
+  }, () => run(async () => {
+    const s = await api.browserPlace(list.map((x) => x.id), true);
+    showResults(s);
+  }));
+  if (asCard) holder.append(el('div', { className: 'notice info' }, el('span', { textContent: `${names}: the old computer's bookmarks and history arrived, but ${list.length === 1 ? 'it does' : 'they do'} not show them yet.` }), b));
+  else holder.prepend(b);
+  syncButtons();
+};

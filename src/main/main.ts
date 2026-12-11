@@ -8,7 +8,7 @@ import { directToolDirs, Engine, installedListCommands, installedTools, toolChec
 import { EngineEvent, Level, RunSummary, StepResult, ToolDef } from '../engine/types';
 import { publisherDownload, publisherInstall } from '../engine/publisher';
 import { AppUpdate, parseWingetUpgrade, parseBrewOutdated, appUpdateCommands, updateCategoriesFor, updateSteps, MAC_ASKPASS_SCRIPT } from '../engine/appupdates';
-import { AppList, bookmarksToHtml, installPlan, loadApps, missingPackages, normalizeAppList, registerMozillaProfiles } from '../engine/apps';
+import { AppList, installPlan, loadApps, missingPackages, normalizeAppList, registerMozillaProfiles } from '../engine/apps';
 import { detectApps } from './apps';
 import { advise } from '../engine/advisor';
 import { isRisky, requireConfirmed, SAFETY_NET, wantsNet } from '../engine/safety';
@@ -38,7 +38,8 @@ import { registerCopyCheck } from './copycheck';
 import { registerUpdater } from './updater';
 import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './offline';
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
-import { addressesForDisplay, DestinationHandle, discover, failureAdvice, ItemSpec, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, ScannedItem, SourceHandle, startDestination } from '../engine/migrate';
+import { browserSpots, CHROMIUM_FILES } from '../engine/browserdata';
+import { addressesForDisplay, DestinationHandle, discover, failureAdvice, ItemSpec, KEEP_PAIRING_MS, KeptPairing, KeptPairings, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, ScannedItem, SourceHandle, startDestination } from '../engine/migrate';
 import { getSpecs, getDrives, getSystemInfo, getTemps, isElevated } from './system';
 import { MoveCore, registerMoveCore } from './movecore';
 import { SETTINGS_ITEM } from '../engine/moveitems';
@@ -63,6 +64,11 @@ let engine: Engine;
 let logDir: string;
 let settingsFile: string;
 let settings: Settings = { mode: 'simple' };
+/** What would be lost if MendKit closed now (a move running), or null. Set by the Migrate handlers. */
+let closeGuard: (() => { message: string; detail: string } | null) | null = null;
+/** Called once MendKit is closing for good, to write out what a move in progress has recorded. */
+let onClosing: (() => void) | null = null;
+let closeAnyway = false;
 
 function loadSettings(): void {
   try {
@@ -91,6 +97,21 @@ function createWindow(): void {
     },
   });
   win.loadFile(path.join(app.getAppPath(), 'renderer', 'index.html'));
+  // Closing during a move (or a repair) asks first: the work stops, though files already copied stay.
+  win.on('close', (e) => {
+    const w = win;
+    const why = closeAnyway || !w ? null : closeGuard?.() ?? (engine?.isBusy() ? { message: 'MendKit is still working on a job.', detail: 'Closing now stops it part-way.' } : null);
+    if (!why || !w) {
+      onClosing?.();
+      return;
+    }
+    e.preventDefault();
+    void dialog.showMessageBox(w, { type: 'warning', buttons: ['Keep MendKit open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true, title: 'MendKit', message: why.message, detail: why.detail }).then((r) => {
+      if (r.response !== 1) return;
+      closeAnyway = true;
+      w.close();
+    });
+  });
   win.on('closed', () => (win = null));
 }
 
@@ -349,8 +370,30 @@ function registerIpc(): void {
   const size = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(b ? 1 : 0, Math.round(b / 1024 ** 2))} MB`);
   let dest: DestinationHandle | null = null;
   let source: SourceHandle | null = null;
+  /** A send is being prepared or running (reading the settings comes before the connection). */
+  let sendBusy = false;
   let stopFind: (() => void) | null = null;
+  // Pairings kept in memory, never on disk, so the next move between the same two computers needs no new code.
+  const receivePairings = new KeptPairings();
+  let sendPairing: (KeptPairing & { peer: string; host: string; port: number; until: number }) | null = null;
+  const forgetSendPairing = () => {
+    sendPairing?.key.fill(0);
+    sendPairing = null;
+  };
+  const keptSend = () => {
+    if (sendPairing && sendPairing.until <= Date.now()) forgetSendPairing();
+    return sendPairing;
+  };
 
+  /**
+   * Chrome, Edge and Brave: bookmarks, history, the sites' icons, the most visited sites and the address bar's
+   * suggestions. Never passwords, cookies or autofill. Close the browser first on the old computer: it keeps
+   * its history locked while open.
+   */
+  const browserItems = (): ItemSpec[] =>
+    browserSpots(process.platform as 'win32' | 'darwin' | 'linux', os.homedir(), process.env.LOCALAPPDATA, app.getPath('appData'))
+      .filter((s) => s.kind === 'chromium')
+      .map((s) => ({ id: s.item, label: `${s.name} ${s.id === 'edge' ? 'favourites' : 'bookmarks'} and history`, root: s.dir, only: CHROMIUM_FILES }));
   /** What can be moved, and where it lives on this computer. Password stores, cookies and caches are left out. */
   const migrateItems = (): ItemSpec[] => {
     const items: ItemSpec[] = [
@@ -370,8 +413,7 @@ function registerIpc(): void {
         { id: 'thunderbird', label: 'Thunderbird mail and settings', root: path.join(roaming, 'Thunderbird'), exclude: secrets },
         { id: 'libreoffice', label: 'LibreOffice settings', root: path.join(roaming, 'LibreOffice') },
         { id: 'vscode', label: 'VS Code settings', root: path.join(roaming, 'Code', 'User'), exclude: ['workspaceStorage', 'globalStorage', 'History'] },
-        { id: 'chrome-bookmarks', label: 'Chrome bookmarks', root: path.join(local, 'Google', 'Chrome', 'User Data', 'Default'), only: ['Bookmarks'] },
-        { id: 'edge-bookmarks', label: 'Edge favourites', root: path.join(local, 'Microsoft', 'Edge', 'User Data', 'Default'), only: ['Bookmarks'] },
+        ...browserItems(),
       );
     }
     if (process.platform !== 'win32') {
@@ -384,8 +426,7 @@ function registerIpc(): void {
         { id: 'thunderbird', label: 'Thunderbird mail and settings', root: mac ? path.join(home, 'Library', 'Thunderbird') : path.join(home, '.thunderbird'), exclude: secrets },
         { id: 'libreoffice', label: 'LibreOffice settings', root: path.join(support, mac ? 'LibreOffice' : 'libreoffice') },
         { id: 'vscode', label: 'VS Code settings', root: path.join(support, 'Code', 'User'), exclude: ['workspaceStorage', 'globalStorage', 'History'] },
-        { id: 'chrome-bookmarks', label: 'Chrome bookmarks', root: path.join(support, mac ? path.join('Google', 'Chrome') : 'google-chrome', 'Default'), only: ['Bookmarks'] },
-        { id: 'edge-bookmarks', label: 'Edge favourites', root: path.join(support, mac ? 'Microsoft Edge' : 'microsoft-edge', 'Default'), only: ['Bookmarks'] },
+        ...browserItems(),
       );
     }
     // If a user folder is not set up, the system reports the home folder itself; never treat that as one item.
@@ -461,26 +502,16 @@ function registerIpc(): void {
     for (const [id, name] of [['firefox', 'Firefox'], ['thunderbird', 'Thunderbird']] as const) {
       try {
         const added = roots[id] ? registerMozillaProfiles(roots[id]) : [];
-        if (added.length) notes.push(`${name} already had a profile here, so the one from the old computer was added beside it. Open ${name}'s profile manager (about:profiles) to switch to "${added[0]}".`);
+        // Firefox: "Put browser data in place" makes it the profile Firefox opens. Thunderbird: switched by hand.
+        if (added.length && id === 'thunderbird') notes.push(`${name} already had a profile here, so the one from the old computer was added beside it. Open ${name}'s profile manager (about:profiles) to switch to "${added[0]}".`);
       } catch {
         /* leave the profile folders as they arrived */
       }
     }
-    for (const [id, name] of [['chrome-bookmarks', 'Chrome'], ['edge-bookmarks', 'Edge']] as const) {
-      for (const suffix of ['migrated', 'restored']) {
-        const clash = roots[id] ? path.join(roots[id], `Bookmarks (${suffix})`) : '';
-        if (!clash || !fs.existsSync(clash)) continue;
-        try {
-          const { html, count } = bookmarksToHtml(fs.readFileSync(clash, 'utf8'));
-          const out = path.join(app.getPath('desktop'), `${name} bookmarks from old computer.html`);
-          fs.writeFileSync(out, html);
-          fs.rmSync(clash, { force: true });
-          notes.push(`${name} already had bookmarks here, so the ${count} from the old computer were saved to the Desktop as "${path.basename(out)}". Import that file from the browser's bookmark manager.`);
-        } catch {
-          /* leave the file where it is */
-        }
-      }
-    }
+    // The browser here already had its own bookmarks and history (or profile), so the old computer's arrived beside
+    // them and the browser does not show them yet: one click puts them in place (with the browser closed).
+    const waiting = core.browsersWaiting();
+    if (waiting.length) notes.push(`${waiting.join(', ')} already had ${waiting.length === 1 ? 'its' : 'their'} own bookmarks and history here, so the old computer's arrived beside them. Close ${waiting.length === 1 ? 'it' : 'them'}, then choose "Put browser data in place" to see the old computer's bookmarks and history there.`);
     return notes;
   };
 
@@ -491,6 +522,11 @@ function registerIpc(): void {
     const steps: StepResult[] = [step('copied', 'Files copied', 'good', `${m.copied.toLocaleString()} files (${size(m.copiedBytes)}) were copied and checked.`)];
     const where = m.role === 'backup' ? 'in the backup' : m.role === 'restore' ? 'on this computer' : 'on the new computer';
     if (m.skipped) steps.push(step('skipped', 'Already there', 'info', `${m.skipped.toLocaleString()} files were already ${where} and were left alone.`));
+    if (m.shortcutsHere?.length) {
+      const n = m.shortcutsHere.length;
+      steps.push(step('shortcuts', 'Shortcuts', 'info', `${n.toLocaleString()} ${n === 1 ? 'shortcut was' : 'shortcuts were'} already here under the same name (the programs are installed on this computer), so the old computer's ${n === 1 ? 'was' : 'were'} not added beside ${n === 1 ? 'it' : 'them'}. The log lists them.`));
+      lines.push('', 'Shortcuts already here (not added again):', ...m.shortcutsHere.map((f) => `  ${f}`));
+    }
     if (m.renamed?.length) {
       // Names such as "Invoice 1:2.pdf" from a Mac: Windows (or a FAT, exFAT or NTFS drive) cannot hold them.
       const show = m.renamed.slice(0, 5).map((r) => `"${path.posix.basename(r.file)}" as "${path.posix.basename(r.savedAs)}"`).join(', ');
@@ -555,11 +591,24 @@ function registerIpc(): void {
     dest = null;
     source = null;
     stopFind = null;
+    core.flushRecords();
+  };
+  closeGuard = () => {
+    if (source || sendBusy || dest?.busy) return { message: 'A move between computers is still running.', detail: 'Closing MendKit stops it. Files already copied stay where they are: start the move again later and it carries on, skipping what already arrived.' };
+    if (job) return { message: 'A backup, restore or copy is still running.', detail: 'Closing MendKit stops it. Files already copied stay where they are, and running it again skips them.' };
+    return null;
+  };
+  onClosing = () => {
+    core.flushRecords();
+    receivePairings.forget();
+    forgetSendPairing();
   };
 
+  // Receiving: listening for the old computer. A move that already arrived keeps its app list until a move from
+  // another computer arrives (the engine handles that), so starting to receive again loses nothing.
   ipcMain.handle('mig-receive', async (_e, opts?: { topUp?: string; account?: string; allowOlder?: boolean }) => {
+    if (dest?.busy) throw new Error('A move is arriving right now. Wait for it to finish, or stop it first.');
     stopMigration();
-    fs.rmSync(appsFile, { force: true });
     const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
     let started = new Date();
     const topUp = typeof opts?.topUp === 'string' ? opts.topUp : null;
@@ -571,9 +620,11 @@ function registerIpc(): void {
       roots,
       appsFile,
       allowLegacy,
+      pairings: receivePairings,
       ...core.destinationOptions({ topUp, account }),
       onEvent: (e: MigrateEvent) => {
         if (e.phase === 'paired') started = new Date();
+        if (e.phase === 'error') core.flushRecords();
         if (e.phase === 'done') {
           void core.afterReceive().then((notes) => mig({ phase: 'done', summary: saveMigration(e.summary, started, notes), canInstallApps: canInstallApps(), canApplySettings: core.hasPending() }));
         } else mig(e);
@@ -581,7 +632,19 @@ function registerIpc(): void {
     });
     return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses(), direct: addressesForDisplay(), topUp, allowOlder: allowLegacy };
   });
-  ipcMain.handle('mig-stop', () => stopMigration());
+  // Stop receiving (or Disconnect on the old computer): also forgets the pairings, so the old computer needs a new code after this.
+  ipcMain.handle('mig-stop', (_e, o?: { keepPairing?: boolean }) => {
+    stopMigration();
+    if (o?.keepPairing !== true) {
+      receivePairings.forget();
+      forgetSendPairing();
+    }
+  });
+  /** What the Migrate screens show after a screen change: a computer paired for the next move, and whether one is running. */
+  ipcMain.handle('mig-live', () => {
+    const p = keptSend();
+    return { sendPaired: p ? { peer: p.peer, host: p.host, port: p.port } : null, receivePaired: receivePairings.peers(), receiving: !!dest, arriving: !!dest?.busy, sending: !!source };
+  });
   ipcMain.handle('mig-find', () => {
     stopFind?.();
     stopFind = discover((peer) => mig({ phase: 'peer', ...peer }));
@@ -590,17 +653,29 @@ function registerIpc(): void {
   /** An address typed or found: a name, IPv4, or IPv6 (a direct cable's fe80::...%interface). */
   const goodHost = (h: string) => /^[A-Za-z0-9.\-]{1,253}$/.test(h) || /^[0-9A-Fa-f:]{2,45}(%[A-Za-z0-9_.\-]{1,32})?$/.test(h);
   ipcMain.handle('mig-send', async (_e, host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[]; olderPeer?: boolean }) => {
+    if (source || sendBusy) throw new Error('A move is already running. Wait for it to finish, or press Cancel.');
+    sendBusy = true;
+    try {
+      return await sendNow(host, port, code, ids, includeApps, opts);
+    } finally {
+      sendBusy = false;
+    }
+  });
+  const sendNow = async (host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[]; olderPeer?: boolean }) => {
+    // No code: the computer this one paired with before, with the pairing kept from then.
+    const kept = String(code) === '' && opts?.olderPeer !== true ? keptSend() : null;
+    if (kept) [host, port] = [kept.host, kept.port];
     if (!goodHost(String(host))) throw new Error('That does not look like a computer address');
-    if (!/^\d{6}$/.test(String(code))) throw new Error('The code is six digits');
+    if (!kept && !/^\d{6}$/.test(String(code))) throw new Error('The code is six digits');
     const p = Number(port);
     if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error('Bad port');
+    if (!kept) forgetSendPairing();
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
     // The technician said the new computer has MendKit 0.20 or earlier: its pairing is weaker, so settings
     // (Wi-Fi passwords, certificates) are not even read, and the engine sends only the 0.20 items.
     const olderPeer = opts?.olderPeer === true;
     const parts = olderPeer ? [] : [...want].filter((i) => i.startsWith('set-'));
     const pfx = typeof opts?.pfxPassword === 'string' && opts.pfxPassword.length >= 8 ? opts.pfxPassword : null;
-    source?.cancel();
     // The ticked settings are read now, with the Wi-Fi passwords: they travel only over this encrypted link.
     const cap = parts.length ? await core.capture(parts, { keys: true, macAskWifi: opts?.macAskWifi === true, pfxPassword: pfx }) : null;
     try {
@@ -615,7 +690,11 @@ function registerIpc(): void {
       const started = new Date();
       let sentItems: ScannedItem[] = [];
       const notes: string[] = [];
-      const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, info: { ...core.info(), ...(accounts.length ? { accounts } : {}) }, settings: cap?.bundle ?? null, legacyPeer: olderPeer, onEvent: (e) => {
+      const handle = runSource({ host: String(host), port: p, code: String(code), name: os.hostname(), items, apps, info: { ...core.info(), ...(accounts.length ? { accounts } : {}) }, settings: cap?.bundle ?? null, legacyPeer: olderPeer, resume: kept ? { id: kept.id, key: kept.key } : undefined, onPairing: (kp) => {
+        if (!kp) forgetSendPairing();
+        else sendPairing = { id: kp.id, key: kp.key, peer: kp.peer, host: String(host), port: p, until: Date.now() + KEEP_PAIRING_MS };
+        mig({ phase: 'pairing-kept', peer: kp?.peer ?? null });
+      }, onEvent: (e) => {
         if (e.phase === 'manifest') sentItems = e.items;
         if (e.phase === 'older-peer') notes.push(e.message);
         if (e.phase !== 'done') mig(e);
@@ -631,7 +710,7 @@ function registerIpc(): void {
     } finally {
       core.dropStaging(cap?.dir ?? null);
     }
-  });
+  };
   // ----- Passwords helper (guidance only; MendKit never reads or moves saved passwords) -----
   const passwordGuides = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'definitions', 'passwords.json'), 'utf8')) as { id: string; name: string; best: string; export: string; page: string }[];
   /** Where each browser's program lives on this computer, or null if it is not installed. */
@@ -745,6 +824,7 @@ function registerIpc(): void {
   ipcMain.handle('mig-restore', async (_e, ids: string[]) => {
     if (!restoreDir) throw new Error('Choose the backup folder first');
     fs.rmSync(appsFile, { force: true });
+    fs.rmSync(`${appsFile}.from`, { force: true });
     const m0 = readBackup(restoreDir);
     const arrival = core.newArrivalDir();
     const roots = { ...core.extraRoots('restore', arrival, { platform: m0.platform }), ...Object.fromEntries(migrateItems().map((i) => [i.id, i.root])) };
@@ -906,6 +986,7 @@ function registerIpc(): void {
     const plans = planAccounts(maps.map(({ from, to }) => ({ from, to })));
     if (![...want].some((i) => core.oldSendItems(p).some((x) => x.id === i)) && !includeApps) throw new Error('Choose at least one thing to copy');
     fs.rmSync(appsFile, { force: true });
+    fs.rmSync(`${appsFile}.from`, { force: true });
     const started = new Date();
     const total: MigrateSummary = { role: 'restore', peer: `${p.name}'s files on the old drive`, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed: 0, cancelled: false };
     const notes: string[] = [];

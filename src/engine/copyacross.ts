@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ChangeRecord, FileChange, mkdirRecorded, PathEnv, readJournal, recordProblems, saveRecord, SECRET_FILE, SECRET_KEY, SECRET_VALUE, sha256, thisComputer, undoRecord, writeJournal } from './appsettings';
-import { ItemSpec } from './migrate';
+import { ItemSpec, stagedFiles } from './migrate';
 import { PathMap, rewritePath } from './pathmap';
 import { ApplyOp, normKey, RegKeyDump, RegistryIO, RegType, UndoValue } from './registry';
 import { approvedData } from './wintools';
@@ -426,6 +426,7 @@ export function placeFiles(t: CopyTargets, rec: ChangeRecord, journal: string, w
       } catch {
         continue;
       }
+      const names: string[] = [];
       for (const d of ents) {
         const r = rel ? path.join(rel, d.name) : d.name;
         if (d.isDirectory()) {
@@ -433,6 +434,11 @@ export function placeFiles(t: CopyTargets, rec: ChangeRecord, journal: string, w
           continue;
         }
         if (!d.isFile() || d.name.endsWith('.mendkit-part')) continue;
+        names.push(d.name);
+      }
+      // One file per name, the newest copy (MendKit 0.21.0 kept a file that arrived twice as "(migrated)").
+      for (const f of stagedFiles(path.join(part.from, rel), names)) {
+        const r = rel ? path.join(rel, f.name) : f.name;
         const to = path.join(part.to, r);
         if (fs.existsSync(to)) {
           kept.push(to);
@@ -440,7 +446,7 @@ export function placeFiles(t: CopyTargets, rec: ChangeRecord, journal: string, w
         }
         const made = mkdirRecorded(path.dirname(to));
         rec.dirs.push(...made);
-        const content = fs.readFileSync(path.join(part.from, r));
+        const content = fs.readFileSync(f.file);
         const change: FileChange = { path: to, action: 'added', sha256: sha256(content) };
         rec.files.push(change);
         saveRecord(journal, rec);

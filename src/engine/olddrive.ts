@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { AppDef, AppList } from './apps';
 import { dumpHive, Hive, HiveDump, HiveError } from './regf';
+import { CHROMIUM_FILES } from './browserdata';
 import { ItemSpec } from './migrate';
 import { CommandDef, Platform } from './types';
 
@@ -112,8 +113,9 @@ export function oldItems(p: OldProfile): ItemSpec[] {
       { id: 'thunderbird', label: 'Thunderbird mail and settings', root: sub('AppData', 'Roaming', 'Thunderbird'), exclude: SECRETS },
       { id: 'libreoffice', label: 'LibreOffice settings', root: sub('AppData', 'Roaming', 'LibreOffice') },
       { id: 'vscode', label: 'VS Code settings', root: sub('AppData', 'Roaming', 'Code', 'User'), exclude: vs },
-      { id: 'chrome-bookmarks', label: 'Chrome bookmarks', root: sub('AppData', 'Local', 'Google', 'Chrome', 'User Data', 'Default'), only: ['Bookmarks'] },
-      { id: 'edge-bookmarks', label: 'Edge favourites', root: sub('AppData', 'Local', 'Microsoft', 'Edge', 'User Data', 'Default'), only: ['Bookmarks'] },
+      { id: 'chrome-bookmarks', label: 'Chrome bookmarks and history', root: sub('AppData', 'Local', 'Google', 'Chrome', 'User Data', 'Default'), only: CHROMIUM_FILES },
+      { id: 'edge-bookmarks', label: 'Edge favourites and history', root: sub('AppData', 'Local', 'Microsoft', 'Edge', 'User Data', 'Default'), only: CHROMIUM_FILES },
+      { id: 'brave-bookmarks', label: 'Brave bookmarks and history', root: sub('AppData', 'Local', 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default'), only: CHROMIUM_FILES },
     );
   } else if (p.platform === 'darwin') {
     const s = ['Library', 'Application Support'];
@@ -122,8 +124,9 @@ export function oldItems(p: OldProfile): ItemSpec[] {
       { id: 'thunderbird', label: 'Thunderbird mail and settings', root: sub('Library', 'Thunderbird'), exclude: SECRETS },
       { id: 'libreoffice', label: 'LibreOffice settings', root: sub(...s, 'LibreOffice') },
       { id: 'vscode', label: 'VS Code settings', root: sub(...s, 'Code', 'User'), exclude: vs },
-      { id: 'chrome-bookmarks', label: 'Chrome bookmarks', root: sub(...s, 'Google', 'Chrome', 'Default'), only: ['Bookmarks'] },
-      { id: 'edge-bookmarks', label: 'Edge favourites', root: sub(...s, 'Microsoft Edge', 'Default'), only: ['Bookmarks'] },
+      { id: 'chrome-bookmarks', label: 'Chrome bookmarks and history', root: sub(...s, 'Google', 'Chrome', 'Default'), only: CHROMIUM_FILES },
+      { id: 'edge-bookmarks', label: 'Edge favourites and history', root: sub(...s, 'Microsoft Edge', 'Default'), only: CHROMIUM_FILES },
+      { id: 'brave-bookmarks', label: 'Brave bookmarks and history', root: sub(...s, 'BraveSoftware', 'Brave-Browser', 'Default'), only: CHROMIUM_FILES },
     );
   } else {
     items.push(
@@ -131,8 +134,9 @@ export function oldItems(p: OldProfile): ItemSpec[] {
       { id: 'thunderbird', label: 'Thunderbird mail and settings', root: sub('.thunderbird'), exclude: SECRETS },
       { id: 'libreoffice', label: 'LibreOffice settings', root: sub('.config', 'libreoffice') },
       { id: 'vscode', label: 'VS Code settings', root: sub('.config', 'Code', 'User'), exclude: vs },
-      { id: 'chrome-bookmarks', label: 'Chrome bookmarks', root: sub('.config', 'google-chrome', 'Default'), only: ['Bookmarks'] },
-      { id: 'edge-bookmarks', label: 'Edge favourites', root: sub('.config', 'microsoft-edge', 'Default'), only: ['Bookmarks'] },
+      { id: 'chrome-bookmarks', label: 'Chrome bookmarks and history', root: sub('.config', 'google-chrome', 'Default'), only: CHROMIUM_FILES },
+      { id: 'edge-bookmarks', label: 'Edge favourites and history', root: sub('.config', 'microsoft-edge', 'Default'), only: CHROMIUM_FILES },
+      { id: 'brave-bookmarks', label: 'Brave bookmarks and history', root: sub('.config', 'BraveSoftware', 'Brave-Browser', 'Default'), only: CHROMIUM_FILES },
     );
   }
   return items;

@@ -166,20 +166,26 @@ G('mk-offline',GR,'Offline installers','Saving tool installers while online, so 
 
 G('mk-migrate',GR,'Migrate: moving to a new computer over the network','Copying files, settings and the list of apps from an old computer to a new one on the same network.',[
  sec('What moves and what does not',[
-  'Moves: Desktop, Documents, Pictures, Music, Videos, Downloads and other folders you choose, browser bookmarks, Firefox and Thunderbird profiles, LibreOffice and VS Code settings, Outlook data files and signatures, fonts, game saves, and a list of installed apps.',
+  'Moves: Desktop, Documents, Pictures, Music, Videos, Downloads and other folders you choose, browser bookmarks and history (Chrome, Edge, Brave and Firefox), Firefox and Thunderbird profiles, LibreOffice and VS Code settings, Outlook data files and signatures, fonts, game saves, and a list of installed apps.',
   'Also moves settings that are not files: Wi-Fi networks with their passwords, printers, mapped network drives, the wallpaper, personal certificates, and lists of pinned and default apps. They are added on the new computer only after you choose Apply settings from the old computer (see "Applying the settings from the old computer").',
   'Before anything moves, the pre-move report shows what will move, its size, the time it should take, what stays behind and why, and what to do before and after (see "The pre-move report").',
   'Does not move: programs themselves (they are reinstalled from the list), and saved passwords (see "Moving saved passwords").',
   'Works between any two of Windows, macOS and Linux. Folders land in the matching place.',
-  'Nothing on the new computer is overwritten. A different file with the same name is kept beside it as "name (migrated)".']),
+  'Nothing on the new computer is overwritten. A different file with the same name is kept beside it as "name (migrated)". A shortcut already on the new computer (the program is installed there) is not added a second time.']),
  sec('On the new computer',[
   S('Install and open MendKit. Click Migrate, then Receive on this computer.', see='A six-digit code in large numbers and "Waiting for the old computer".', tip='The code works once. It changes after every try, right or wrong, and after 10 minutes, so always type the one shown now. After five wrong codes this computer stops listening: click New code.'),
   S('If Windows asks whether to allow MendKit on networks, tick Private networks and click Allow.', warn='Both computers must be on the same network (the same Wi-Fi or router). Guest Wi-Fi often blocks this.')],'steps'),
  sec('On the old computer',[
+  S('Close the web browsers first.', tip='An open browser keeps its history locked, so it cannot be copied.'),
   S('Open MendKit, click Migrate, then Send from this computer.', see='1. What to move: each folder with its size. 2. The new computer: a list of computers found on the network.'),
   S('Tick what to move. Leave Downloads unticked if it is mostly old installers.'),
   S('Click the new computer in the list.', tip='If it is not listed after a minute, check both are on the same network and that Receive is open on the new one.'),
-  S('Type the six-digit code shown on the new computer and click Start.', see='Progress on both computers. Large photo and video collections can take hours over Wi-Fi; a network cable is much faster.', tip='If it says the code did not match, the new computer already shows a new code: type that one. If the move stops part-way, start it again with the new code; what arrived is not copied twice.')],'steps'),
+  S('Type the six-digit code shown on the new computer and click Start.', see='Progress on both computers. Large photo and video collections can take hours over Wi-Fi; a network cable is much faster.', tip='If it says the code did not match, the new computer already shows a new code: type that one. If the move stops part-way (the cable came out, or MendKit was closed), click Start moving again: it carries on, and what already arrived is skipped without being copied or read again.')],'steps'),
+ sec('A second move, with no new code',[
+  'After the first move the two computers stay paired until MendKit is closed on either one, or you click Stop receiving on the new computer. Moving the files first and the programs later needs no second code.',
+  S('On the old computer, open Migrate, Send.', see='Paired with the new computer\'s name, and no code box.'),
+  S('Tick what else to move, such as the programs, and click Start moving.', tip='Files already on the new computer are skipped. Send to another computer pairs with a different one instead, with its code.'),
+  'Going to another screen, or Back to Migrate (to open Programs, say), never stops receiving, a move in progress or the pairing: coming back shows the progress, or the results of a move that finished meanwhile. Closing MendKit during a move asks first.']),
  sec('If one computer has an older MendKit (0.20 or earlier)',[
   'MendKit 0.21 pairs the two computers with the code in a way that gives someone listening on the network nothing to work with. MendKit 0.20 paired a weaker way: someone on the same network who gets the old computer to connect to them instead could work out the code in minutes. So MendKit never uses the older pairing by itself.',
   S('Best: update MendKit on the older computer, then start again.'),
@@ -188,7 +194,8 @@ G('mk-migrate',GR,'Migrate: moving to a new computer over the network','Copying 
   S('Read the results. They list what was copied and any files that could not be read. Compare with the plan shows each report item as Moved, Partly moved or Not moved.'),
   S('Click Apply settings from the old computer to add the Wi-Fi networks, printers and the rest.',tip='See "Applying the settings from the old computer".'),
   S('Click Reinstall apps from the old computer.', see='The apps that could be matched are installed from official sources. Apps with no match are listed so you can install them yourself.'),
-  S('Open each browser and check the bookmarks, then move the passwords.', tip='See "Moving saved passwords".'),
+  S('If the results say a browser already had its own bookmarks and history here (Edge always has, on a new Windows computer), close that browser and click Put browser data in place.', see='The old computer\'s bookmarks added to the ones here, in a folder "From the old computer" where there were some already; its history, most visited sites and address bar suggestions in place of this computer\'s; Firefox opening the old computer\'s profile.', tip='Edge can keep running after its window is closed: right-click its icon by the clock and choose Close. Migrate, Undo Center puts a browser back as it was.'),
+  S('Open each browser and check the bookmarks and history, then move the passwords.', tip='See "Moving saved passwords".'),
   S('Keep the old computer untouched for a week or two, until the person is sure nothing is missing. If it was used after the move, run a Top up before handing the new one back.',tip='See "Top up before hand-back".')],'steps')],
  systems=ALL, time='30 minutes to several hours', level='Easy', screen='migrate', need=['MendKit on both computers','Both computers on the same network, or a cable between them','Both plugged into power'], related=['mk-premove','mk-move-apply','mk-move-topup','mk-move-speed','mk-drive-backup','mk-passwords','mk-old-drive']),
 

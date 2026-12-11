@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { countApps } from './apps';
-import { freeTarget, hashFile, ItemSpec, localRel, MigrateEvent, MigrateSummary, nameRefused, reason, safeTarget, ScannedItem, scanItems, settle, walk, windowsRel } from './migrate';
+import { freeTarget, hashFile, ItemSpec, localRel, MigrateEvent, MigrateSummary, nameRefused, reason, safeTarget, ScannedItem, scanItems, settle, SHORTCUT_NAME, walk, windowsRel } from './migrate';
 
 export { freeTarget, hashFile } from './migrate';
 
@@ -290,7 +290,13 @@ async function arrive(
   copy: (target: string) => Promise<{ sha256: string; to: string }>,
 ): Promise<{ exists: true } | { exists: false; sha256: string; to: string; renamed: boolean }> {
   const go = async (name: string, renamed: boolean) => {
-    const place = await freeTarget(safeTarget(root, name), size, suffix, sha256);
+    const at = safeTarget(root, name);
+    // A shortcut whose name is taken here is the same program's: it is not added beside it.
+    if (SHORTCUT_NAME.test(at)) {
+      const st = await fs.promises.lstat(at).catch(() => null);
+      if (st && st.isFile()) return { exists: true as const };
+    }
+    const place = await freeTarget(at, size, suffix, sha256);
     if (place.exists) return { exists: true as const };
     return { exists: false as const, ...(await copy(place.target)), renamed };
   };

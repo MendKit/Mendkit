@@ -163,7 +163,9 @@ export type UndoRecord =
   | { kind: 'favorites'; schema: string; previous: string }
   | { kind: 'default-app'; mime: string; previous: string }
   | { kind: 'font'; valueName: string }
-  | { kind: 'cert'; platform: Platform; thumb: string };
+  | { kind: 'cert'; platform: Platform; thumb: string }
+  /** Browser data put in place after a move: each file and the copy kept of what it replaced. */
+  | { kind: 'browser'; name: string; placed: { path: string; backup: string | null }[]; backupDir: string };
 
 export interface ApplyEntry {
   id: string;
@@ -486,6 +488,8 @@ export function undoCommand(r: UndoRecord): CommandDef | null {
       return defaultAppCommand(r.mime, r.previous);
     case 'font':
       return mk('move-undo-font', `Take away the font ${r.valueName}`, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$k = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'; if ($null -ne (Get-ItemProperty -LiteralPath $k -Name ${psq(r.valueName)} -ErrorAction SilentlyContinue)) { Remove-ItemProperty -LiteralPath $k -Name ${psq(r.valueName)} }`]);
+    case 'browser':
+      return null; // put back by MendKit itself (Migrate's Undo Center handles it)
     case 'cert':
       if (!/^[0-9A-F]{40}$/i.test(r.thumb)) return null;
       if (r.platform === 'win32') return mk('move-undo-cert', 'Remove a certificate MendKit added', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$c = ${psq(`Cert:\\CurrentUser\\My\\${r.thumb.toUpperCase()}`)}; if (Test-Path -LiteralPath $c) { Remove-Item -LiteralPath $c }`]);
@@ -519,5 +523,7 @@ export function undoLabel(r: UndoRecord): string {
       return `Font ${r.valueName}`;
     case 'cert':
       return `Certificate ${r.thumb.slice(0, 8)}`;
+    case 'browser':
+      return `${r.name} bookmarks and history from the old computer`;
   }
 }

@@ -38,6 +38,7 @@ export interface MoveRecordInfo {
 export class MoveRecord {
   private map = new Map<string, MoveRecordLine>();
   private pending: string[] = [];
+  private flushed = Date.now();
   constructor(readonly dir: string, readonly peer: string, private peerName = peer) {
     try {
       for (const line of fs.readFileSync(this.file, 'utf8').split('\n')) {
@@ -74,11 +75,14 @@ export class MoveRecord {
     const e: MoveRecordLine = { item: f.item, rel: f.rel, target: f.target, size: f.size, mtime: Math.floor(f.mtime), sha256: f.sha256, when: new Date().toISOString() };
     this.map.set(key(e.item, e.rel), e);
     this.pending.push(JSON.stringify(e));
-    if (this.pending.length >= 500) this.flush();
+    // Written out often, so a move stopped part-way (MendKit closed, the connection dropped) can be run again
+    // and skip what already arrived.
+    if (this.pending.length >= 500 || Date.now() - this.flushed > 3000) this.flush();
   }
 
   /** Appends what arrived since the last flush (a later line for the same file wins when it is read again). */
   flush(): void {
+    this.flushed = Date.now();
     if (!this.pending.length) return;
     fs.mkdirSync(this.dir, { recursive: true });
     fs.appendFileSync(this.file, this.pending.join('\n') + '\n');

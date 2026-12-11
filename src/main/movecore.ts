@@ -11,6 +11,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { AccountRef, planAccounts, rewriteArrived, rootsForPlan, USER_FOLDERS } from '../engine/accounts';
+import { BrowserSpot, browserSpots, chromiumWaiting, firefoxWaiting, placeChromium, placeFirefox, undoPlaced } from '../engine/browserdata';
+import { execFileSync } from 'child_process';
 import { GameDef, gameNotes, loadGames } from '../engine/gamesaves';
 import { ArrivedFile, ItemSpec, MigrateSummary, PeerInfo, scanItems } from '../engine/migrate';
 import { moreItems, moreRoots, oldMoreItems, SETTINGS_ITEM } from '../engine/moveitems';
@@ -164,6 +166,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   const destinationOptions = (opts: { topUp?: string | null; account?: string | null }) => {
     topUpPeer = opts.topUp ?? null;
     receiveAccount = opts.account ?? null;
+    for (const r of records.values()) r.flush();
     records = new Map();
     rewriteQueue = [];
     receiveNotes = [];
@@ -191,6 +194,10 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
         }
         return roots;
       },
+      // A move run again (MendKit closed, the connection dropped) skips what already arrived from this computer.
+      movedBeforeFor: (peer: PeerInfo) => recordFor(peer),
+      // The programs and settings that come with a move land in MendKit's own folder: a newer copy replaces the older.
+      ownFolder: data,
       topUpFor: (peer: PeerInfo) => {
         if (!topUpPeer) return null;
         const id = peer.machine ?? `name-${peer.name}`;
@@ -336,11 +343,18 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     fs.writeFileSync(speedFile, JSON.stringify(s, null, 2));
   };
 
-  ipcMain.handle('move-report', async (_e, role: string) => {
+  // The report made last for each role: coming back to Send (after the Programs screen, say) shows it again with
+  // the same ticks instead of looking through the whole computer again. "Look again" makes a new one.
+  const madeReports = new Map<MoveRole, { report: PreMoveReport; at: number }>();
+  ipcMain.handle('move-report', async (_e, role: string, o?: { reuse?: boolean }) => {
     if (role !== 'send' && role !== 'backup') throw new Error('Bad role');
-    const report = await makeReport(role);
-    lastReport = { report, role };
-    lastResults = [];
+    const had = o?.reuse === true ? madeReports.get(role) : undefined;
+    const report = had && Date.now() - had.at < 30 * 60 * 1000 ? had.report : await makeReport(role);
+    if (report !== had?.report) madeReports.set(role, { report, at: Date.now() });
+    if (lastReport?.report !== report) {
+      lastReport = { report, role };
+      lastResults = [];
+    }
     return report;
   });
   ipcMain.handle('move-report-save', async (_e, how: string, mode: string, unticked: string[]) => {
@@ -535,6 +549,21 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     if (!r) throw new Error('MendKit has no record of that change');
     let summary: RunSummary;
     if (r.kind === 'bookmark') summary = await ctx.engine.runSteps('move-undo', `Put back: ${undoLabel(r)}`, 'command', [{ id: 'move-undo-bookmark', name: `Remove ${r.url} from the file manager's list`, admin: false, ok: 'Removed.', problem: 'It could not be removed.', action: async () => removeBookmark(r.url) }], { elevated: isElevated() });
+    else if (r.kind === 'browser') {
+      const spot = spotsHere().find((s) => s.name === r.name);
+      summary = await ctx.engine.runSteps('move-undo', `Put back: ${undoLabel(r)}`, 'command', [{ id: 'move-undo-browser', name: `Put ${r.name}'s own bookmarks and history back`, admin: false, ok: 'Put back.', problem: 'It could not be put back.', action: async () => {
+        if (spot && browserOpen(spot)) return { ok: false, note: closeFirstNote(spot) };
+        // Only files MendKit itself put in place, inside the browser's own folder, are touched.
+        const within = (dir: string, p: string) => {
+          const rel = path.relative(path.resolve(dir), path.resolve(p));
+          return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+        };
+        const placed = (Array.isArray(r.placed) ? r.placed : []).filter((p) => !!spot && typeof p?.path === 'string' && within(spot.dir, p.path) && (p.backup === null || (typeof p.backup === 'string' && within(browserBackups, p.backup))));
+        if (typeof r.backupDir !== 'string' || !within(browserBackups, r.backupDir)) return { ok: false, note: 'The record of this change is not valid, so nothing was changed.' };
+        undoPlaced(placed, r.backupDir);
+        return { ok: true, note: `${r.name} opens with the bookmarks and history it had before the move. The old computer's are kept in ${r.backupDir}.` };
+      } }], { elevated: isElevated() });
+    }
     else {
       const def = undoCommand(r);
       if (!def) throw new Error(r.kind === 'wallpaper' || r.kind === 'favorites' || r.kind === 'default-app' ? 'There was nothing set before, so there is nothing to put back. Change it in the system settings.' : 'This change cannot be put back automatically.');
@@ -542,6 +571,71 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     }
     if (summary.steps[0]?.status === 'ok') writeUndo(readUndoAll().filter((x) => x.id !== r.id));
     return summary;
+  });
+
+  // ----- browser data: the old computer's bookmarks and history, shown by the browser here -----
+  const browserBackups = path.join(data, 'browser-backups');
+  const spotsHere = () => browserSpots(platform, home, process.env.LOCALAPPDATA, app.getPath('appData'));
+  /** The process names running now (lower case, without .exe). */
+  const runningNow = (): Set<string> => {
+    try {
+      const out = platform === 'win32' ? execFileSync('tasklist.exe', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).split(/\r?\n/).map((l) => /^"([^"]+)"/.exec(l)?.[1].replace(/\.exe$/i, '') ?? '') : execFileSync('ps', platform === 'darwin' ? ['-axco', 'comm='] : ['-eo', 'comm='], { timeout: 15000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).split('\n');
+      return new Set(out.map((s) => s.trim().toLowerCase()).filter(Boolean));
+    } catch {
+      return new Set();
+    }
+  };
+  const browserOpen = (s: BrowserSpot, run = runningNow()) => s.processes.some((p) => run.has(p.toLowerCase()));
+  const closeFirstNote = (s: BrowserSpot) => `${s.name} is still open. Close it and try again.${s.id === 'edge' && platform === 'win32' ? ' Edge can keep running after its window is closed: right-click its icon by the clock and choose Close, or turn off Startup boost in Edge\'s settings, System and performance (or restart the computer, then do this before opening Edge).' : ''}`;
+  /** Browsers here with bookmarks and history from the old computer that they do not show yet. */
+  const browsersWaiting = (): BrowserSpot[] => spotsHere().filter((s) => (s.kind === 'chromium' ? chromiumWaiting(s.dir).length > 0 : firefoxWaiting(s.dir) !== null));
+  ipcMain.handle('browser-waiting', () => {
+    const list = browsersWaiting();
+    const run = list.length ? runningNow() : new Set<string>();
+    return list.map((s) => ({ id: s.id, name: s.name, open: browserOpen(s, run), note: browserOpen(s, run) ? closeFirstNote(s) : '' }));
+  });
+  ipcMain.handle('browser-place', async (_e, ids: string[], confirmed?: boolean) => {
+    requireConfirmed(confirmed, 'Putting the browser data from the old computer in place');
+    const want = new Set((Array.isArray(ids) ? ids : []).map(String));
+    const list = browsersWaiting().filter((s) => want.has(s.id));
+    if (!list.length) throw new Error('No browser here has bookmarks or history from the old computer waiting.');
+    const from = 'the old computer';
+    const steps: ActionStep[] = list.map((s) => ({
+      id: `browser-place-${s.id}`,
+      name: `${s.name}: bookmarks and history from the old computer`,
+      admin: false,
+      ok: 'In place.',
+      problem: 'Not put in place.',
+      action: async (write) => {
+        if (browserOpen(s)) return { ok: false, note: closeFirstNote(s) };
+        const dir = path.join(browserBackups, `${s.id}-${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}`);
+        let placed: { path: string; backup: string | null }[] = [];
+        let note = '';
+        try {
+          if (s.kind === 'chromium') {
+            const r = placeChromium(s.dir, dir);
+            placed = r.placed;
+            write(`${s.dir}: ${r.files.join(', ')}\n`);
+            note = `${s.name} now shows the old computer's ${r.files.filter((f) => f !== 'Bookmarks').length ? 'history' : ''}${r.files.includes('Bookmarks') && r.files.length > 1 ? ' and ' : ''}${r.files.includes('Bookmarks') ? 'bookmarks' : ''}.${r.bookmarksAdded !== null ? ` ${r.bookmarksAdded} bookmarks were added to the ones already here (in "From the old computer" where there were some).` : ''}`;
+          } else {
+            const r = placeFirefox(s.dir, dir);
+            if (!r) return { ok: false, note: 'The profile from the old computer was not found.' };
+            placed = r.placed;
+            write(`${s.dir}: opens ${r.profile}\n`);
+            note = `Firefox now opens the old computer's profile (${r.profile}). Its own profile from this computer is kept: about:profiles switches back.`;
+          }
+        } finally {
+          // Recorded even when something failed part-way, so whatever was changed can be put back.
+          if (placed.length) {
+            const journal = readUndoAll();
+            journal.push({ kind: 'browser', name: s.name, placed, backupDir: dir, id: crypto.randomBytes(6).toString('hex'), when: new Date().toISOString(), from, computer: thisComputer() });
+            writeUndo(journal);
+          }
+        }
+        return { ok: true, note: `${note} What was here before is kept; the Undo Center puts it back.` };
+      },
+    }));
+    return ctx.engine.runSteps('browser-place', 'Browser data from the old computer', 'command', steps, { elevated: isElevated() });
   });
 
   /** Notes from the plugged-in parts after files arrived from a drive (restore, old drive). */
@@ -561,6 +655,16 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     newArrivalDir,
     destinationOptions,
     afterReceive,
+    /** Writes out the move records now (a move stopped part-way, or MendKit closing). */
+    flushRecords: () => {
+      for (const r of records.values()) {
+        try {
+          r.flush();
+        } catch {
+          /* best effort */
+        }
+      }
+    },
     info,
     capture,
     dropStaging,
@@ -574,6 +678,8 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       pending = { bundle, dir, from: fromName, when: new Date().toISOString() };
     },
     hasPending: () => !!pending,
+    /** Browsers with the old computer's bookmarks and history waiting to be put in place. */
+    browsersWaiting: () => browsersWaiting().map((s) => s.name),
     pendingSummary: () => (pending ? { from: pending.from, wifi: pending.bundle.wifi.length, printers: pending.bundle.printers.length } : null),
     reportText: () => (lastReport ? reportText(lastReport.report, ctx.technician() ? 'technician' : 'simple', lastResults.length ? matchResults(lastReport.report, lastResults) : undefined) : ''),
     planAccounts,

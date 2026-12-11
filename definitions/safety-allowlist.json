@@ -275,8 +275,14 @@
   {
    "file": "src/engine/migrate.ts",
    "kind": "fs-delete",
-   "lines": 5,
-   "reason": "Removes only its own unfinished \".mendkit-part\" file (one this transfer created with \"wx\", never a name that was taken): after a failed or dropped transfer, when a sender sends far more than it announced, when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first), and the temporary name after the finished file was linked into place (settle)."
+   "lines": 7,
+   "reason": "Removes only its own unfinished \".mendkit-part\" file (one this transfer created with \"wx\", never a name that was taken): after a failed or dropped transfer, when a sender sends far more than it announced, when the file that arrived turns out to hold the same content as a file already there (from an older MendKit that cannot send a hash first), and the temporary name after the finished file was linked into place (settle). Also MendKit's own list of apps from the other computer (and the note of which computer sent it) when a move from a different computer arrives, so one customer's list is never offered for another's."
+  },
+  {
+   "file": "src/engine/browserdata.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Moving a browser file to MendKit's backup folder on another drive: copied there first (never over an existing file), and only then removed from where it was. Nothing is ever deleted outright; the Undo Center puts it back."
   },
   {
    "file": "src/engine/offline.ts",
@@ -822,6 +828,7 @@
     "learn-start",
     "rules-delete",
     "move-settings-apply",
+    "browser-place",
     "drives-failing-ack",
     "image2-run",
     "rescue-mount",
@@ -1111,6 +1118,8 @@
     "cache-cancel",
     "mig-cancel",
     "mig-stop",
+    "mig-live",
+    "browser-waiting",
     "hijack-scan",
     "hijack-undo-list",
     "encryption-scan",
