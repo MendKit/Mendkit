@@ -8,7 +8,20 @@ import { PackageManager } from './types';
  * each one from its own package manager.
  */
 
-export type AppDef = { id: string; name: string; macApp?: string } & Partial<Record<PackageManager, string>>;
+export type AppDef = {
+  id: string;
+  name: string;
+  macApp?: string;
+  /** Other winget ids for the same app (versioned ids such as GIMP.GIMP.3). */
+  wingetAlso?: string[];
+  /** Microsoft Store product id, installed through winget's msstore source. */
+  msstore?: string;
+  /** Patterns for the name Windows lists the app under (Apps and features), for copies winget does not recognise. */
+  arp?: string[];
+  /** One sentence each: what to do on the old computer before the move, and on the new one afterwards. */
+  before?: string;
+  after?: string;
+} & Partial<Record<PackageManager, string>>;
 
 export interface AppList {
   format: 2;
@@ -28,8 +41,11 @@ export function loadApps(definitionsDir: string): AppDef[] {
     if (!a.id || !a.name || ids.has(a.id)) throw new Error(`Bad or duplicate app definition: ${JSON.stringify(a)}`);
     ids.add(a.id);
     for (const m of ['winget', 'brew', 'apt', 'dnf', 'pacman', 'zypper', 'flatpak'] as PackageManager[]) {
-      if (a[m] !== undefined && !/^(cask:)?[A-Za-z0-9.+_-]+$/.test(a[m]!)) throw new Error(`Bad ${m} name for app "${a.id}"`);
+      if (a[m] !== undefined && !/^(cask:)?[A-Za-z0-9.+_@-]+$/.test(a[m]!)) throw new Error(`Bad ${m} name for app "${a.id}"`);
     }
+    for (const w of a.wingetAlso ?? []) if (!/^[A-Za-z0-9.+_-]+$/.test(w)) throw new Error(`Bad winget name for app "${a.id}"`);
+    if (a.msstore !== undefined && !/^[0-9A-Z]{12}$/.test(a.msstore)) throw new Error(`Bad Microsoft Store id for app "${a.id}"`);
+    for (const r of a.arp ?? []) new RegExp(r, 'i');
   }
   return apps;
 }
@@ -46,7 +62,7 @@ export function fromWinget(exported: unknown, table: AppDef[]): { apps: string[]
   for (const id of wingetIds(exported)) {
     const low = id.toLowerCase();
     // "GIMP.GIMP.3" still means GIMP: match the table id exactly or as a dotted prefix.
-    const hit = table.find((a) => a.winget && (low === a.winget.toLowerCase() || low.startsWith(a.winget.toLowerCase() + '.')));
+    const hit = table.find((a) => [a.winget, ...(a.wingetAlso ?? [])].some((w) => w && (low === w.toLowerCase() || low.startsWith(w.toLowerCase() + '.'))));
     if (hit) apps.add(hit.id);
     else other.push(id);
   }

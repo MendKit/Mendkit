@@ -63,18 +63,27 @@ export async function readProductKeys(): Promise<ProductKeys | null> {
   return { installed, installedGeneric: !!installed && isGenericKey(installed), firmware };
 }
 
-/** Runs netsh's profile export in a private temporary folder, reads the files, and deletes the folder. */
-async function windowsWlanProfiles(withKeys: boolean): Promise<{ profiles: ReturnType<typeof parseWlanXml>[]; note: string }> {
+/**
+ * Runs netsh's profile export in a private temporary folder, reads the files, and deletes the folder straight
+ * away (the files hold the passwords in plain text when withKeys is set). Also used by Migrate, which keeps the
+ * profiles in memory only. Nothing here writes a profile or a key anywhere else.
+ */
+export async function exportWlanXml(withKeys: boolean): Promise<{ xml: string[]; note: string }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-wlan-'));
   try {
     // netsh writes to the folder it runs in when no folder is named, so paths with spaces need no quoting.
     const r = await exec('netsh.exe', ['wlan', 'export', 'profile', ...(withKeys ? ['key=clear'] : [])], { cwd: dir });
     const files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.xml'));
-    if (!files.length) return { profiles: [], note: r.code !== 0 && /wlansvc|AutoConfig/i.test(r.out) ? 'This computer has no Wi-Fi, or its Wi-Fi service is not running.' : '' };
-    return { profiles: files.map((f) => parseWlanXml(fs.readFileSync(path.join(dir, f), 'utf8'))).filter(Boolean), note: '' };
+    if (!files.length) return { xml: [], note: r.code !== 0 && /wlansvc|AutoConfig/i.test(r.out) ? 'This computer has no Wi-Fi, or its Wi-Fi service is not running.' : '' };
+    return { xml: files.map((f) => fs.readFileSync(path.join(dir, f), 'utf8')), note: '' };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+async function windowsWlanProfiles(withKeys: boolean): Promise<{ profiles: ReturnType<typeof parseWlanXml>[]; note: string }> {
+  const { xml, note } = await exportWlanXml(withKeys);
+  return { profiles: xml.map((x) => parseWlanXml(x)).filter(Boolean), note };
 }
 
 async function macWifiDevice(): Promise<string | null> {

@@ -211,6 +211,20 @@
     "uninstall"
    ],
    "reason": "Removes only the preinstalled apps the technician ticked on the Remove preinstalled apps screen, from MendKit's own list (definitions/bloatware.json). The Store, App Installer, Edge, security and system apps are refused even if asked for. Marked remove, asks first, and the Undo Center installs each one again from the Microsoft Store."
+  },
+  {
+   "command": "move-undo-*",
+   "allows": [
+    "registry-delete"
+   ],
+   "reason": "Undo Center, Settings from the old computer: removes only what MendKit itself added after a move (the one font value under HKCU Fonts, the one mapped drive key under HKCU\\Network), built from the saved record, never from saved command text."
+  },
+  {
+   "command": "move-drive-*",
+   "allows": [
+    "registry-delete"
+   ],
+   "reason": "Maps one network drive under HKCU\\Network, only when that letter is free; nothing is deleted. Listed so the check covers a future change to the text."
   }
  ],
  "sources": [
@@ -549,6 +563,96 @@
    "kind": "erase-tool",
    "lines": 1,
    "reason": "Only text on the screen: while MendKit's BitLocker buttons are held, it tells the technician how to add a recovery key with Windows' own manage-bde. MendKit runs nothing here."
+  },
+  {
+   "file": "src/engine/appsettings.ts",
+   "kind": "fs-delete",
+   "lines": 3,
+   "reason": "Program settings restore and its undo: removes its own unfinished .mendkit-part file after a failed write; on undo removes a settings file MendKit added only while its SHA-256 is still exactly what MendKit wrote; removes folders it created only when they are empty. The customer's data files are never removed."
+  },
+  {
+   "file": "src/engine/copyacross.ts",
+   "kind": "uninstall",
+   "lines": 2,
+   "reason": "Not uninstalling: the path of Windows' Uninstall registry key, read to find a copied program's own entry, and the check that a key an undo may remove is an Uninstall entry of the kind a copy creates."
+  },
+  {
+   "file": "src/engine/learn.ts",
+   "kind": "delete-recursive",
+   "lines": 1,
+   "reason": "The learn-mode watchdog deletes only its own trace folder in MendKit's data folder (its name is checked to start with learn-), after stopping the trace session, so a crash never leaves a trace behind."
+  },
+  {
+   "file": "src/engine/programs.ts",
+   "kind": "uninstall",
+   "lines": 1,
+   "reason": "Not uninstalling: the paths of Windows' Uninstall registry keys, read to list the installed programs."
+  },
+  {
+   "file": "src/engine/programs.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Deletes MendKit's own temporary winget export file, and its own outgoing staging folder for one move before it is built again. Nothing of the customer's."
+  },
+  {
+   "file": "src/engine/registry.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Deletes the private temporary folder that held one registry script's input and output JSON."
+  },
+  {
+   "file": "src/main/programs.ts",
+   "kind": "fs-delete",
+   "lines": 6,
+   "reason": "Deletes only MendKit's own files: learn-mode trace folders (once the trace is stopped and read, on cancel, or left by a crash), and the received-programs folder when the technician confirms it."
+  },
+  {
+   "file": "src/engine/oldprograms.ts",
+   "kind": "uninstall",
+   "lines": 4,
+   "reason": "Not uninstalling: the path of Windows' Uninstall registry key inside an old drive's registry files, read to list the programs that were installed there."
+  },
+  {
+   "file": "src/engine/oldprograms.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Deletes MendKit's own temporary copies of an old drive's registry files (made on this computer so the old drive is never written to) once they have been read into memory."
+  },
+  {
+   "file": "src/engine/copyacross.ts",
+   "kind": "registry-delete",
+   "lines": 2,
+   "reason": "Undo of a copied program: removes only the scheduled tasks it registered (by the name it recorded) and the firewall rules it created (named MendKit-<id>), and only after they are found again by that name."
+  },
+  {
+   "file": "src/engine/registry.ts",
+   "kind": "registry-delete",
+   "lines": 4,
+   "reason": "Registry writes are all or nothing: a failed write puts back or removes only the values that run itself wrote and the keys it created. The undo removes a value only while it is still exactly what MendKit wrote (to put the old one back, or none), and removes only keys a copy created, each checked by copyKeyDeletable before any undo runs."
+  },
+  {
+   "file": "src/engine/olddrive.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Removes MendKit's own temporary copy of an old drive's registry file (made in the system temp folder so the old drive is never written to) after it was read or loaded and unloaded."
+  },
+  {
+   "file": "src/engine/sysmove.ts",
+   "kind": "registry-delete",
+   "lines": 1,
+   "reason": "The undo of a font MendKit installed after a move: removes only the one value it added under HKCU Fonts, by the name recorded when it was added. Run only from the Undo Center."
+  },
+  {
+   "file": "src/main/movecore.ts",
+   "kind": "fs-delete",
+   "lines": 1,
+   "reason": "Removes MendKit's own outgoing settings folder made for one move (inside MendKit's data folder, checked by path before removing), which can hold password-protected certificate files, as soon as the move or backup has finished."
+  },
+  {
+   "file": "src/main/moveprobe.ts",
+   "kind": "fs-delete",
+   "lines": 2,
+   "reason": "Deletes MendKit's own private temporary folder that held one Wi-Fi profile (with its password) or a certificate password for the moment the system's tool read it."
   }
  ],
  "handlers": {
@@ -581,7 +685,15 @@
     "snapshot-forget",
     "debloat-remove",
     "toolbox-run",
-    "profile-apply"
+    "profile-apply",
+    "programs-install",
+    "programs-restore",
+    "programs-copy",
+    "programs-clear-incoming",
+    "programs-undo",
+    "learn-start",
+    "rules-delete",
+    "move-settings-apply"
    ]
   },
   "explicit": {
@@ -610,7 +722,8 @@
     "access-undo",
     "restart-explorer",
     "power",
-    "hijack-undo"
+    "hijack-undo",
+    "move-undo"
    ]
   },
   "adds": {
@@ -663,7 +776,14 @@
     "job-save",
     "job-report",
     "snapshot-compare",
-    "copy-check-csv"
+    "copy-check-csv",
+    "learn-save",
+    "rules-import",
+    "learn-cancel",
+    "learn-stop",
+    "move-report",
+    "move-old-report",
+    "move-report-save"
    ]
   },
   "opens": {
@@ -712,7 +832,10 @@
     "encryption-open",
     "build-open",
     "copy-pick",
-    "debloat-open-store"
+    "debloat-open-store",
+    "rules-export",
+    "learn-pick-exe",
+    "move-settings-open"
    ]
   },
   "reads": {
@@ -816,7 +939,21 @@
     "sysinfo-wifi-password",
     "sysinfo-programs",
     "toolbox-groups",
-    "profile-plan"
+    "profile-plan",
+    "licenses-list",
+    "office-keys",
+    "programs-incoming",
+    "programs-undo-list",
+    "rules-list",
+    "programs-installed-list",
+    "programs-copy-list",
+    "programs-copy-plan",
+    "move-accounts",
+    "move-topups",
+    "move-results",
+    "move-bitlocker",
+    "move-settings",
+    "move-undo-list"
    ]
   }
  }

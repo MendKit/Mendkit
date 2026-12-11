@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { loadApps } from '../engine/apps';
+import { programsReal } from './programs-real';
 import { loadCatalog, withToolPaths } from '../engine/catalog';
 import { AppUpdate, appUpdateCommands, MAC_ASKPASS_SCRIPT, parseBrewOutdated, updateCategoriesFor, updateSteps } from '../engine/appupdates';
 import { Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
@@ -25,6 +26,7 @@ import { CommandDef, ToolDef } from '../engine/types';
 import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED, tail } from './real-lib';
 import { features2Real, sudoShell } from './features2-real';
 import { jobsReal } from './jobs-real';
+import { migrateReal } from './migrate-real';
 import { infoReal } from './winsuite-real';
 
 const defs = path.join(__dirname, '..', '..', 'definitions');
@@ -266,6 +268,8 @@ async function main() {
   console.log(`  apps: ${apps.length - noApp.length} of ${apps.length} can be installed`);
   if (noApp.length) fail(`Homebrew cannot install these apps: ${noApp.join(', ')}`);
 
+  // Programs (Migrate): the installed apps sorted, and learn mode's changed-files watch.
+  await programsReal(path.join(__dirname, '..', '..'), { change: mayInstall });
   if (!mayInstall) return console.log('\nRead-only parts done. Run with --install on a test Mac for the install and update checks.');
 
   // 4. Install and remove a formula and an app through Homebrew, as the Tools screen does.
@@ -444,6 +448,7 @@ async function main() {
   await features2Real({ root: path.join(__dirname, '..', '..'), elevated: false, privileged: sudoShell('/usr/bin/sudo'), change: !!process.env.CI });
   // Before and after, the hand-back checks and Check a copy, read and compared on this Mac.
   await jobsReal({ root: path.join(__dirname, '..', '..') });
+  await migrateReal({ root: path.join(__dirname, '..', '..'), elevated: false, privileged: sudoShell('/usr/bin/sudo'), change: !!process.env.CI });
   await infoReal(path.join(__dirname, '..', '..'), 'darwin');
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

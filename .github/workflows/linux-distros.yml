@@ -61,7 +61,9 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npx tsc -p tsconfig.json
-      - name: Use MendKit as a normal user (read-only commands, update checks, tool installs, offline cache)
+      - name: A print server for Migrate's printer checks (CUPS)
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cups >/dev/null && lpstat -r
+      - name: Use MendKit as a normal user (read-only commands, update checks, tool installs, offline cache, Migrate's settings)
         run: node dist/scripts/linux-check.js
       - name: Flatpak (turn on Flathub, install an app, update an old version of it, remove it)
         if: ${{ !cancelled() }}

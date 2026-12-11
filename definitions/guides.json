@@ -1127,11 +1127,15 @@
   "level": "Easy",
   "need": [
    "MendKit on both computers",
-   "Both computers on the same network",
+   "Both computers on the same network, or a cable between them",
    "Both plugged into power"
   ],
   "screen": "migrate",
   "related": [
+   "mk-premove",
+   "mk-move-apply",
+   "mk-move-topup",
+   "mk-move-speed",
    "mk-drive-backup",
    "mk-passwords",
    "mk-old-drive"
@@ -1140,7 +1144,9 @@
    {
     "heading": "What moves and what does not",
     "steps": [
-     "Moves: Desktop, Documents, Pictures, Music, Videos, Downloads and other folders you choose, browser bookmarks, Firefox and Thunderbird profiles, LibreOffice and VS Code settings, and a list of installed apps.",
+     "Moves: Desktop, Documents, Pictures, Music, Videos, Downloads and other folders you choose, browser bookmarks, Firefox and Thunderbird profiles, LibreOffice and VS Code settings, Outlook data files and signatures, fonts, game saves, and a list of installed apps.",
+     "Also moves settings that are not files: Wi-Fi networks with their passwords, printers, mapped network drives, the wallpaper, personal certificates, and lists of pinned and default apps. They are added on the new computer only after you choose Apply settings from the old computer (see \"Applying the settings from the old computer\").",
+     "Before anything moves, the pre-move report shows what will move, its size, the time it should take, what stays behind and why, and what to do before and after (see \"The pre-move report\").",
      "Does not move: programs themselves (they are reinstalled from the list), and saved passwords (see \"Moving saved passwords\").",
      "Works between any two of Windows, macOS and Linux. Folders land in the matching place.",
      "Nothing on the new computer is overwritten. A different file with the same name is kept beside it as \"name (migrated)\"."
@@ -1182,7 +1188,11 @@
    {
     "heading": "Afterwards, on the new computer",
     "steps": [
-     "Read the results. They list what was copied and any files that could not be read.",
+     "Read the results. They list what was copied and any files that could not be read. Compare with the plan shows each report item as Moved, Partly moved or Not moved.",
+     {
+      "t": "Click Apply settings from the old computer to add the Wi-Fi networks, printers and the rest.",
+      "tip": "See \"Applying the settings from the old computer\"."
+     },
      {
       "t": "Click Reinstall apps from the old computer.",
       "see": "The apps that could be matched are installed from official sources. Apps with no match are listed so you can install them yourself."
@@ -1191,7 +1201,10 @@
       "t": "Open each browser and check the bookmarks, then move the passwords.",
       "tip": "See \"Moving saved passwords\"."
      },
-     "Keep the old computer untouched for a week or two, until the person is sure nothing is missing."
+     {
+      "t": "Keep the old computer untouched for a week or two, until the person is sure nothing is missing. If it was used after the move, run a Top up before handing the new one back.",
+      "tip": "See \"Top up before hand-back\"."
+     }
     ],
     "kind": "steps"
    }
@@ -1279,6 +1292,8 @@
   ],
   "screen": "migrate",
   "related": [
+   "mk-old-registry",
+   "mk-move-accounts",
    "ddrescue",
    "testdisk",
    "mk-drive-backup"
@@ -1319,7 +1334,8 @@
    {
     "heading": "If it does not work",
     "steps": [
-     "\"No files could be read\": run MendKit as administrator on Windows, and unlock BitLocker (Windows) or FileVault (Mac) drives first. BitLocker needs the recovery key from the owner's Microsoft account.",
+     "\"No files could be read\" or no user folders found: run MendKit as administrator on Windows, and unlock BitLocker (Windows) or FileVault (Mac) drives first. MendKit says when a drive is locked by BitLocker and how to unlock it; see \"Settings from a computer that will not start\".",
+     "Printers, Wi-Fi network names, mapped drives, Outlook accounts and the wallpaper are read from the old drive's own registry, from a copy, so the old drive is never written to. Several people on the old drive can be copied in one run, each into an account on this computer.",
      "The drive does not appear at all: try another adapter or port. Check Disk Management (Windows) or Disk Utility (Mac). A drive that is not detected anywhere needs professional data recovery; do not keep trying, as that can make it worse.",
      "No file on the old drive is changed, and saved passwords are not copied. Files already on this computer are never replaced: a different file with the same name is copied beside it with \"(restored)\" in its name.",
      "MendKit will not change permissions on the folder of someone who uses this computer, only on folders from an old drive."
@@ -2333,6 +2349,682 @@
   ]
  },
  {
+  "id": "mk-premove",
+  "group": "Using MendKit",
+  "title": "The pre-move report: what will move, and how long it takes",
+  "summary": "Before anything moves, MendKit lists what will move, how big it is, how long it should take, what stays behind and why, and what to do before and after. You can untick things and print a copy for the customer.",
+  "systems": "Windows, macOS, Linux",
+  "time": "1 minute to read",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-migrate",
+   "mk-move-apply",
+   "mk-move-topup"
+  ],
+  "sections": [
+   {
+    "heading": "Where you see it",
+    "steps": [
+     "In Migrate, Send from this computer (the old computer), Back up to a drive, and Copy from an old drive all start with the report under \"1. What to move\" (or \"What to copy\").",
+     "It takes a few seconds to a minute to make: MendKit counts every file and reads the settings it can move. Nothing is copied or changed while it does that."
+    ]
+   },
+   {
+    "heading": "Reading it",
+    "steps": [
+     {
+      "t": "The line at the top sums up what is ticked: how many things, how big, how many files, and the time.",
+      "see": "For example: \"14 things to move: 86.2 GB, 41,320 files. Time: about 1 hour 20 minutes (about 15 MB/s over the network (not measured yet)).\"",
+      "tip": "The time is a careful guess until MendKit has measured the link. On a network it measures the speed in the first seconds of the move and the bottom panel then shows the real speed and the time left."
+     },
+     "Each group (Files and app settings, Apps, Settings, Outlook, Game saves) lists its items. The tag beside each says what happens: Moves, Reinstalled, You do this, or Stays behind.",
+     "\"What does not move, and why\" lists what a move cannot carry, such as saved browser passwords, so nobody is surprised later.",
+     "\"On this computer first\" and \"On the new computer afterwards\" are numbered lists of the jobs the person does by hand, such as exporting Outlook rules before the move and signing in to accounts afterwards."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "Leaving things out",
+    "steps": [
+     {
+      "t": "Untick anything that should not move, such as a Downloads folder full of old installers.",
+      "see": "The line at the top updates straight away with the new size and time."
+     },
+     "Items marked \"You do this\" or \"Stays behind\" have no tick box: they are information."
+    ]
+   },
+   {
+    "heading": "A copy for the customer",
+    "steps": [
+     {
+      "t": "Click Save customer copy (PDF) or Print under the report.",
+      "see": "A page in the same style as the job report, with your shop's name and phone number at the top if you saved them under Get help. In Simple mode it is short and plain; in Technician mode it adds folder paths and technical details."
+     },
+     "After the move, the results screen has Compare with the plan and Customer copy with results: the same list, with Moved, Partly moved, Not moved, Already there or To do beside each item.",
+     "The report never holds a password, a Wi-Fi key or what is inside the customer's files."
+    ]
+   },
+   {
+    "heading": "For the technician",
+    "steps": [
+     "Technician mode shows the folder each item comes from, the Wi-Fi security type of each network, each printer's driver and address, and certificate thumbprints.",
+     "The report is also written into the move's log under Reports, with the results beside each item.",
+     "Other parts of MendKit can add their own sections to the report (src/main/movehooks.ts)."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-wifi",
+  "group": "Using MendKit",
+  "title": "Moving Wi-Fi networks",
+  "summary": "The old computer's saved Wi-Fi networks, with their passwords where that is safe, added to the new computer.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-move-apply",
+   "mk-premove",
+   "mk-migrate"
+  ],
+  "sections": [
+   {
+    "heading": "What moves",
+    "steps": [
+     "Over the network (Send and Receive): the networks and their passwords. The passwords travel only inside the encrypted link between the two computers and are never written to a file, a report or the log.",
+     "With a drive backup: the network names only, unless you tick \"Put the Wi-Fi passwords on the backup drive\". Then anyone who has the drive can read them, so keep it safe.",
+     "From an old drive (Copy from an old drive): the names only. Windows encrypts the passwords for the old computer itself, so they cannot be read from its drive. On a Linux drive they can be read only where the drive's permissions allow.",
+     "Networks with no password are added as they are. Hidden networks keep their setting, so the new computer looks for them by name.",
+     "Work and school networks (802.1X, \"Enterprise\") sign in with each person's own account. There is no shared password to move: the report lists them so they can be joined again."
+    ]
+   },
+   {
+    "heading": "On each kind of computer",
+    "steps": [
+     "Windows: the passwords come with the move when MendKit runs as administrator on the old computer. On the new one they are added with Windows' own tool from a private file that is deleted straight away.",
+     "Mac: macOS only hands over a Wi-Fi password after asking for the Mac's own password, once for each network. Tick \"Ask for the Wi-Fi passwords\" on the old Mac to bring them; without that only the names move. Adding networks on a new Mac asks for the administrator password once. Networks saved in iCloud Keychain also come back by signing in with the same Apple Account.",
+     "Linux: networks managed by NetworkManager (Ubuntu, Mint, Fedora and most desktops) move with their passwords. NetworkManager takes the password as part of its command, so for the moment it runs other accounts on the new computer could see it in the list of running programs."
+    ]
+   },
+   {
+    "heading": "Adding them on the new computer",
+    "steps": [
+     "After the move, on the results screen, click Apply settings from the old computer (or open Migrate and click it there).",
+     "Under Wi-Fi networks, leave ticked the ones to add. A network already saved on this computer is marked and left as it is.",
+     "Click Apply the ticked settings, read the question and click Yes, apply them.",
+     "Networks whose password did not come with the move are listed under To do: join them from the Wi-Fi menu and type the password (it is often on a sticker on the router)."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "Taking it back",
+    "steps": [
+     "Undo Center, Settings from the old computer, Put back beside a network removes it again."
+    ],
+    "kind": "steps"
+   }
+  ]
+ },
+ {
+  "id": "mk-move-printers",
+  "group": "Using MendKit",
+  "title": "Moving printers",
+  "summary": "The old computer's printers added to the new one, with their drivers where that is possible, and a list of what to install where it is not.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 to 15 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-move-apply",
+   "mk-premove"
+  ],
+  "sections": [
+   {
+    "heading": "What moves",
+    "steps": [
+     "Windows to Windows: with MendKit running as administrator on the old computer, Windows' own printer migration (PrintBrm) saves every printer with its port and driver, and puts them back on the new computer. It never replaces a printer that is already there.",
+     "Without that (no administrator rights, or a new computer of another kind such as Windows on ARM): each network printer is added when its driver is already on the new computer.",
+     "To a Mac or Linux computer: network printers are added as driverless printers (IPP Everywhere and AirPrint), which most printers made since about 2013 understand.",
+     "USB printers are found again when they are plugged into the new computer.",
+     "A printer whose driver cannot move is listed with its make and model, so the right driver can be installed from the maker's website.",
+     "The default printer is set again when that printer was added."
+    ]
+   },
+   {
+    "heading": "Adding them",
+    "steps": [
+     "After the move, click Apply settings from the old computer, then under Printers leave ticked the ones to add.",
+     {
+      "t": "Click Apply the ticked settings and confirm.",
+      "tip": "On a Mac or Linux computer, enter the administrator password when asked."
+     },
+     {
+      "t": "Print a test page from each printer.",
+      "tip": "If a driverless printer does not print properly, install the maker's driver and add the printer again from the system printer settings."
+     }
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "If one is listed as \"To do\"",
+    "steps": [
+     "Windows: open Settings, Bluetooth & devices, Printers & scanners and click Add device. Windows finds most network printers and installs a driver by itself.",
+     "If it does not, install the driver named in the list from the maker's website, then add the printer at the address shown."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "Taking it back",
+    "steps": [
+     "Undo Center, Settings from the old computer, Put back beside a printer removes it again (drivers stay installed)."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-outlook",
+  "group": "Using MendKit",
+  "title": "Moving Outlook",
+  "summary": "Outlook data files, signatures, templates, the address autocomplete list and the list of accounts, and what is different with the new Outlook.",
+  "systems": "Windows, macOS",
+  "time": "15 to 30 minutes",
+  "level": "Takes care",
+  "screen": "migrate",
+  "related": [
+   "mk-premove",
+   "mk-migrate"
+  ],
+  "sections": [
+   {
+    "heading": "Classic Outlook and the new Outlook",
+    "steps": [
+     "Classic Outlook is the one that comes with Microsoft Office (OUTLOOK.EXE). It keeps mail for POP accounts and archives in .pst data files on the computer, and signatures, templates and the autocomplete list in files too.",
+     "The new Outlook for Windows (the app that replaced Mail and Calendar) keeps mail, signatures and settings with each account: signing in brings them back. It opens .pst files read-only (mail only) under Settings, Files, and cannot use classic Outlook's signature files.",
+     "Outlook for Mac keeps everything in its own profile. Mail kept on the server comes back by signing in; folders \"On My Computer\" need an export to an .olm file first."
+    ]
+   },
+   {
+    "heading": "What moves",
+    "steps": [
+     ".pst data files: moved to Documents, Outlook Files on the new computer, where Outlook looks for them. A .pst that is open in Outlook cannot be read, so the report says to close Outlook first.",
+     "Signatures: into the Signatures folder on a Windows computer, where classic Outlook shows them; elsewhere into Documents.",
+     "Templates (.oft) and the address autocomplete list (copied beside the .pst files, with the steps to put it in place).",
+     "The list of accounts, with their email addresses and servers, so each can be added again. Outlook's saved passwords are locked to the old computer and are never read.",
+     "Not moved: .ost files. They are only a copy of a server mailbox and download again when the account is added."
+    ]
+   },
+   {
+    "heading": "Before the move, on the old computer",
+    "steps": [
+     "Close Outlook.",
+     {
+      "t": "If the person uses rules with a POP account or a .pst file: in classic Outlook, File, Manage Rules & Alerts, Options, Export Rules, and save the .rwz file to the Desktop. It moves with the Desktop.",
+      "tip": "Rules for Microsoft 365, Exchange and Outlook.com accounts are kept on the server and come back by themselves."
+     }
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "After the move, on the new computer",
+    "steps": [
+     "Open Outlook and add each account from the list in the results (email address and password).",
+     "Classic Outlook: File, Open & Export, Open Outlook Data File, and choose each .pst from Documents, Outlook Files.",
+     "The new Outlook: Settings, Files, Outlook data files, to read the old mail. To work with calendar and contacts from a .pst, use classic Outlook.",
+     "The new Outlook and signatures: open each signature's .htm file (in the Signatures folder) in a browser, copy it, and paste it into Settings, Accounts, Signatures.",
+     "Import the rules (.rwz from the Desktop): File, Manage Rules & Alerts, Options, Import Rules."
+    ],
+    "kind": "steps"
+   }
+  ]
+ },
+ {
+  "id": "mk-move-drives",
+  "group": "Using MendKit",
+  "title": "Moving mapped network drives",
+  "summary": "Drive letters that point at a shared folder on a server or NAS (Z: for \\\\server\\share), set up again on the new computer.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-move-apply"
+  ],
+  "sections": [
+   {
+    "heading": "What moves",
+    "steps": [
+     "The drive letter and the network path only. User names and passwords are never read or moved.",
+     "Windows to Windows: each drive is set up under the same letter, if that letter is free. Windows connects it at the next sign-in and asks for the password if the server needs one, so it also works when the server is at the customer's home and not in the shop.",
+     "A letter already used on the new computer is listed with the steps to map it to another letter.",
+     "To Linux: the share is added to the file manager's list of places (it asks for the password when opened).",
+     "To a Mac: macOS has no drive letters, so the share is listed with the steps to connect to it in the Finder."
+    ]
+   },
+   {
+    "heading": "On a Mac",
+    "steps": [
+     "In the Finder: Go, Connect to Server, type the smb:// address from the list, click + to keep it, then Connect."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "Taking it back",
+    "steps": [
+     "Undo Center, Settings from the old computer, Put back removes a drive letter or network place MendKit added."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-desktop",
+  "group": "Using MendKit",
+  "title": "Moving the desktop: wallpaper, pinned apps and default apps",
+  "summary": "What can be set for the person on the new computer, and the short list of what the system only lets them set themselves.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-move-apply"
+  ],
+  "sections": [
+   {
+    "heading": "Wallpaper",
+    "steps": [
+     "The picture is copied into Pictures, Wallpaper from old computer, and set as the wallpaper (Windows, Mac, and GNOME or Cinnamon on Linux). On other Linux desktops the picture is copied and you set it from the desktop's settings.",
+     "Put back in the Undo Center sets the previous wallpaper again."
+    ]
+   },
+   {
+    "heading": "Pinned apps (taskbar, Start, Dock, favourites)",
+    "steps": [
+     "Windows does not let programs pin apps to the taskbar or Start: only the person can. MendKit lists the apps that were pinned, so they can be pinned again (right-click the app in Start, Pin to taskbar).",
+     "Mac to Mac: the Dock gets the old Mac's apps that are installed on the new one. The Dock as it was is saved first, and Put back restores it.",
+     "Linux (GNOME and Cinnamon): the favourite apps that are installed on the new computer are pinned."
+    ]
+   },
+   {
+    "heading": "Default apps (the web browser, mail, PDF)",
+    "steps": [
+     "Windows protects default apps so only the person can change them. MendKit lists what the old computer used and opens Settings, Apps, Default apps at the click of a button.",
+     "macOS asks the person to confirm a new default browser, so it is listed with the steps.",
+     "Linux: the old defaults are set again where the same app is installed."
+    ]
+   },
+   {
+    "heading": "Desktop icon layout",
+    "steps": [
+     "The files on the desktop move with the Desktop folder. Where they sit on the screen is not moved on Windows and Linux: the new screen is usually a different size, and the system arranges them again. A Mac keeps the layout in a hidden file that moves with the Desktop folder when the new Mac has none yet."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-fonts",
+  "group": "Using MendKit",
+  "title": "Moving fonts",
+  "summary": "Fonts the person installed on the old computer, installed again on the new one.",
+  "systems": "Windows, macOS, Linux",
+  "time": "2 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-move-apply"
+  ],
+  "sections": [
+   {
+    "heading": "What moves",
+    "steps": [
+     "Only fonts the person installed, not the system's own: on Windows the ones in their own fonts folder (Windows 10 and 11 install fonts there by default), on a Mac ~/Library/Fonts, on Linux ~/.local/share/fonts.",
+     "TrueType and OpenType fonts work on all three systems, so they move between them too.",
+     "Fonts installed \"for all users\" on Windows sit among Windows' own fonts and are not moved; install them again from their files."
+    ]
+   },
+   {
+    "heading": "On the new computer",
+    "steps": [
+     "Windows: the font files arrive in the person's fonts folder; Apply settings from the old computer installs them (a font with the same name already here is left as it is).",
+     "Mac: the fonts arrive in the Fonts folder and work straight away.",
+     "Linux: the fonts arrive in the fonts folder and Apply settings refreshes the font list."
+    ]
+   },
+   {
+    "heading": "Taking it back",
+    "steps": [
+     "Undo Center, Settings from the old computer, Put back uninstalls a font MendKit installed (the file stays in the fonts folder)."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-certs",
+  "group": "Using MendKit",
+  "title": "Moving certificates",
+  "summary": "Personal certificates (for signing documents, secure email or a work VPN), and when their private keys can come too.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Takes care",
+  "screen": "migrate",
+  "related": [
+   "mk-move-apply",
+   "mk-premove"
+  ],
+  "sections": [
+   {
+    "heading": "What moves",
+    "steps": [
+     "The person's own certificates (Windows: Current User, Personal; Mac: identities in the login keychain). Trusted root certificates are not moved: an added root certificate is how some adware reads web traffic, so add those by hand only when you know why they are there.",
+     "Without its private key a certificate only shows who it belongs to. The private key is what lets it sign or decrypt."
+    ]
+   },
+   {
+    "heading": "Private keys: only when you choose, with a password",
+    "steps": [
+     {
+      "t": "On the old Windows computer, tick \"Also bring the certificates' private keys\" under the report and type a password of 8 or more characters.",
+      "see": "Each key is saved in a .pfx file locked with that password (AES-256 where Windows supports it). The password is not saved anywhere."
+     },
+     "On the new computer, Apply settings from the old computer asks for the same password before it adds them.",
+     "Keys Windows marks \"not exportable\" stay on the old computer. Ask whoever issued the certificate for a new one.",
+     "On a Mac, keys are exported from Keychain Access (File, Export Items), which asks for the Mac's password; a program cannot answer that. On a new Mac, double-click the .pfx file: Keychain Access asks for its password.",
+     "An old drive cannot give private keys: they are encrypted for the old computer's own sign-in."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "Taking it back",
+    "steps": [
+     "Undo Center, Settings from the old computer, Put back removes a certificate MendKit added."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-games",
+  "group": "Using MendKit",
+  "title": "Moving game saves",
+  "summary": "Saved games from the common launchers and the most-played games, so nobody starts again from the beginning.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-premove",
+   "mk-migrate"
+  ],
+  "sections": [
+   {
+    "heading": "What moves",
+    "steps": [
+     "Game save folders that are not in Documents: Steam's saves and settings, Ubisoft Connect, Minecraft worlds, Stardew Valley, Factorio, Hollow Knight, Cyberpunk 2077, Elden Ring, Baldur's Gate 3 and others. The report lists the ones found, with their size.",
+     "Many games save in Documents (The Sims 4, Skyrim, Fallout, GTA V and more): those move with Documents.",
+     "Games that keep saves on their own servers (Steam Cloud, Epic, EA, Xbox and online games such as Fortnite or Roblox) come back by signing in.",
+     "Saves that work on every system (Minecraft Java, Stardew Valley, Terraria, Factorio and others) can go to a computer of another kind; the rest only go to the same kind."
+    ]
+   },
+   {
+    "heading": "After the move",
+    "steps": [
+     "Install each game and sign in to its launcher.",
+     {
+      "t": "Start the game once and check the saves are there before deleting anything on the old computer.",
+      "tip": "If a launcher asks whether to keep the cloud saves or the ones on this computer, choose the newer ones."
+     }
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "For the technician",
+    "steps": [
+     "The list is MendKit's own (definitions/gamesaves.json), written from each game's documented save folder. The Ludusavi list is not used: its data comes from PCGamingWiki, whose content is licensed for non-commercial use only, which would bind repair shops using MendKit."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-apply",
+  "group": "Using MendKit",
+  "title": "Applying the settings from the old computer",
+  "summary": "Adding Wi-Fi networks, printers, network drives, wallpaper, fonts and certificates from the old computer, with a question first and a way back.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 to 15 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-move-wifi",
+   "mk-move-printers",
+   "mk-move-drives",
+   "mk-move-desktop",
+   "mk-move-fonts",
+   "mk-move-certs"
+  ],
+  "sections": [
+   {
+    "heading": "When",
+    "steps": [
+     "After Receive (over the network), Restore from a drive (a backup that holds settings) or Copy from an old drive, the results screen has Apply settings from the old computer. It is also in Migrate under Settings from the old computer.",
+     "The settings wait in MendKit until applied. Wi-Fi passwords that came over the network are kept in memory only: if MendKit is closed first, the networks can still be added, but their passwords have to be typed."
+    ]
+   },
+   {
+    "heading": "Applying them",
+    "steps": [
+     {
+      "t": "Click Apply settings from the old computer.",
+      "see": "Each group (Wi-Fi networks, Printers, Network drives, Desktop, Fonts, Certificates) lists what came. Things already on this computer are marked and left alone; things the system only lets the person do are marked To do with the steps and, on Windows, a button that opens the right Settings page."
+     },
+     "Untick anything that should not be added.",
+     {
+      "t": "Click Apply the ticked settings. A question says what will change and how to undo it. Click Yes, apply them.",
+      "tip": "On a Mac or Linux computer, enter the administrator password if asked (printers and Mac Wi-Fi need it)."
+     },
+     "Read the results. Each change says whether it worked."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "Taking things back",
+    "steps": [
+     "Open the Undo Center. Under Settings from the old computer, click Put back beside anything to take it away again."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "For the technician",
+    "steps": [
+     "Every change has a safety block (what it changes, how it is undone), runs only after the question, which the main process checks for, and is recorded for the Undo Center. Nothing here replaces something that is already on the computer. See docs/SAFETY.md."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-accounts",
+  "group": "Using MendKit",
+  "title": "A different user name, or several people in one move",
+  "summary": "When the person's account has another name on the new computer, or a family's accounts go across together.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Takes care",
+  "screen": "migrate",
+  "related": [
+   "mk-old-drive",
+   "mk-migrate"
+  ],
+  "sections": [
+   {
+    "heading": "A different name",
+    "steps": [
+     "Files go into the account you choose, whatever it is called. On Receive, choose it under \"Put the files in this account\"; for an old drive, under Accounts.",
+     "Settings that mention the old account's folder (for example C:\\Users\\Ann in Firefox's download folder or Thunderbird's mail folder) are changed to the new one. Only whole folder names are changed: C:\\Users\\Anne or C:\\Users\\Ann.old are left alone. This is only done between two computers of the same kind, and only in settings files that arrived with the move, never in the person's own documents."
+    ]
+   },
+   {
+    "heading": "Several people",
+    "steps": [
+     "In Copy from an old drive, choose the first person, then under Accounts tick \"Also copy <name>'s files\" for the others and choose the account each goes into.",
+     {
+      "t": "Start copying.",
+      "see": "Each person's files go into the account chosen for them."
+     },
+     "Over the network from a Windows computer (MendKit running as administrator): on the old computer, under the report's Choices, tick \"Also send <name>'s folders and app settings\" for each other person. On the new computer each goes into the account of the same name, or into the chosen account.",
+     "Two old accounts into one new account: each person's files go into a \"From <name>\" folder inside Documents, Pictures and the others, so nothing mixes. Browser profiles and other app settings come from the first person only (an account can only have one); the report says so."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "What the system allows",
+    "steps": [
+     "Windows: other accounts on the new computer can be chosen when MendKit runs as administrator.",
+     "Mac and Linux: MendKit copies files as the account it runs in and cannot write into another person's folders. Sign in as each person and copy their files there."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-old-registry",
+  "group": "Using MendKit",
+  "title": "Settings from a computer that will not start",
+  "summary": "Printers, Wi-Fi network names, network drives, wallpaper, fonts, Outlook accounts and certificates read from the old drive's own registry, and what to do when the drive is locked by BitLocker.",
+  "systems": "Windows, macOS, Linux",
+  "time": "10 minutes",
+  "level": "Takes care",
+  "need": [
+   "The old drive, connected to this computer"
+  ],
+  "screen": "migrate",
+  "related": [
+   "mk-old-drive",
+   "mk-move-apply",
+   "mk-move-accounts"
+  ],
+  "sections": [
+   {
+    "heading": "What it reads",
+    "steps": [
+     "Windows keeps a person's settings in NTUSER.DAT in their folder and the computer's in a file called SOFTWARE. MendKit reads both from the old drive: printers, the default printer, mapped drives, the wallpaper, fonts, default apps and Outlook's accounts, plus the Wi-Fi network list from the drive's ProgramData folder.",
+     "It cannot read Wi-Fi passwords or certificate private keys from an old drive: Windows encrypts them for the old computer's own sign-in. The names and public certificates come across; the report says what does not."
+    ]
+   },
+   {
+    "heading": "Nothing on the old drive changes",
+    "steps": [
+     "MendKit copies the registry files to this computer first and only ever reads the copy.",
+     "As administrator on Windows it loads the copy under a temporary name, reads it and unloads it again, even if something goes wrong. If Windows does not let go of it, MendKit unloads it the next time it starts; the old drive is not affected either way.",
+     "On a Mac or Linux computer (or Windows without administrator rights) MendKit reads the copy with its own read-only reader."
+    ]
+   },
+   {
+    "heading": "A drive locked by BitLocker",
+    "steps": [
+     "If MendKit finds no user folders on the drive, it may be locked. MendKit says so and shows the steps.",
+     "Windows: in File Explorer, double-click the drive, choose More options, Enter recovery key, and type the 48-digit key.",
+     "Linux: open the drive in the Files app; it asks for the BitLocker recovery key. Or in Terminal: sudo cryptsetup bitlkOpen /dev/<partition> oldwindows, then mount /dev/mapper/oldwindows.",
+     "Mac: macOS cannot open BitLocker drives. Copy the files from a Windows or Linux computer instead.",
+     {
+      "t": "Where the key is: for a home computer, usually in the owner's Microsoft account (aka.ms/myrecoverykey); for a work or school computer, the IT department has it. The unlock screen shows a key ID: the right key starts with the same characters.",
+      "warn": "Without the recovery key a BitLocker drive cannot be read by anyone. Do not format or initialise it when Windows offers to."
+     }
+    ],
+    "kind": "steps"
+   }
+  ]
+ },
+ {
+  "id": "mk-move-topup",
+  "group": "Using MendKit",
+  "title": "Top up before hand-back",
+  "summary": "When the old computer was used after the main move, a top-up brings across only what is new or changed, without touching what the customer changed on the new computer.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 to 30 minutes",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-migrate",
+   "mk-job"
+  ],
+  "sections": [
+   {
+    "heading": "When to use it",
+    "steps": [
+     "The main move was done days ago and the customer kept working on the old computer. Before handing the new one back, the top-up catches the last emails, documents and photos."
+    ]
+   },
+   {
+    "heading": "How",
+    "steps": [
+     {
+      "t": "On the new computer: Migrate, Receive on this computer. Under Top up before hand-back, choose \"Yes: top up from <old computer>\".",
+      "see": "A new code is shown."
+     },
+     "On the old computer: Migrate, Send from this computer, the same items, the new code, Start moving.",
+     "Read the results on the new computer. Top up lists what was new, what was brought up to date, and what was saved beside a file."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "What it does with each file",
+    "steps": [
+     "New on the old computer since the main move: copied.",
+     "Changed on the old computer, and not touched on the new one since the main move: the copy on the new computer is brought up to date. MendKit checks its copy is exactly as it left it (by SHA-256) just before replacing it.",
+     "Changed on both: the customer's version on the new computer is kept, and the old computer's version is saved beside it as \"name (migrated)\".",
+     "Not changed on the old computer: skipped, even if it was deleted on the new computer since (a top-up does not bring back what the customer deleted).",
+     "The record of the main move is kept in MendKit's data folder on the new computer; the top-up needs MendKit newer than 0.20 on both computers."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-move-speed",
+  "group": "Using MendKit",
+  "title": "Faster moves: a direct cable, several files at once",
+  "summary": "Making a large move quicker, and what happens when the other computer has an older MendKit.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Easy",
+  "need": [
+   "An Ethernet cable, or a Thunderbolt or USB4 cable"
+  ],
+  "screen": "migrate",
+  "related": [
+   "mk-migrate",
+   "mk-premove"
+  ],
+  "sections": [
+   {
+    "heading": "Several files at once",
+    "steps": [
+     "When both computers have MendKit newer than 0.20, up to four files move at the same time, each over its own encrypted connection with the same code. Every file is still checked with SHA-256, and a move that stops part-way picks up where it stopped when started again."
+    ]
+   },
+   {
+    "heading": "A direct cable",
+    "steps": [
+     {
+      "t": "Connect the two computers with an Ethernet cable straight between them, or a USB-C or Thunderbolt cable that supports networking (Thunderbolt Bridge on a Mac, Thunderbolt networking on Windows).",
+      "see": "Without a router, both computers give themselves an address starting 169.254. The Send screen lists the new computer with \"direct cable\" and prefers that link."
+     },
+     "On Linux, if the cable shows no address: in Settings, Network, open the wired connection, IPv4, and choose Link-Local Only. MendKit also finds the other computer over the cable's IPv6 link address.",
+     "A gigabit cable moves about 100 MB/s, often five times faster than Wi-Fi."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "The speed and time left",
+    "steps": [
+     "MendKit measures the link in the first seconds of the move and shows the speed and the time left in the bottom panel. The measured speed is remembered for the next report's estimate."
+    ]
+   },
+   {
+    "heading": "An older MendKit on the other computer",
+    "steps": [
+     "MendKit 0.20 on either computer still works: files then move one at a time, and Wi-Fi, printers and the other settings stay behind. The results say so; update MendKit on the older computer to move them too."
+    ]
+   }
+  ]
+ },
+ {
   "id": "mk-win-tools",
   "group": "Using MendKit",
   "title": "Windows tools",
@@ -3246,6 +3938,348 @@
      }
     ],
     "kind": "steps"
+   }
+  ]
+ },
+ {
+  "id": "mk-programs",
+  "group": "Using MendKit",
+  "title": "Programs: what happens to each program when you move",
+  "summary": "Every program on the old computer gets a verdict: reinstalled, copied across, done by hand with the steps, or left behind. How to read the list, choose, and finish on the new computer.",
+  "systems": "Windows, macOS, Linux",
+  "time": "15 minutes, plus the move",
+  "level": "Easy",
+  "need": [
+   "MendKit on both computers",
+   "The old computer still starting"
+  ],
+  "screen": "migrate",
+  "related": [
+   "mk-migrate",
+   "mk-program-settings",
+   "mk-licenses",
+   "mk-copy-across",
+   "mk-passwords"
+  ],
+  "sections": [
+   {
+    "heading": "The four verdicts",
+    "steps": [
+     "Reinstall: a clean copy is installed on the new computer from an official source: winget or the Microsoft Store on Windows, Homebrew on a Mac, the distribution's own software or Flathub on Linux. This is the safest way and gets the newest version. When winget recognises the copy on the old computer, MendKit uses exactly that package, and says when the new one will be a newer version.",
+     "Copy across: the program has no installer source anywhere, and it looks safe to copy (no background service, no driver). Technician mode can copy its folder, registry settings and shortcuts to the new computer and start it once to check it works. Only between Windows computers.",
+     "By hand: MendKit cannot move it, and says why in one sentence, with what to do on the old computer first and on the new one afterwards. Drivers, antivirus and other security software, VPNs, backup programs, server software (SQL Server and the like), programs that run as a service or install a driver, Store apps winget cannot name, and programs whose licence must be deactivated first.",
+     "Left behind: runtimes (Visual C++, .NET, Java), updaters and parts of the system. Each program's own installer puts back what it needs, and the new computer has its own copy of Windows' parts."
+    ]
+   },
+   {
+    "heading": "On the old computer",
+    "steps": [
+     {
+      "t": "Open MendKit, click Migrate, then Send from this computer (or Back up to a drive).",
+      "see": "The move report, under \"1. What to move\". After a minute or two it has a Programs section: the program list, each program with its verdict, then the settings and data that go with them, and one line for what is left behind.",
+      "tip": "Moving to another kind of computer? A program that does not exist there says what replaces it (LibreOffice for Microsoft Office on Linux, for example). The new computer offers to install that instead."
+     },
+     {
+      "t": "Read the By hand lines. Each one says why, and what to do on this computer first and on the new one afterwards; they are also listed under \"On this computer first\" at the end of the report.",
+      "warn": "Do the \"first\" steps now, while the old computer still works: signing out of Adobe or Microsoft 365, deactivating QuickBooks or an antivirus subscription. Once the old computer is wiped it is too late."
+     },
+     {
+      "t": "Untick any program or settings the person does not want on the new computer.",
+      "tip": "Leave \"The program list and these choices\" ticked: the new computer needs it for every program line."
+     },
+     "Pair with the new computer (or choose the drive) and start the move as usual."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "On the new computer",
+    "steps": [
+     {
+      "t": "When the move has finished, open Migrate, Programs.",
+      "see": "\"On this computer: programs from\" the old computer, in three steps."
+     },
+     {
+      "t": "1. Install the programs: check the ticks and click Install ticked programs, then Yes.",
+      "see": "Each program installs in turn in the panel at the bottom. Programs already on this computer are shown and left alone."
+     },
+     {
+      "t": "2. Put their settings back: click Restore ticked settings, then Yes.",
+      "see": "Only programs that are now installed, with a version that can take the settings, are ticked. \"Install it first\" means step 1 has not installed it yet.",
+      "warn": "Close the programs listed in the question first. A settings file in use cannot be replaced, and MendKit stops rather than leave a half-done change."
+     },
+     "Work through Done by hand: each line says exactly what to do on this computer.",
+     "Everything a restore replaced is kept: the Undo Center, \"Program settings and copied programs\", puts it back."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "From a computer that will not start",
+    "steps": [
+     "Copy from an old drive has the same Programs section. For a Windows drive, MendKit reads the programs from the old drive's own registry files (copies of them, so the drive is never changed) and judges them for this computer.",
+     "When MendKit runs on Windows it also brings their settings: the files from the old profile and the registry values from its NTUSER.DAT. On a Mac or Linux computer only the programs are listed.",
+     "Copying a program across needs the old computer running, so from a drive those programs are By hand. Programs on an old Mac or Linux drive are not listed one by one: reinstall them from the app list."
+    ]
+   },
+   {
+    "heading": "What is never moved",
+    "steps": [
+     "Saved passwords, sign-in tokens, cookies, licence keys and password databases' keys. Programs ask to sign in once on the new computer. See \"Moving saved passwords\" for browsers.",
+     "Services and drivers: always installed fresh by the program's own installer.",
+     "Nothing on the old computer is changed. Its files are only read; files that need a password taken out (FileZilla's site list) are copied and cleaned in MendKit's own folder first."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-program-settings",
+  "group": "Using MendKit",
+  "title": "Program settings: what MendKit moves for each program",
+  "summary": "The settings rules: which files, folders and registry keys hold the settings of about sixty common programs, what is left out, and which versions can take them.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes to read",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-programs",
+   "mk-learn-mode",
+   "mk-undo"
+  ],
+  "sections": [
+   {
+    "heading": "What the rules cover",
+    "steps": [
+     "Office (templates and Normal.dotm, custom dictionaries, AutoCorrect, the Quick Access Toolbar and ribbon, Excel's personal macro workbook), Acrobat Reader, Notepad++, 7-Zip, VLC, Paint.NET, GIMP, Audacity, OBS Studio (scenes and profiles), PuTTY sessions, WinSCP, FileZilla, Windows Terminal, KeePass and KeePassXC (settings only), calibre, Sticky Notes, Remote Desktop's list of computers, PowerToys, Sublime Text, Git, HandBrake, Inkscape, Krita, Blender, Kodi, Zotero, slicers for 3D printing and more. Outlook moves with its own part of Migrate.",
+     "Data, never replaced: iPhone and iPad backups, Steam and Epic games (large, so only when ticked), QuickBooks company files in the shared folder, the Zotero library. A file already on the new computer stays, and the arriving one is saved beside it as \"name (migrated)\".",
+     "Some programs keep their settings in their account (Zoom, Spotify, Slack, Discord): the list says to sign in instead."
+    ]
+   },
+   {
+    "heading": "What is left out, always",
+    "steps": [
+     "Passwords, sign-in tokens, cookies, keys and licence codes, whatever a rule says: any file or registry value whose name looks like one is never read. FileZilla's and WinSCP's saved passwords are taken out of their site lists; OBS's stream key stays behind.",
+     "Caches, logs and lock files.",
+     "A password database (.kdbx) is the customer's own file: it moves with their folders, never as a setting, and its master password and key file never move."
+    ]
+   },
+   {
+    "heading": "Versions",
+    "steps": [
+     "Settings only go onto a program that is installed on the new computer, at a version that takes them. Each rule says which: any version, the same main version (VLC 3 to VLC 3), or the same or newer (never from a newer version onto an older one).",
+     "\"Version does not fit\": update the program on the new computer (Updates screen), then click Check again.",
+     "\"Version unknown\": MendKit could not read one of the versions. In Technician mode it can be ticked anyway if you know both are the same or the new one is newer.",
+     "GIMP, Blender, Cura and Photoshop keep one folder per version. The old version's folder is copied as it is, and the newer program offers to bring its settings in the first time it starts: restore before starting it."
+    ]
+   },
+   {
+    "heading": "Paths and other systems",
+    "steps": [
+     "Paths inside settings files are changed for the new computer: a different user name (C:\\Users\\Ann to C:\\Users\\ann.smith), and between systems the matching folders (Videos on Windows is Movies on a Mac).",
+     "Settings that work on every system (GIMP, Inkscape, Blender, KeePassXC, FileZilla, Sublime Text and others) also go from Windows to a Mac or Linux, or back. Registry settings stay on Windows.",
+     "On Linux, settings go where the new computer's copy reads them: its own folder for a distribution package, ~/.var/app for a Flatpak, ~/snap for a Snap."
+    ]
+   },
+   {
+    "heading": "Undo",
+    "steps": [
+     {
+      "t": "Open Undo Center. Under \"Program settings and copied programs\", click Put back beside the restore and click Yes.",
+      "see": "Each settings file goes back to the copy kept before the restore, files the restore added are removed, and registry values go back exactly as they were, with their type."
+     },
+     "Anything changed after the restore (by the customer or the program) is left alone and listed, so nothing new is lost.",
+     "Data files are never removed by an undo."
+    ],
+    "kind": "steps"
+   }
+  ]
+ },
+ {
+  "id": "mk-learn-mode",
+  "group": "Using MendKit",
+  "title": "Learn mode: teaching MendKit a program's settings",
+  "summary": "For a program MendKit has no rule for: record which folders and registry keys it uses while you use it, and save them as your own rule. Technician mode.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes",
+  "level": "Takes care",
+  "screen": "migrate",
+  "related": [
+   "mk-program-settings",
+   "mk-programs"
+  ],
+  "sections": [
+   {
+    "heading": "How it works on each system",
+    "steps": [
+     "Windows: Windows' own event tracing (the kernel's registry and file events, started with logman, which comes with Windows). Nothing is installed. It needs administrator rights.",
+     "Linux: the program is started under strace, which lists every file it opens. Install strace first if it is missing (sudo apt install strace, or dnf, pacman or zypper). For a Flatpak or Snap, and without strace, MendKit lists the files that change in your settings folders instead.",
+     "macOS: MendKit lists the files that change in your Library folders while you use the program. It cannot tell which program changed a file, so close other apps first; names that match the program are listed first. Apple's own tracing tools need the administrator password or are blocked by System Integrity Protection, so they are not used."
+    ]
+   },
+   {
+    "heading": "Record a program",
+    "steps": [
+     {
+      "t": "Tick Technician mode and open Migrate, Programs.",
+      "tip": "On Windows, click Restart as administrator on the Dashboard first."
+     },
+     "Under \"Learn a program's settings\", choose the program, or click Browse and pick its program file.",
+     {
+      "t": "Click Start recording, read the question and click Start.",
+      "see": "The program opens, and MendKit shows a clock: it stops by itself after 10 minutes."
+     },
+     {
+      "t": "Use the program for a minute: change a setting, open a file and close it, then close the program.",
+      "tip": "Settings are often only written when a program closes, so close it before you stop."
+     },
+     {
+      "t": "Click Stop.",
+      "see": "The places it used: folders such as %APPDATA%\\Program and registry keys such as HKCU\\Software\\Maker\\Program, each marked written or read, and \"its name\" when it carries the program's name. What the system itself did is left out and counted."
+     },
+     {
+      "t": "Tick the places that belong to the program, check the name, and click Save as my rule.",
+      "warn": "Folders that look like password or sign-in stores cannot be ticked. Settings written inside the program's own folder in Program Files belong to the program and move when it is copied across, not in a rule."
+     }
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "Your rules",
+    "steps": [
+     "Your rules are kept in MendKit's data folder (appsettings.user.json, beside MendKit's own rules) and used in every move from this computer. They are checked like MendKit's own: a rule that reaches a password store or a system folder is refused.",
+     "Export saves them to a file to take to another bench computer; Import adds them there.",
+     "Delete removes one rule. Nothing on the computer changes."
+    ]
+   },
+   {
+    "heading": "If something goes wrong",
+    "steps": [
+     "\"Windows did not start the trace\": another trace with the same name may be running from an earlier crash. MendKit stops it when it starts, so close and reopen MendKit and try again.",
+     "The trace always ends: on Stop, on Cancel, after 10 minutes, when MendKit starts again after a crash, and by a separate watchdog that stops it and deletes its file even if MendKit has closed. The trace file is deleted as soon as it has been read.",
+     "Nothing found: use the program longer, change a setting, and close it before you click Stop."
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mk-copy-across",
+  "group": "Using MendKit",
+  "title": "Copying a program across",
+  "summary": "For a Windows program with no installer anywhere: copy its folder, settings and shortcuts to the new computer, test that it starts, and undo with one click if it does not. Technician mode.",
+  "systems": "Windows",
+  "time": "10 minutes",
+  "level": "Takes care",
+  "need": [
+   "Technician mode",
+   "Administrator rights on the new computer"
+  ],
+  "screen": "migrate",
+  "related": [
+   "mk-programs",
+   "mk-undo",
+   "mk-licenses"
+  ],
+  "sections": [
+   {
+    "heading": "When to use it",
+    "steps": [
+     "Old or small programs that are no longer downloadable, a shop's own tool, a program from a disc that is lost: Programs marks these \"Copy across\".",
+     "Never for programs that run a service or install a driver, that were installed with Windows Installer (an .msi), or that live in a folder Windows or other programs share. MendKit refuses those and says why: they need their own installer.",
+     "Licensed programs must still be deactivated first (see \"Licences to deactivate before a move\")."
+    ]
+   },
+   {
+    "heading": "On the old computer",
+    "steps": [
+     "In Technician mode, open Migrate, Programs, and click List programs that can be copied across.",
+     {
+      "t": "Click Check what it needs beside the program.",
+      "see": "What MendKit found: its folder and size, the program file it will test, its AppData and ProgramData folders, registry keys, shortcuts, startup entries, scheduled tasks and firewall rules. Or why it cannot be copied."
+     },
+     {
+      "t": "Start Send (or Back up to a drive). In the report's Programs section, tick the program \"(copied across)\" and the lines for its own folders below it.",
+      "see": "Copy lines are never ticked for you. A program that cannot be copied is a By hand line that says why.",
+      "tip": "MendKit reads the program's files where they are; nothing on the old computer changes."
+     }
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "On the new computer",
+    "steps": [
+     "Click Restart as administrator on the Dashboard, then open Migrate, Programs.",
+     {
+      "t": "Under \"3. Copy programs across\", tick the program and click Copy ticked programs across, then Yes.",
+      "see": "For each program: its files put in place (paths changed for a different drive or user name), registry settings added, shortcuts made, scheduled tasks added switched off, firewall rules added. Then the program starts once and closes again."
+     },
+     "Nothing already on the computer is replaced: if its folder or its registry keys are already here, the copy is refused, and a file or value that exists is kept.",
+     "Its startup entries are switched off at first, as PCmover does. Turn them on in Startup items if the customer wants them."
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "If the test start fails",
+    "steps": [
+     {
+      "t": "Click \"Undo the copy of\" the program under the results, or open Undo Center and click Remove beside it.",
+      "see": "Exactly what the copy added is removed: its files, registry keys and values, shortcuts, tasks and firewall rules. Files the program wrote afterwards, and anything changed since, are left alone and listed."
+     },
+     "A program that fails usually needs something its installer sets up (a runtime, a registration, a driver). Install it from its original installer instead."
+    ],
+    "kind": "steps"
+   }
+  ]
+ },
+ {
+  "id": "mk-licenses",
+  "group": "Using MendKit",
+  "title": "Licences to deactivate before a move",
+  "summary": "Programs whose licence is tied to the old computer: the exact steps to sign out or deactivate there, and to activate on the new one. And how to see an Office product key.",
+  "systems": "Windows, macOS, Linux",
+  "time": "5 minutes per program",
+  "level": "Easy",
+  "screen": "migrate",
+  "related": [
+   "mk-programs",
+   "mk-sysinfo",
+   "mk-passwords"
+  ],
+  "sections": [
+   {
+    "heading": "Why it matters",
+    "steps": [
+     "Many paid programs count how many computers they are on. If the old one is not signed out first, the new one may refuse to activate, and once the old computer is wiped or recycled the only way back is the maker's support line.",
+     "MendKit never moves licence keys or licence files. It lists what to do instead."
+    ]
+   },
+   {
+    "heading": "The programs MendKit knows",
+    "steps": [
+     "Adobe Creative Cloud and its apps, Microsoft 365, Office bought once (2016 to 2024, and older with a key), QuickBooks Desktop, Quicken, TurboTax, H&R Block and TaxAct, Autodesk (AutoCAD and others), CorelDRAW and PaintShop Pro, Kofax (Nuance) Power PDF and Dragon, Snagit and Camtasia, WinRAR, Parallels Desktop, music software licences (iLok, Waves, Steinberg, Native Instruments), and antivirus subscriptions: Norton, McAfee, Bitdefender, Kaspersky, ESET, Malwarebytes, Avast and AVG, Webroot and Trend Micro.",
+     "Each one is a By hand line in the Programs section of the move report, with what to do on the old computer first and on the new one afterwards."
+    ]
+   },
+   {
+    "heading": "See an Office product key (Windows)",
+    "steps": [
+     {
+      "t": "In Migrate, Programs, click Show Office product keys.",
+      "see": "Each Office found, with its key, the last five characters of it, or a note that no key is kept on this computer."
+     },
+     "Office 2003, 2007 and 2010 installed from a disc keep their full key, and MendKit shows it.",
+     "Office 2013 and later keep only the last five characters: match them against the key card, the box or the order email.",
+     "Microsoft 365 and other Click-to-Run copies keep no key at all: they activate through the Microsoft account they were installed with.",
+     {
+      "t": "Write the key down, then click Hide the keys.",
+      "warn": "The key appears only on the screen and only on this click. MendKit never writes it to a log, a report or the job history."
+     }
+    ],
+    "kind": "steps"
+   },
+   {
+    "heading": "After the move",
+    "steps": [
+     "Do the \"After\" step for each one on the new computer, usually signing in with the same account.",
+     "Once everything works on the new computer, uninstall licensed programs from the old one before it is handed on."
+    ]
    }
   ]
  },

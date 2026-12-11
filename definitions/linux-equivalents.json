@@ -10,7 +10,8 @@
   ],
   "name": "Microsoft Office",
   "linux": "LibreOffice (opens and saves Word, Excel and PowerPoint files), or Office on the web at office.com",
-  "app": "libreoffice"
+  "app": "libreoffice",
+  "mac": "Microsoft Office for Mac: sign in with the same Microsoft account to install it"
  },
  {
   "match": [
@@ -18,7 +19,8 @@
   ],
   "name": "Outlook",
   "linux": "Thunderbird, or Outlook on the web at outlook.com",
-  "app": "thunderbird"
+  "app": "thunderbird",
+  "mac": "Outlook for Mac (part of Microsoft 365), or the Mail app built into macOS"
  },
  {
   "match": [
@@ -32,7 +34,8 @@
    "icloud"
   ],
   "name": "iCloud",
-  "linux": "iCloud on the web at icloud.com"
+  "linux": "iCloud on the web at icloud.com",
+  "mac": "Built into macOS: sign in with the Apple Account in System Settings"
  },
  {
   "match": [
@@ -56,7 +59,8 @@
    "foxit"
   ],
   "name": "PDF reader",
-  "linux": "The built-in Document Viewer, or Okular; Firefox opens and fills in PDF forms"
+  "linux": "The built-in Document Viewer, or Okular; Firefox opens and fills in PDF forms",
+  "mac": "Preview, built into macOS, opens PDFs and fills in forms"
  },
  {
   "match": [
@@ -65,7 +69,8 @@
   ],
   "name": "Adobe Photoshop or Lightroom",
   "linux": "GIMP or Krita for editing, darktable for raw photos, or Photopea in the browser. Adobe apps do not run on Linux.",
-  "app": "gimp"
+  "app": "gimp",
+  "mac": "Adobe apps have Mac versions: install them from Creative Cloud with the same Adobe account"
  },
  {
   "match": [
@@ -74,7 +79,8 @@
   ],
   "name": "Illustrator or CorelDRAW",
   "linux": "Inkscape",
-  "app": "inkscape"
+  "app": "inkscape",
+  "mac": "Illustrator and CorelDRAW have Mac versions on the same account; Inkscape is free"
  },
  {
   "match": [
@@ -83,7 +89,8 @@
    "davinci"
   ],
   "name": "Video editing",
-  "linux": "Kdenlive or Shotcut. DaVinci Resolve has a Linux version"
+  "linux": "Kdenlive or Shotcut. DaVinci Resolve has a Linux version",
+  "mac": "iMovie (free in the App Store), or DaVinci Resolve"
  },
  {
   "match": [
@@ -91,7 +98,9 @@
    "apple music"
   ],
   "name": "iTunes",
-  "linux": "Rhythmbox for music; Apple Music on the web at music.apple.com"
+  "linux": "Rhythmbox for music; Apple Music on the web at music.apple.com",
+  "mac": "The Music app, built into macOS, opens the iTunes library",
+  "app": "rhythmbox"
  },
  {
   "match": [
@@ -101,7 +110,9 @@
   ],
   "name": "Windows Media Player",
   "linux": "VLC",
-  "app": "vlc"
+  "app": "vlc",
+  "mac": "VLC",
+  "macApp": "vlc"
  },
  {
   "match": [
@@ -109,14 +120,18 @@
    "paint 3d"
   ],
   "name": "Paint.NET",
-  "linux": "Pinta, which looks and works much the same"
+  "linux": "Pinta, which looks and works much the same",
+  "mac": "Pinta, or Preview for simple edits",
+  "macApp": "pinta",
+  "app": "pinta"
  },
  {
   "match": [
    "notepad++"
   ],
   "name": "Notepad++",
-  "linux": "The built-in Text Editor, or Notepadqq"
+  "linux": "The built-in Text Editor, or Notepadqq",
+  "mac": "TextEdit, built in, or Sublime Text or Visual Studio Code"
  },
  {
   "match": [
@@ -125,21 +140,24 @@
    "peazip"
   ],
   "name": "WinRAR or WinZip",
-  "linux": "The built-in archive manager opens zip, rar and 7z files"
+  "linux": "The built-in archive manager opens zip, rar and 7z files",
+  "mac": "The built-in Archive Utility opens zip files; The Unarchiver (App Store) opens rar and 7z"
  },
  {
   "match": [
    "quickbooks"
   ],
   "name": "QuickBooks Desktop",
-  "linux": "QuickBooks Online in the browser. The desktop version does not run on Linux"
+  "linux": "QuickBooks Online in the browser. The desktop version does not run on Linux",
+  "mac": "QuickBooks Desktop for Mac (a separate purchase), or QuickBooks Online in the browser"
  },
  {
   "match": [
    "quicken"
   ],
   "name": "Quicken",
-  "linux": "Quicken Simplifi in the browser, or GnuCash or KMyMoney. Desktop Quicken does not run on Linux"
+  "linux": "Quicken Simplifi in the browser, or GnuCash or KMyMoney. Desktop Quicken does not run on Linux",
+  "mac": "Quicken for Mac, on the same subscription: sign in with the Quicken ID and open the data file there"
  },
  {
   "match": [
@@ -148,7 +166,8 @@
    "taxact"
   ],
   "name": "Tax software",
-  "linux": "The browser versions (TurboTax Online and others)"
+  "linux": "The browser versions (TurboTax Online and others)",
+  "mac": "The Mac versions of the same tax programs, or their browser versions"
  },
  {
   "match": [
@@ -162,7 +181,8 @@
    "skype"
   ],
   "name": "Skype",
-  "linux": "Skype has closed; Microsoft Teams in the browser replaces it"
+  "linux": "Skype has closed; Microsoft Teams in the browser replaces it",
+  "mac": "Skype has closed; Microsoft Teams replaces it"
  },
  {
   "match": [
@@ -191,7 +211,8 @@
    "eset"
   ],
   "name": "Antivirus",
-  "linux": "Not needed on Linux. Keep updates on; ClamAV scans files if wanted"
+  "linux": "Not needed on Linux. Keep updates on; ClamAV scans files if wanted",
+  "mac": "macOS has its own protection (XProtect). Most of these makers have Mac versions on the same subscription"
  },
  {
   "match": [
@@ -201,7 +222,8 @@
    "iobit"
   ],
   "name": "PC cleaner",
-  "linux": "Not needed. MendKit's Free up space tool covers it"
+  "linux": "Not needed. MendKit's Free up space tool covers it",
+  "mac": "Not needed. MendKit's Free up space covers it"
  },
  {
   "match": [
@@ -211,7 +233,8 @@
    "brother"
   ],
   "name": "Printer software",
-  "linux": "Most printers work without it. Brother and Epson publish Linux drivers; HP uses HPLIP (MendKit: Install HP printer drivers)"
+  "linux": "Most printers work without it. Brother and Epson publish Linux drivers; HP uses HPLIP (MendKit: Install HP printer drivers)",
+  "mac": "Most printers work through System Settings, Printers & Scanners, without the maker's software"
  },
  {
   "match": [
@@ -220,7 +243,8 @@
    "tomtom"
   ],
   "name": "Device updater",
-  "linux": "No Linux version. Keep a Windows or Mac computer, or use the phone app, for device updates"
+  "linux": "No Linux version. Keep a Windows or Mac computer, or use the phone app, for device updates",
+  "mac": "Garmin Express and most device updaters have Mac versions"
  },
  {
   "match": [
@@ -231,14 +255,17 @@
    "revit"
   ],
   "name": "CAD software",
-  "linux": "FreeCAD, or SketchUp and Onshape in the browser. Most Windows CAD apps do not run on Linux"
+  "linux": "FreeCAD, or SketchUp and Onshape in the browser. Most Windows CAD apps do not run on Linux",
+  "mac": "SketchUp and Fusion have Mac versions; AutoCAD for Mac is a separate product; FreeCAD is free"
  },
  {
   "match": [
    "minecraft"
   ],
   "name": "Minecraft",
-  "linux": "Minecraft Java Edition runs on Linux (Prism Launcher). Bedrock Edition does not"
+  "linux": "Minecraft Java Edition runs on Linux (Prism Launcher). Bedrock Edition does not",
+  "mac": "Minecraft Java Edition runs on a Mac with the Minecraft Launcher",
+  "macApp": "minecraft"
  },
  {
   "match": [
@@ -251,14 +278,16 @@
    "fortnite"
   ],
   "name": "Games launchers",
-  "linux": "Many games run through Steam's Proton or the Heroic and Lutris launchers. Games with anti-cheat (Valorant, Fortnite and others) do not"
+  "linux": "Many games run through Steam's Proton or the Heroic and Lutris launchers. Games with anti-cheat (Valorant, Fortnite and others) do not",
+  "mac": "Epic Games and Battle.net have Mac versions, but many Windows games do not run on a Mac"
  },
  {
   "match": [
    "kindle"
   ],
   "name": "Kindle",
-  "linux": "Kindle Cloud Reader in the browser, or Calibre for your own e-books"
+  "linux": "Kindle Cloud Reader in the browser, or Calibre for your own e-books",
+  "mac": "Kindle for Mac, from the App Store"
  },
  {
   "match": [
@@ -266,7 +295,8 @@
    "project"
   ],
   "name": "Visio or Project",
-  "linux": "draw.io for diagrams, ProjectLibre for projects"
+  "linux": "draw.io for diagrams, ProjectLibre for projects",
+  "mac": "No Mac version: draw.io for diagrams, or Visio in the browser with Microsoft 365"
  },
  {
   "match": [
@@ -275,5 +305,248 @@
   "name": "Zoom",
   "linux": "Zoom has a Linux app",
   "app": "zoom"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "pages",
+   "numbers",
+   "keynote"
+  ],
+  "name": "Pages, Numbers and Keynote",
+  "windows": "Microsoft Office or LibreOffice; Pages, Numbers and Keynote also work in the browser at icloud.com",
+  "windowsApp": "libreoffice",
+  "linux": "LibreOffice, or icloud.com in the browser",
+  "app": "libreoffice"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "imovie",
+   "final cut pro"
+  ],
+  "name": "iMovie or Final Cut Pro",
+  "windows": "Clipchamp (built into Windows 11), or Shotcut or DaVinci Resolve",
+  "windowsApp": "shotcut",
+  "linux": "Kdenlive or Shotcut",
+  "app": "kdenlive"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "garageband",
+   "logic pro"
+  ],
+  "name": "GarageBand or Logic Pro",
+  "windows": "Audacity for recording and editing; there is no GarageBand for Windows",
+  "windowsApp": "audacity",
+  "linux": "Audacity",
+  "app": "audacity"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "xcode"
+  ],
+  "name": "Xcode",
+  "windows": "No Windows version; Apple apps are only built on a Mac",
+  "linux": "No Linux version"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "affinity photo",
+   "affinity designer",
+   "affinity publisher"
+  ],
+  "name": "Affinity apps",
+  "windows": "Affinity has Windows versions: install them with the same Affinity account",
+  "linux": "No Linux version: GIMP, Inkscape and Scribus do the same jobs",
+  "app": "gimp"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "pixelmator"
+  ],
+  "name": "Pixelmator",
+  "windows": "Paint.NET, or GIMP for more",
+  "windowsApp": "paintnet",
+  "linux": "GIMP",
+  "app": "gimp"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "bbedit",
+   "coteditor"
+  ],
+  "name": "Mac text editor",
+  "windows": "Notepad++",
+  "windowsApp": "notepadpp",
+  "linux": "The built-in Text Editor"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "the unarchiver",
+   "keka"
+  ],
+  "name": "Archive app",
+  "windows": "7-Zip",
+  "windowsApp": "7zip",
+  "linux": "The built-in archive manager opens zip, rar and 7z files"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "magnet",
+   "rectangle"
+  ],
+  "name": "Window arranging",
+  "windows": "Windows has window snapping built in (Snap layouts); PowerToys FancyZones adds more",
+  "windowsApp": "powertoys",
+  "linux": "Most Linux desktops snap windows to the sides by themselves"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "iina",
+   "infuse"
+  ],
+  "name": "Video player",
+  "windows": "VLC",
+  "windowsApp": "vlc",
+  "linux": "VLC",
+  "app": "vlc"
+ },
+ {
+  "on": [
+   "darwin"
+  ],
+  "match": [
+   "cyberduck",
+   "transmit",
+   "forklift"
+  ],
+  "name": "File transfer (FTP)",
+  "windows": "WinSCP or FileZilla",
+  "windowsApp": "winscp",
+  "linux": "FileZilla",
+  "app": "filezilla"
+ },
+ {
+  "on": [
+   "darwin",
+   "linux"
+  ],
+  "match": [
+   "microsoft remote desktop",
+   "windows app",
+   "remmina"
+  ],
+  "name": "Remote desktop to Windows",
+  "windows": "Remote Desktop Connection, built into Windows",
+  "mac": "Windows App (formerly Microsoft Remote Desktop) from the App Store",
+  "linux": "Remmina"
+ },
+ {
+  "on": [
+   "linux"
+  ],
+  "match": [
+   "rhythmbox",
+   "lollypop",
+   "elisa",
+   "clementine",
+   "strawberry"
+  ],
+  "name": "Music player",
+  "windows": "The Media Player built into Windows, or MusicBee or foobar2000",
+  "windowsApp": "foobar2000",
+  "mac": "The Music app, built into macOS"
+ },
+ {
+  "on": [
+   "linux"
+  ],
+  "match": [
+   "shotwell",
+   "gthumb",
+   "gwenview"
+  ],
+  "name": "Photo viewer",
+  "windows": "The Photos app built into Windows, or IrfanView",
+  "windowsApp": "irfanview",
+  "mac": "Photos, built into macOS"
+ },
+ {
+  "on": [
+   "linux"
+  ],
+  "match": [
+   "kate",
+   "geany",
+   "gedit",
+   "mousepad",
+   "pluma",
+   "xed"
+  ],
+  "name": "Text editor",
+  "windows": "Notepad++",
+  "windowsApp": "notepadpp",
+  "mac": "TextEdit, built in, or Sublime Text",
+  "macApp": "sublime"
+ },
+ {
+  "on": [
+   "linux"
+  ],
+  "match": [
+   "celluloid",
+   "mpv",
+   "totem",
+   "smplayer",
+   "haruna"
+  ],
+  "name": "Video player",
+  "windows": "VLC",
+  "windowsApp": "vlc",
+  "mac": "VLC",
+  "macApp": "vlc"
+ },
+ {
+  "on": [
+   "linux"
+  ],
+  "match": [
+   "kmymoney",
+   "homebank"
+  ],
+  "name": "Money manager",
+  "windows": "GnuCash, or Quicken",
+  "windowsApp": "gnucash",
+  "mac": "GnuCash",
+  "macApp": "gnucash"
  }
 ]
