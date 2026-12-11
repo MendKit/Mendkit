@@ -205,7 +205,8 @@ function paintBurnLive(l) {
   const drvT = hot(['nvme', 'drive']);
   if (cpuT) burn.temps.push(cpuT.celsius);
   const left = Math.max(0, l.total - l.elapsed);
-  burn.status.textContent = `Running: ${l.running.map((p) => PART_LABEL[p]).join(', ') || 'finishing'}${l.phases > 1 ? ` (part ${l.phase} of ${l.phases})` : ''}. ${fmtMin(l.elapsed / 60)} done, ${fmtMin(left / 60)} to go.`;
+  const mmss = (x) => `${Math.floor(x / 3600) ? `${Math.floor(x / 3600)}:` : ''}${String(Math.floor(x / 60) % 60).padStart(Math.floor(x / 3600) ? 2 : 1, '0')}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+  burn.status.textContent = `Running: ${l.running.map((p) => PART_LABEL[p]).join(', ') || 'finishing'}${l.phases > 1 ? ` (part ${l.phase} of ${l.phases})` : ''}. ${mmss(l.elapsed)} done, ${mmss(left)} to go.`;
   setProgress(l.total ? l.elapsed / l.total : 0);
   const cards = el('div', { className: 'cards' });
   const add = (k, v, cls) => cards.append(card(k, v, cls));
