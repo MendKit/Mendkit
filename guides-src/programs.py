@@ -38,7 +38,7 @@ G('mk-program-settings',MK,'Program settings: what MendKit moves for each progra
   'Data, never replaced: iPhone and iPad backups, Steam and Epic games (large, so only when ticked), QuickBooks company files in the shared folder, the Zotero library. A file already on the new computer stays, and the arriving one is saved beside it as "name (migrated)".',
   'Some programs keep their settings in their account (Zoom, Spotify, Slack, Discord): the list says to sign in instead.']),
  sec('What is left out, always',[
-  'Passwords, sign-in tokens, cookies, keys and licence codes, whatever a rule says: any file or registry value whose name looks like one is never read. FileZilla\'s and WinSCP\'s saved passwords are taken out of their site lists; OBS\'s stream key stays behind.',
+  'Passwords, sign-in tokens, cookies, keys and licence codes, whatever a rule says: any file or registry value whose name looks like one is never read. Where a program keeps a password or token inside an ordinary settings file, the file travels as a cleaned copy: FileZilla\'s and WinSCP\'s site lists, VLC\'s network passwords, OBS\'s Twitch and YouTube sign-ins and WebSocket password (its stream key stays behind), Kodi\'s web and database passwords and network-share logins, the printer API keys of PrusaSlicer, OrcaSlicer, Bambu Studio and Cura, Git tokens in .gitconfig and Everything\'s server passwords. calibre\'s e-mail settings, Notepad++\'s NppFTP servers and Sublime Text\'s SFTP servers stay behind. Enter those again on the new computer.',
   'Caches, logs and lock files.',
   'A password database (.kdbx) is the customer\'s own file: it moves with their folders, never as a setting, and its master password and key file never move.']),
  sec('Versions',[
@@ -69,7 +69,7 @@ G('mk-learn-mode',MK,'Learn mode: teaching MendKit a program\'s settings','For a
   S('Click Stop.',see='The places it used: folders such as %APPDATA%\\Program and registry keys such as HKCU\\Software\\Maker\\Program, each marked written or read, and "its name" when it carries the program\'s name. What the system itself did is left out and counted.'),
   S('Tick the places that belong to the program, check the name, and click Save as my rule.',warn='Folders that look like password or sign-in stores cannot be ticked. Settings written inside the program\'s own folder in Program Files belong to the program and move when it is copied across, not in a rule.')],'steps'),
  sec('Your rules',[
-  'Your rules are kept in MendKit\'s data folder (appsettings.user.json, beside MendKit\'s own rules) and used in every move from this computer. They are checked like MendKit\'s own: a rule that reaches a password store or a system folder is refused.',
+  'Your rules are kept in MendKit\'s data folder (appsettings.user.json, beside MendKit\'s own rules) and used in every move from this computer. They are checked like MendKit\'s own: a rule that reaches a password store, a system folder or a place that starts programs by itself (Run keys, the Startup folder, autostart, launch agents) is refused, and so is a rule that arrives with a move and does not pass the same check.',
   S('Export saves them to a file to take to another bench computer; Import adds them there.'),
   S('Delete removes one rule. Nothing on the computer changes.')]),
  sec('If something goes wrong',[

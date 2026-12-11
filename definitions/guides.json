@@ -2970,6 +2970,7 @@
      "Changed on the old computer, and not touched on the new one since the main move: the copy on the new computer is brought up to date. MendKit checks its copy is exactly as it left it (by SHA-256) just before replacing it.",
      "Changed on both: the customer's version on the new computer is kept, and the old computer's version is saved beside it as \"name (migrated)\".",
      "Not changed on the old computer: skipped, even if it was deleted on the new computer since (a top-up does not bring back what the customer deleted).",
+     "Deleted on the new computer since the main move, and changed on the old one: also left out, and listed, so it is not brought back in its newer version either. Copy it by hand if the customer wants it after all.",
      "The record of the main move is kept in MendKit's data folder on the new computer; the top-up needs MendKit newer than 0.20 on both computers."
     ]
    }
@@ -4397,7 +4398,7 @@
    {
     "heading": "What is left out, always",
     "steps": [
-     "Passwords, sign-in tokens, cookies, keys and licence codes, whatever a rule says: any file or registry value whose name looks like one is never read. FileZilla's and WinSCP's saved passwords are taken out of their site lists; OBS's stream key stays behind.",
+     "Passwords, sign-in tokens, cookies, keys and licence codes, whatever a rule says: any file or registry value whose name looks like one is never read. Where a program keeps a password or token inside an ordinary settings file, the file travels as a cleaned copy: FileZilla's and WinSCP's site lists, VLC's network passwords, OBS's Twitch and YouTube sign-ins and WebSocket password (its stream key stays behind), Kodi's web and database passwords and network-share logins, the printer API keys of PrusaSlicer, OrcaSlicer, Bambu Studio and Cura, Git tokens in .gitconfig and Everything's server passwords. calibre's e-mail settings, Notepad++'s NppFTP servers and Sublime Text's SFTP servers stay behind. Enter those again on the new computer.",
      "Caches, logs and lock files.",
      "A password database (.kdbx) is the customer's own file: it moves with their folders, never as a setting, and its master password and key file never move."
     ]
@@ -4485,7 +4486,7 @@
    {
     "heading": "Your rules",
     "steps": [
-     "Your rules are kept in MendKit's data folder (appsettings.user.json, beside MendKit's own rules) and used in every move from this computer. They are checked like MendKit's own: a rule that reaches a password store or a system folder is refused.",
+     "Your rules are kept in MendKit's data folder (appsettings.user.json, beside MendKit's own rules) and used in every move from this computer. They are checked like MendKit's own: a rule that reaches a password store, a system folder or a place that starts programs by itself (Run keys, the Startup folder, autostart, launch agents) is refused, and so is a rule that arrives with a move and does not pass the same check.",
      "Export saves them to a file to take to another bench computer; Import adds them there.",
      "Delete removes one rule. Nothing on the computer changes."
     ]

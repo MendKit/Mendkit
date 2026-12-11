@@ -304,7 +304,11 @@ function MkCurrent($k, $n) { $key = MkOpen $k $false; if ($null -eq $key) { retu
 function MkSave($obj) { $json = $obj | ConvertTo-Json -Depth 8 -Compress; [IO.File]::WriteAllText($env:MK_OUT, $json, (New-Object Text.UTF8Encoding($false))) }
 `;
 
-/** Reads keys and everything under them. Values whose names match skipValues, and subkeys matching skipKeys, are never read. */
+/**
+ * Reads keys and everything under them. Values whose names match skipValues, and subkeys matching skipKeys, are never
+ * read. A value of a type .NET cannot name ("Unknown": big-endian DWORDs, resource lists, programs' own type numbers)
+ * is left out: it could only be written back as REG_NONE, which is another type.
+ */
 export const REG_READ_SCRIPT =
   PS_COMMON +
   String.raw`
@@ -319,7 +323,7 @@ function MkWalk($top, $k) {
   if ($null -eq $key) { return }
   try {
     $vals = New-Object System.Collections.ArrayList
-    foreach ($n in $key.GetValueNames()) { $skip = $false; foreach ($s in $skipV) { if ($n -match $s) { $skip = $true } }; if ($skip) { continue }; $v = MkGet $key $n; [void]$vals.Add(@{ n = $n; t = $v.t; d = $v.d }) }
+    foreach ($n in $key.GetValueNames()) { $skip = $false; foreach ($s in $skipV) { if ($n -match $s) { $skip = $true } }; if ($skip) { continue }; if ($key.GetValueKind($n).ToString() -eq 'Unknown') { continue }; $v = MkGet $key $n; [void]$vals.Add(@{ n = $n; t = $v.t; d = $v.d }) }
     if ($script:count + $vals.Count -gt $max) { $script:cut = $true; return }
     $script:count += $vals.Count
     [void]$dumps.Add(@{ key = $k; values = @($vals) })

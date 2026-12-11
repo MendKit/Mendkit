@@ -98,6 +98,16 @@ things need a real computer and a person. Tick these on a bench machine before e
       arrive and restore in Migrate, Programs. The old drive's files are unchanged (compare modified dates).
 - [ ] Licences: Show Office product keys shows a key (or the last five characters) only after the click, Hide the
       keys clears it, and nothing of the key is in the log, the report or the job history.
+- [ ] Programs, signed-in programs: OBS signed in to Twitch with a WebSocket password, Kodi with a web interface
+      password and an SMB source with a user name and password, PrusaSlicer with a PrusaLink printer and API key.
+      After the move and restore, each opens with its scenes, sources and printers, and asks to sign in or for
+      the key and passwords again; none of them is in MendKit's outgoing folder on the old computer.
+- [ ] MendKit from a USB stick (portable) on two customers' computers in turn: on the second, the Undo Center
+      shows no settings or programs from the first, Top up does not list the first customer's old computer, and
+      Programs shows no program list from the first.
+- [ ] Migrate into a user folder that lives on an SD card or USB drive formatted exFAT or FAT32 (no hard links
+      there, as on small eMMC laptops): files arrive, and a file of the same name already there is kept with the
+      arriving one saved beside it.
 
 - [ ] Burn-in (Hardware Tests): on a desktop with a graphics card, run "All together" for 15 minutes with the
       write test on a second drive. The live view shows temperatures, processor speed, graphics frame time,
@@ -167,3 +177,4 @@ things need a real computer and a person. Tick these on a bench machine before e
       afterwards the running kernel and the spare are still in the start-up menu, and no other package went.
 - [ ] Learn mode with strace installed: record a program changing a setting; its ~/.config folder is listed. Without
       strace, or for a Flatpak, the changed files are listed instead.
+- [ ] Learn mode with strace: Cancel, then check `pgrep strace` finds nothing while the program keeps running.

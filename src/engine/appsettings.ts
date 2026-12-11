@@ -1,5 +1,7 @@
+import { execFileSync } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { freeTarget, hashFile } from './migrate';
 import { PathMap, rewriteText } from './pathmap';
@@ -37,6 +39,20 @@ export const KNOWN_STORES: Record<Platform, string[]> = {
   win32: ['%APPDATA%\\Microsoft\\Credentials', '%LOCALAPPDATA%\\Microsoft\\Credentials', '%APPDATA%\\Microsoft\\Protect', '%LOCALAPPDATA%\\Microsoft\\Vault', '%APPDATA%\\Microsoft\\SystemCertificates', '%LOCALAPPDATA%\\Google\\Chrome\\User Data', '%LOCALAPPDATA%\\Microsoft\\Edge\\User Data', '%APPDATA%\\Mozilla\\Firefox\\Profiles', '%USERPROFILE%\\.ssh', '%USERPROFILE%\\.git-credentials'],
   darwin: ['~/Library/Keychains', '~/Library/Cookies', '~/Library/Application Support/Google/Chrome', '~/.ssh', '~/Library/Accounts'],
   linux: ['~/.local/share/keyrings', '~/.ssh', '~/.gnupg', '~/.config/google-chrome', '~/.mozilla/firefox', '~/.password-store'],
+};
+
+/**
+ * Places that start programs by themselves (at sign-in, with every shell, through Explorer or COM) and policy
+ * keys. No rule may restore into one: a rule file shared by someone else, or a rule that arrived from another
+ * computer, must not be able to plant something that runs on the new computer. Checked for MendKit's own rules,
+ * the technician's, imported ones and those that come with a move.
+ */
+export const AUTOSTART_KEY = /\\(Classes|Policies)(\\|$)|\\Microsoft\\Windows\\CurrentVersion\\(Run|RunOnce|RunOnceEx|RunServices|RunServicesOnce|Policies|ShellServiceObjectDelayLoad|Explorer\\(StartupApproved|Shell Folders|User Shell Folders|ShellExecuteHooks|Browser Helper Objects))(\\|$)|\\Microsoft\\Windows NT\\CurrentVersion\\(Winlogon|Image File Execution Options|Windows|SilentProcessExit|AppCompatFlags)(\\|$)|\\Microsoft\\(Command Processor|Active Setup)(\\|$)/i;
+const SHELL_START = '\\.(bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin|xprofile|xinitrc|xsessionrc|pam_environment)';
+export const AUTOSTART_PATH: Record<Platform, RegExp> = {
+  win32: /\\Start Menu\\Programs\\Startup(\\|$)/i,
+  darwin: new RegExp(`^~/(Library/(LaunchAgents|LaunchDaemons|StartupItems)|${SHELL_START}|\\.config/fish)(/|$)`),
+  linux: new RegExp(`^~/(\\.config/(autostart|systemd|environment\\.d|fish)|${SHELL_START})(/|$)`),
 };
 
 /** Caches, logs and lock files: left out of every settings folder. */
@@ -161,6 +177,7 @@ export function ruleProblems(r: SettingsRule): string[] {
     else if (!/^(HKCU\\Software\\|HKLM\\SOFTWARE\\)/i.test(k)) out.push(`${at}, ${g.id}: settings keys must be under HKCU\\Software or HKLM\\SOFTWARE`);
     else if (/^(HKCU\\Software|HKLM\\SOFTWARE)(\\(WOW6432Node|Microsoft|Classes|Policies))?$/i.test(k)) out.push(`${at}, ${g.id}: "${g.key}" is too wide; name the program's own key`);
     if (k && k.split('\\').some((s) => SECRET_KEY.test(s))) out.push(`${at}, ${g.id}: "${g.key}" looks like a password or licence store`);
+    if (k && AUTOSTART_KEY.test(k)) out.push(`${at}, ${g.id}: "${g.key}" is a place that starts programs by itself or holds policies`);
     for (const s of [...(g.skipKeys ?? []), ...(g.skipValues ?? [])]) {
       try {
         new RegExp(s, 'i');
@@ -187,7 +204,10 @@ export function templateProblems(t: string, p: Platform): string[] {
   }
   const segs = t.split(/[\\/]/);
   if (segs.some((s) => s === '..' || s === '.')) out.push(`"${t}" must not contain . or ..`);
-  if (segs.length < 2 || (segs.length === 2 && segs[1] === '*')) out.push(`"${t}" is too wide; name the program's own folder`);
+  // A pattern in place of the program's own folder (%APPDATA%\*, ~/.config/*) would take every program's settings.
+  const wideAt = p === 'win32' ? 1 : segs[1] === '.local' && segs[2] === 'share' ? 3 : segs[1] === 'Library' && /^(Application Support|Preferences|Containers|Group Containers)$/.test(segs[2] ?? '') ? 3 : segs[1] === '.config' || segs[1] === 'Library' ? 2 : 1;
+  if (segs.length < 2 || (segs.length === 2 && segs[1] === '*') || (segs[wideAt] ?? '').includes('*')) out.push(`"${t}" is too wide; name the program's own folder`);
+  if (AUTOSTART_PATH[p].test(t)) out.push(`"${t}" is a place that starts programs by itself`);
   if (segs.slice(1).some((s) => SECRET_FILE.test(s) && !s.includes('*'))) out.push(`"${t}" looks like a password, key or sign-in store`);
   const low = t.toLowerCase().replace(/\//g, '\\');
   for (const store of KNOWN_STORES[p]) {
@@ -418,6 +438,18 @@ export const SANITIZERS: Record<string, (text: string) => string> = {
         return !m || !SECRET_VALUE.test(m[1]);
       })
       .join(''),
+  /**
+   * XML settings files (Kodi's guisettings.xml, advancedsettings.xml, sources.xml): the text of every element whose
+   * name, or whose id, name or key attribute, looks like a password or token is emptied (<pass>x</pass>,
+   * <setting id="services.webserverpassword">x</setting>), such attributes are emptied (password="x"), and a
+   * user name and password written into an address (smb://ann:secret@nas/Movies) are taken out of it.
+   */
+  'xml-secrets': (t) =>
+    t
+      .replace(/(<([A-Za-z_][\w:.-]*)\b[^>]*?\b(?:id|name|key)\s*=\s*"([^"]*)"[^>]*>)([^<]*)(<\/\2>)/g, (m, open: string, _tag: string, attr: string, _v: string, close: string) => (SECRET_VALUE.test(attr) ? `${open}${close}` : m))
+      .replace(/(<([A-Za-z_][\w:.-]*)\b[^>]*>)([^<]*)(<\/\2>)/g, (m, open: string, tag: string, _v: string, close: string) => (SECRET_VALUE.test(tag) ? `${open}${close}` : m))
+      .replace(/(\s([A-Za-z_][\w:.-]*)\s*=\s*)"([^"]*)"/g, (m, pre: string, name: string) => (SECRET_VALUE.test(name) ? `${pre}""` : m))
+      .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@<>"']*:[^\s/@<>"']*@/gi, '$1'),
   /** JSON files: every property whose name looks like a password, token or licence code is removed. */
   'json-secrets': (t) => {
     const clean = (v: unknown): unknown => {
@@ -596,6 +628,8 @@ export interface ChangeRecord {
   publisher?: string;
   /** Customer files copied in without replacing anything. Listed, never removed by an undo. */
   dataAdded?: string[];
+  /** The computer and account it was made on (thisComputer): never acted on anywhere else. */
+  computer?: string;
   status: 'in-progress' | 'done';
 }
 
@@ -618,8 +652,33 @@ export function writeJournal(file: string, list: ChangeRecord[]): void {
   fs.renameSync(tmp, file);
 }
 
-/** Adds or replaces one record. */
+let computerId: string | null = null;
+
+/**
+ * This computer and account, for undo records. MendKit run from a USB stick (portable mode) keeps its data folder,
+ * and so its undo records, on the stick: a record made on one customer's computer must never be acted on on the
+ * next one (a program of the same version installed there would match a copy's files and keys). The system's own
+ * id for the computer (Windows MachineGuid, the Mac's hardware UUID, Linux's machine-id), which does not change
+ * when the computer is renamed or a Mac joins another network, and the home folder; the host name only when the
+ * id cannot be read.
+ */
+export function thisComputer(): string {
+  if (computerId) return computerId;
+  let id = '';
+  try {
+    if (process.platform === 'linux') id = fs.readFileSync('/etc/machine-id', 'utf8').trim();
+    else if (process.platform === 'win32') id = /MachineGuid\s+REG_SZ\s+(\S+)/i.exec(execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'), ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'], { encoding: 'utf8', windowsHide: true, timeout: 15000 }))?.[1] ?? '';
+    else if (process.platform === 'darwin') id = /"IOPlatformUUID" = "([^"]+)"/.exec(execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { encoding: 'utf8', timeout: 15000 }))?.[1] ?? '';
+  } catch {
+    /* not readable: the host name instead */
+  }
+  computerId = `${id || os.hostname()}|${os.homedir()}`.toLowerCase();
+  return computerId;
+}
+
+/** Adds or replaces one record, marked with the computer it was made on. */
 export function saveRecord(file: string, rec: ChangeRecord): void {
+  rec.computer ??= thisComputer();
   writeJournal(file, [...readJournal(file).filter((r) => r.id !== rec.id), rec]);
 }
 
@@ -631,6 +690,7 @@ export function saveRecord(file: string, rec: ChangeRecord): void {
  */
 export function recordProblems(rec: ChangeRecord, undoDir: string, e: PathEnv, allowPath: (p: string) => boolean = (p) => targetAllowed(p, e), allowDir: (p: string) => boolean = allowPath): string[] {
   const out: string[] = [];
+  if (rec.computer && rec.computer !== thisComputer()) out.push('it was made on another computer (MendKit run from a USB stick keeps its records with it), so it is not used here');
   const P = e.platform === 'win32' ? path.win32 : path.posix;
   const inUndo = (p: string) => P.resolve(p).toLowerCase().startsWith(P.resolve(undoDir).toLowerCase() + P.sep);
   for (const f of rec.files ?? []) {

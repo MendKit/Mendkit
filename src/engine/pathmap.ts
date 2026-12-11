@@ -122,7 +122,10 @@ export function rewriteText(text: string, m: PathMap): { text: string; count: nu
   // Longest pattern first within the alternation, so the escaped form wins over the plain one at the same place.
   const order = alts.map((a, i) => ({ ...a, i })).sort((a, b) => b.re.length - a.re.length);
   const end = m.from === m.to ? '' : `([^"'<>|*?;,=\\r\\n]*)`;
-  const re = new RegExp(`(${order.map((a) => `(${a.re})`).join('|')})(?=[\\\\/"'<>|*?;,=\\s)\\]}]|$)${end}`, win ? 'gi' : 'g');
+  // Only a path that starts here: never the end of a longer one (/backup/home/ann is not Ann's folder), as in
+  // rewritePaths (accounts.ts).
+  const before = win ? '(?<![A-Za-z0-9_.])' : '(?<=^|[\\s"\'=,;(\\[{<>|]|file://)';
+  const re = new RegExp(`${before}(${order.map((a) => `(${a.re})`).join('|')})(?=[\\\\/"'<>|*?;,=\\s)\\]}]|$)${end}`, win ? 'gi' : 'gm');
   let count = 0;
   const out = text.replace(re, (...args: string[]) => {
     const groups = args.slice(2, 2 + order.length);

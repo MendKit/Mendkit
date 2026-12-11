@@ -33,6 +33,8 @@ export interface ItemSpec {
   only?: string[];
   /** If set, only files whose names end with one of these (".pst", ".oft") are moved, anywhere under the root. */
   ext?: string[];
+  /** Names (files or folders, anywhere under the root) that never travel, checked as the files are sent: saved passwords and sign-in stores. */
+  skip?: RegExp;
 }
 
 export interface ScannedItem {
@@ -72,10 +74,12 @@ export interface TopUpSummary {
   added: string[];
   /** Changed on the old computer and untouched here since the main move: the copy here was brought up to date. */
   updated: string[];
-  /** Changed on the old computer AND changed or removed here: the new version was saved beside it ("(migrated)"). */
+  /** Changed on the old computer AND changed here: the new version was saved beside it ("(migrated)"). */
   keptBoth: string[];
   /** Not changed on the old computer since the main move (also when removed here since: it is not brought back). */
   unchanged: number;
+  /** Changed on the old computer, but MendKit's copy was deleted here since the main move: not brought back. */
+  deletedHere?: string[];
 }
 
 /** What a MendKit 0.21 or later tells the other side about the computer and account it runs on. */
@@ -313,7 +317,7 @@ export async function* walk(spec: ItemSpec): AsyncGenerator<{ abs: string; rel: 
       continue;
     }
     for (const e of entries) {
-      if (exclude.has(e.name.toLowerCase())) continue;
+      if (exclude.has(e.name.toLowerCase()) || spec.skip?.test(e.name)) continue;
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
       if (e.isDirectory()) stack.push(rel);
       else if (e.isFile() && (!ext || ext.some((x) => e.name.toLowerCase().endsWith(x)))) yield { abs: path.join(spec.root, rel), rel }; // links and special files are skipped
@@ -444,8 +448,11 @@ export function hashFile(file: string): Promise<string> {
   });
 }
 
-/** How a target is remembered while it is being written: Windows and Mac names ignore letter case, Linux names do not. */
-export const reserveKey = (p: string, platform: NodeJS.Platform = process.platform): string => (platform === 'linux' ? p : p.toLowerCase());
+/**
+ * How a target is remembered while it is being written: Windows and Mac names ignore letter case, Linux names do
+ * not; a Mac also takes "é" written as one character or as "e" and an accent as the same name.
+ */
+export const reserveKey = (p: string, platform: NodeJS.Platform = process.platform): string => (platform === 'linux' ? p : platform === 'darwin' ? p.normalize('NFC').toLowerCase() : p.toLowerCase());
 
 /**
  * Where an arriving file goes without ever replacing a different file: its own name if that is free or already
@@ -507,9 +514,25 @@ export async function sameContent(files: string[], sha256: string): Promise<bool
 /**
  * Puts a finished temporary copy in its place without replacing anything: if something appeared at `target`
  * while the copy was being made, the next free "(suffix N)" name is used instead. Returns where it went.
+ *
+ * The file is put in place with a hard link, which the system refuses when the name is taken, so a file that
+ * appears between the check and the move is never replaced; the temporary name is then removed. Where a drive
+ * cannot make links (FAT, exFAT, some network shares) it looks first and then moves, as before.
  */
 export async function settle(part: string, target: string, suffix: string, size: number, reserved?: Set<string>): Promise<string> {
   let to = target;
+  for (let i = 0; i < 100; i++) {
+    try {
+      await fs.promises.link(part, to);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') break; // no links on this drive: look, then move
+      to = (await freeTarget(target, size, suffix, undefined, reserved)).target;
+      continue;
+    }
+    await fs.promises.unlink(part).catch(() => undefined);
+    return to;
+  }
+  to = target;
   try {
     await fs.promises.lstat(to);
     to = (await freeTarget(target, size, suffix, undefined, reserved)).target;
@@ -648,6 +671,9 @@ export function discover(onPeer: (peer: FoundPeer) => void): () => void {
 }
 
 // ---------- destination ----------
+
+/** Why a file whose length differs from the announced one is not kept (grouped with "changed while copied"). */
+const LENGTH_CHANGED = 'The file changed while it was being copied: its length did not match';
 
 export interface DestinationHandle {
   code: string;
@@ -818,7 +844,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     const roots = opts.rootsFor ? opts.rootsFor(peer) : opts.roots;
     const summary: MigrateSummary = { role: 'destination', peer: peer.name, copied: 0, copiedBytes: 0, skipped: 0, failed: [], seconds: 0, appsListed: 0, cancelled: false, ...(features.includes('info') ? { from: peer } : {}) };
     const topUp = opts.topUpFor ? opts.topUpFor(peer) : null;
-    if (topUp) summary.topUp = { added: [], updated: [], keptBoth: [], unchanged: 0 };
+    if (topUp) summary.topUp = { added: [], updated: [], keptBoth: [], unchanged: 0, deletedHere: [] };
     const s: Session = { token: crypto.randomBytes(16).toString('hex'), peer, peerHashes, roots, topUp, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
     session = s;
     await ch.sendJson({ t: 'welcome', name: opts.name, roots: Object.keys(roots), features: FEATURES, ...(parallel ? { session: s.token, workers: maxWorkers } : {}), ...(features.includes('info') ? opts.info ?? {} : {}) });
@@ -873,7 +899,8 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     const size = Number(msg.size) || 0;
     const mtime = Number(msg.mtime) || Date.now();
     const rel = String(msg.rel);
-    const root = s.roots[item];
+    // Only the folders named for this sender: never a name every object has ("__proto__", "constructor").
+    const root = Object.prototype.hasOwnProperty.call(s.roots, item) && typeof s.roots[item] === 'string' ? s.roots[item] : undefined;
     const skip = async (why: string) => {
       summary.failed.push({ file: label, reason: why });
       await ch.sendJson({ t: 'file-reply', action: 'skip' });
@@ -917,12 +944,21 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
         return void (await ch.sendJson({ t: 'file-reply', action: 'skip' }));
       }
       // Changed on the old computer. If MendKit's copy here is exactly as it left it, that copy is brought up to date;
-      // if the customer changed or removed it here, the new version goes beside it.
+      // if the customer changed it here, the new version goes beside it; if the customer deleted it here, it is not
+      // brought back (not even in its newer version).
       let mine = false;
+      let deleted = false;
       try {
         mine = (await fs.promises.stat(before.target)).isFile() && (await ch.busyWhile(hashFile(before.target), s.peerHashes)) === before.sha256;
-      } catch {
+      } catch (err) {
         mine = false;
+        deleted = (err as NodeJS.ErrnoException).code === 'ENOENT';
+      }
+      if (deleted) {
+        summary.skipped++;
+        (summary.topUp!.deletedHere ??= []).push(label);
+        done('skip', size);
+        return void (await ch.sendJson({ t: 'file-reply', action: 'skip' }));
       }
       if (mine && !s.reserved.has(reserveKey(before.target))) replace = before;
     }
@@ -952,10 +988,21 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
       const hash = crypto.createHash('sha256');
       let fh: fs.promises.FileHandle | null = null;
       let error: string | null = null;
-      let part = `${target}.mendkit-part`;
+      // The temporary file this transfer made, and only that one: '' until it exists, so a name that was taken
+      // (a file of the customer's, or another file in flight) is never written over or removed.
+      let part = '';
       const openPart = async (t: string) => {
         await fs.promises.mkdir(path.dirname(t), { recursive: true });
-        return fs.promises.open(`${t}.mendkit-part`, 'w');
+        for (let n = 1; ; n++) {
+          const p = n === 1 ? `${t}.mendkit-part` : `${t}.${n}.mendkit-part`;
+          try {
+            const h = await fs.promises.open(p, 'wx');
+            part = p;
+            return h;
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 50) throw err;
+          }
+        }
       };
       try {
         try {
@@ -970,12 +1017,14 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
           s.reserved.add(reserveKey(target));
           renamed = true;
           place.same = alt.same;
-          part = `${target}.mendkit-part`;
           fh = await openPart(target);
         }
       } catch (err) {
         error = reason(err);
       }
+      // The length announced for the file: a file that arrives longer or shorter changed while it was read (or the
+      // sender is not behaving), so it is not kept; nothing past the announced length is ever written.
+      let received = 0;
       for (;;) {
         let f: { type: number; payload: Buffer };
         try {
@@ -983,12 +1032,20 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
         } catch (err) {
           // The connection dropped part-way through this file: do not leave the unfinished piece behind.
           await fh?.close().catch(() => undefined);
-          await fs.promises.unlink(part).catch(() => undefined);
+          if (part) await fs.promises.unlink(part).catch(() => undefined);
           throw err;
         }
         if (f.type === T_CHUNK) {
           s.bytesDone += f.payload.length;
+          received += f.payload.length;
           progress(s, label);
+          if (received > size && !error) error = LENGTH_CHANGED;
+          // A sender that never stops: end the transfer rather than read without end.
+          if (received > size * 2 + 64 * 1024 * 1024) {
+            await fh?.close().catch(() => undefined);
+            if (part) await fs.promises.unlink(part).catch(() => undefined);
+            throw new Error('The old computer sent far more than it said it would. The transfer was stopped.');
+          }
           if (fh && !error) {
             try {
               hash.update(f.payload);
@@ -1004,7 +1061,8 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
         await fh?.close();
         const got = hash.digest('hex');
         let how: ArrivedFile['how'] = 'new';
-        if (!error && end.aborted) error = 'The old computer could not finish reading this file';
+        if (!error && end.aborted) error = end.changed ? 'The old computer could not finish reading this file (it changed while it was being copied)' : 'The old computer could not finish reading this file';
+        if (!error && received !== size) error = LENGTH_CHANGED;
         if (!error && got !== end.sha256) error = 'The copy did not match the original';
         if (!error) {
           try {
@@ -1038,7 +1096,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
         }
         s.filesDone++;
         if (error) {
-          fs.promises.unlink(part).catch(() => undefined);
+          if (part) await fs.promises.unlink(part).catch(() => undefined);
           summary.failed.push({ file: label, reason: error });
         } else if (how === 'same') {
           summary.skipped++;
@@ -1147,6 +1205,8 @@ export interface SourceOptions {
   probeBytes?: number;
   /** How often an idle first connection says the transfer is still going (default 20 seconds). */
   keepAliveMs?: number;
+  /** How long the new computer may take to answer the first message (default 30 seconds). */
+  welcomeMs?: number;
 }
 
 function connect(host: string, port: number): Promise<net.Socket> {
@@ -1193,10 +1253,19 @@ export function runSource(opts: SourceOptions): SourceHandle {
       await ch.handshake('source', opts.code);
       await ch.sendJson({ t: 'hello', name: opts.name, features: FEATURES, ...(opts.info ?? {}) });
       let welcome: any;
+      // The real new computer answers at once. One that keeps the connection open without answering may be
+      // something else on the network trying codes against this hello: give up after a short wait.
+      let late = false;
+      const deadline = setTimeout(() => {
+        late = true;
+        ch.close();
+      }, opts.welcomeMs ?? 30000);
       try {
         welcome = await ch.recvJson('welcome');
       } catch {
-        throw new Error('The code did not match. Check the six digits shown on the new computer.');
+        throw new Error(late ? 'The other computer did not answer. Check that it is the one showing this code, on the Receive screen, and try again.' : 'The code did not match. Check the six digits shown on the new computer.');
+      } finally {
+        clearTimeout(deadline);
       }
       const peer = String(welcome.name).slice(0, 64);
       const theirs: string[] = Array.isArray(welcome.features) ? welcome.features.map(String) : [];
@@ -1305,6 +1374,7 @@ export function runSource(opts: SourceOptions): SourceHandle {
           const hash = crypto.createHash('sha256');
           const buf = Buffer.allocUnsafe(CHUNK);
           let aborted = false;
+          let sent = 0;
           for (;;) {
             let n: number;
             try {
@@ -1317,6 +1387,7 @@ export function runSource(opts: SourceOptions): SourceHandle {
             const chunk = buf.subarray(0, n);
             hash.update(chunk);
             await lane.send(T_CHUNK, chunk);
+            sent += n;
             bytesDone += n;
             progress(label);
             if (cancelled || failure) {
@@ -1324,7 +1395,15 @@ export function runSource(opts: SourceOptions): SourceHandle {
               break;
             }
           }
-          await lane.sendJson({ t: 'file-end', sha256: hash.digest('hex'), aborted });
+          // A file written to while it was read (a program saving it, a growing log) may be half old and half new:
+          // it is not sent as finished, and a later run picks it up.
+          let changed = false;
+          if (!aborted) {
+            const after = await fh.stat().catch(() => null);
+            changed = !after || after.size !== st.size || after.mtimeMs !== st.mtimeMs || sent !== st.size;
+            aborted = changed;
+          }
+          await lane.sendJson({ t: 'file-end', sha256: hash.digest('hex'), aborted, ...(changed ? { changed: true } : {}) });
           const ack = await lane.recvJson('file-ack');
           filesDone++;
           if (ack.ok && ack.already) summary.skipped++;

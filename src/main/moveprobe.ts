@@ -168,10 +168,19 @@ export async function macWifiDevice(): Promise<string | null> {
 }
 
 /** CUPS printers (Mac and Linux). */
+/**
+ * CUPS answers in the computer's language (French writes "nom : uri", German has its own word for the default);
+ * the parsers read the English wording ("device for X: uri"), in UTF-8 so printer names with accents survive.
+ */
+const C_LOCALE = () => {
+  const l = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8';
+  return { ...process.env, LC_ALL: l, LANG: l, LANGUAGE: '' };
+};
+
 async function cupsPrinters() {
-  const v = await run('lpstat', ['-v']);
+  const v = await run('lpstat', ['-v'], { env: C_LOCALE() });
   if (v.code !== 0 && !v.out) return [];
-  const d = await run('lpstat', ['-d']);
+  const d = await run('lpstat', ['-d'], { env: C_LOCALE() });
   const names = v.out.split('\n').map((l) => /^\S+\s+\S+\s+(\S+?):/.exec(l.trim())?.[1]).filter((x): x is string => !!x);
   const opts: Record<string, string> = {};
   for (const n of names) opts[n] = (await run('lpoptions', ['-p', n])).out;
@@ -354,7 +363,7 @@ export async function probeHere(): Promise<HereNow & { wallpaper?: string; class
     const local = process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
     return { platform, wifi, printers: list(r.printers).map(String), printerDrivers: list(r.drivers).map(String), arch: String(r.arch ?? '').toLowerCase().replace('amd64', 'x64'), letters, fonts: [...list(r.fonts).map(String), ...dirFiles(path.join(local, 'Microsoft', 'Windows', 'Fonts'))], certs: list(r.certs).map(String), wallpaper: String(r.wallpaper ?? ''), classic: !!r.classic, newOutlook: !!r.newOutlook };
   }
-  const printers = (await run('lpstat', ['-p'])).out.split('\n').map((l) => /^\S+\s+(\S+)/.exec(l)?.[1]).filter((x): x is string => !!x);
+  const printers = (await run('lpstat', ['-p'], { env: C_LOCALE() })).out.split('\n').map((l) => /^\S+\s+(\S+)/.exec(l)?.[1]).filter((x): x is string => !!x);
   if (platform === 'darwin') {
     const apps = ['/Applications', path.join(home, 'Applications')].flatMap((d) => {
       try {
