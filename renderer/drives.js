@@ -490,7 +490,7 @@ async function showWinUsb() {
   };
   pw.disabled = true;
   f.holder.append(el('label', { className: 'check' }, local, ' A local account: '), name, el('label', { className: 'check' }, ask, ' the customer chooses the password at the first sign-in'), pw, el('br'), el('label', { className: 'check' }, msa, ' The customer signs in with a Microsoft account during setup (needs internet)'));
-  if (pw) f.holder.append(el('p', { className: 'lead note', textContent: 'A password typed here is stored in the answer file on the stick in Windows\' own encoding, which hides it from a glance only; anyone with the stick can decode it. MendKit never logs it. Wipe or remove the answer file after the install.' }));
+  f.holder.append(el('p', { className: 'lead note', textContent: 'A password typed here is stored in the answer file on the stick in Windows\' own encoding, which hides it from a glance only; anyone with the stick can decode it. MendKit never logs it. Wipe or remove the answer file after the install.' }));
   const region = el('select', { className: 'text' }, ...r.regions.map(([l, n]) => el('option', { value: l, textContent: n, selected: l === 'en-US' })));
   const kb = el('select', { className: 'text' }, ...r.keyboards.map(([k, n]) => el('option', { value: k, textContent: n })));
   region.onchange = () => {

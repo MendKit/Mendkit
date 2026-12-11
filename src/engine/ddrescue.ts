@@ -177,7 +177,8 @@ export function ddrescueStep(platform: string, ddrescue: string, job: ImagingJob
   const out = `${job.map}.screen.txt`;
   const chownMine = owner ? `chown ${owner.uid}:${owner.gid} ${[job.map, out, ...(job.toDrive ? [] : [job.dest])].map(shq).join(' ')} 2>/dev/null` : ':';
   const script = [
-    `mkdir -p ${shq(path.posix.dirname(job.map))} || exit 1`,
+    // A folder made here (as root) is handed to the person, so they can move or delete the image later.
+    `[ -d ${shq(path.posix.dirname(job.map))} ] || { mkdir -p ${shq(path.posix.dirname(job.map))} ${owner ? `&& chown ${owner.uid}:${owner.gid} ${shq(path.posix.dirname(job.map))} ` : ''}; } || exit 1`,
     `${[ddrescue, ...args].map(shq).join(' ')} >${shq(out)} 2>&1 &`,
     'p=$!',
     `stop() { kill -TERM $p 2>/dev/null; wait $p; ${chownMine}; echo "Stopped. The map is saved; running the same pass again carries on from here."; exit 130; }`,

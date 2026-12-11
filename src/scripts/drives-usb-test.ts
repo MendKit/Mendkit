@@ -297,6 +297,18 @@ function testInstallUsb(tmp: string): void {
   must(shOk(ln).status === 0, `Linux write script is not valid sh: ${shOk(ln).stderr}`);
   must(ln.indexOf('/sys/block/sdc/size') < ln.indexOf('wipefs') && ln.indexOf('lang.ini') < ln.indexOf('wipefs') && /4294967295/.test(ln) && /wimlib-imagex' split/.test(ln) && /mkfs\.vfat -F 32/.test(ln) && /'\/dev\/sdc1'/.test(ln), 'the Linux script must check the stick and the ISO before erasing, and split with wimlib');
   must(/case "\$m" in \/\|\/boot/.test(ln), 'the Linux script must refuse a drive holding the running system');
+  // Behaviour of the copy part with this system's sh: folders and files copied, install.wim left for the split.
+  const sim = path.join(tmp, 'copysim');
+  fs.mkdirSync(path.join(sim, 'iso', 'sources', 'sub dir'), { recursive: true });
+  fs.mkdirSync(path.join(sim, 'usb'), { recursive: true });
+  fs.mkdirSync(path.join(sim, 'staging'), { recursive: true });
+  fs.writeFileSync(path.join(sim, 'iso', 'setup.exe'), 'x');
+  fs.writeFileSync(path.join(sim, 'iso', 'sources', 'install.wim'), 'big');
+  fs.writeFileSync(path.join(sim, 'iso', 'sources', 'sub dir', 'a b.txt'), 'y');
+  fs.writeFileSync(path.join(sim, 'staging', 'autounattend.xml'), '<x/>');
+  const copyPart = ln.slice(ln.indexOf('echo "STEP 4'), ln.indexOf('if [ "$split" = 1 ]; then\n  echo "STEP 5'));
+  const r = spawnSync('sh', ['-c', `fail() { echo "$1"; exit 1; }\nmi='${sim}/iso'; mu='${sim}/usb'; split=1\n${copyPart}`], { encoding: 'utf8' });
+  must(r.status === 0 && fs.existsSync(path.join(sim, 'usb', 'setup.exe')) && fs.existsSync(path.join(sim, 'usb', 'sources', 'sub dir', 'a b.txt')) && !fs.existsSync(path.join(sim, 'usb', 'sources', 'install.wim')), `the Linux copy part does not copy as it should: ${r.stdout}${r.stderr}`);
   throws(() => linuxWriteScript({ ...w, disk: '/dev/sdc; rm -rf /' }), /Bad device/, 'a bad device name');
   must(/\/dev\/nvme0n1p1/.test(linuxWriteScript({ ...w, disk: '/dev/nvme0n1', staging: '/s' })), 'partition naming for nvme and loop devices');
   const mac = macWriteScript({ ...w, disk: 'disk4', iso: '/Users/tech/Downloads/Win11.iso', staging: '/tmp/s' }, '/opt/homebrew/bin/wimlib-imagex');

@@ -142,6 +142,7 @@ export async function drivesReal(root: string, o: Opts): Promise<void> {
         else {
           const img2 = path.join(tmp, 'dev', 'drive.img');
           const map2 = path.join(tmp, 'dev', 'drive.ddrescue-map');
+          fs.mkdirSync(path.dirname(map2), { recursive: true });
           for (const pass of [1, 1, 2] as const) {
             const st = ddrescueStep(plat, dd, { source: dev, dest: img2, map: map2, pass, toDrive: false }, 'stand-in drive', owner);
             const s = await engine.runSteps('ddrescue-dev', `ddrescue ${dev}`, 'command', [st], opts);
@@ -233,7 +234,13 @@ export async function drivesReal(root: string, o: Opts): Promise<void> {
         /* keep cleaning */
       }
     }
-    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      // Files a root step left in this run's own scratch folder.
+      if (plat !== 'win32' && !isRoot && sudo) sh('sudo', ['-n', 'rm', '-rf', '--', tmp]);
+      if (fs.existsSync(tmp)) fail(`the scratch folder ${tmp} could not be removed`);
+    }
   }
 }
 

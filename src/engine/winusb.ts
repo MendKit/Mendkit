@@ -277,8 +277,8 @@ function posixCopy(w: StickWrite, stat: string, wimlib: string): string {
   return `echo "STEP 4: copying the Windows files"
 ex=__none__
 [ "$split" = 1 ] && ex=./sources/install.wim
-(cd "$mi" && find . -type d -exec mkdir -p "$mu/{}" \; ) || fail 'Folders could not be made on the stick.'
-(cd "$mi" && find . -type f ! -path "$ex" -exec cp {} "$mu/{}" \; ) || fail 'Copying the Windows files failed.'
+(cd "$mi" && find . -type d | while IFS= read -r d; do mkdir -p "$mu/$d" || exit 1; done) || fail 'Folders could not be made on the stick.'
+(cd "$mi" && find . -type f ! -path "$ex" | while IFS= read -r f; do cp "$f" "$mu/$f" || exit 1; done) || fail 'Copying the Windows files failed.'
 if [ "$split" = 1 ]; then
   echo "STEP 5: splitting install.wim into pieces FAT32 can hold"
   ${shq(wimlib)} split "$mi/sources/install.wim" "$mu/sources/install.swm" ${w.splitMb ?? SPLIT_MB} >/dev/null || fail 'wimlib could not split install.wim.'
