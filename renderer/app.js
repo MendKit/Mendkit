@@ -3576,6 +3576,7 @@ function renderMigrate(view) {
     await api.migStop();
     mig.role = null;
     mig.recv = null;
+    mig.recvOpts = {};
     mig.peers.clear();
     setProgress(null);
     // The bottom panel no longer says it is waiting for, or sending to, the other computer.
