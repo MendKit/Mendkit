@@ -4,8 +4,8 @@ import { ChildProcess, execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { currentPlatform, loadCatalog, onPath, withToolPaths } from '../engine/catalog';
-import { directToolDirs, Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
-import { EngineEvent, Level, RunSummary, StepResult, ToolDef } from '../engine/types';
+import { ActionStep, directToolDirs, Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
+import { CommandDef, EngineEvent, Level, RunSummary, StepResult, ToolDef } from '../engine/types';
 import { publisherDownload, publisherInstall } from '../engine/publisher';
 import { AppUpdate, parseWingetUpgrade, parseBrewOutdated, appUpdateCommands, updateCategoriesFor, updateSteps, MAC_ASKPASS_SCRIPT } from '../engine/appupdates';
 import { AppList, installPlan, loadApps, missingPackages, normalizeAppList, registerMozillaProfiles } from '../engine/apps';
@@ -39,6 +39,7 @@ import { registerUpdater } from './updater';
 import { offlineInstallSteps, quickOnline, readCache, registerOffline } from './offline';
 import { applyPortableMode, jobScheduled, jobsSupported, registerBatch5, scheduleJob, Job } from './batch5';
 import { adoptInstalls, browserSpots, CHROMIUM_FILES } from '../engine/browserdata';
+import { desktopFolders, moveNewShortcuts, shortcutsNow } from '../engine/shortcuts';
 import { addressesForDisplay, DestinationHandle, discover, failureAdvice, ItemSpec, KEEP_PAIRING_MS, KeptPairing, KeptPairings, localAddresses, MigrateEvent, MigrateSummary, runSource, scanItems, ScannedItem, SourceHandle, startDestination } from '../engine/migrate';
 import { getSpecs, getDrives, getSystemInfo, getTemps, isElevated } from './system';
 import { MoveCore, registerMoveCore } from './movecore';
@@ -1152,16 +1153,41 @@ function registerIpc(): void {
     } else appUpdateList = [];
     return appUpdateList;
   });
-  ipcMain.handle('app-updates-selected', (_e, ids: string[], overrideGates?: boolean) => {
+  ipcMain.handle('app-updates-selected', (_e, ids: string[], overrideGates?: boolean, o?: { removeShortcuts?: boolean }) => {
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const chosen = appUpdateList.filter((u) => want.has(u.id));
     if (!chosen.length) throw new Error('Choose at least one app to update');
     const title = `Update ${chosen.length} app${chosen.length === 1 ? '' : 's'}`;
+    const steps: (CommandDef | ActionStep)[] = appUpdateCommands(catalog.platform, chosen);
+    // Windows: the desktop shortcuts the updates add back (Zoom, Adobe Reader, VLC...) are moved into a folder
+    // afterwards, when ticked. Only ones that were not on the desktop before the updates; nothing is deleted.
+    if (catalog.platform === 'win32' && o?.removeShortcuts === true) {
+      const folders = desktopFolders(app.getPath('desktop'), process.env.PUBLIC);
+      const before = shortcutsNow(folders);
+      const keep = path.join(process.env.LOCALAPPDATA ?? app.getPath('appData'), 'MendKit Removed Shortcuts', new Date().toISOString().replace(/[:.]/g, '-'));
+      steps.push({
+        id: 'app-updates-shortcuts',
+        name: 'Remove the desktop shortcuts the updates added',
+        admin: false,
+        ok: 'Done.',
+        problem: 'Some could not be moved.',
+        action: async (write) => {
+          const r = moveNewShortcuts(folders, before, keep);
+          for (const m of r.moved) write(`Moved ${m.from} to ${m.to}\n`);
+          for (const f of r.failed) write(`Left ${f.file}: ${f.reason}\n`);
+          const names = (l: string[]) => l.map((f) => path.basename(f).replace(/\.(lnk|url)$/i, '')).join(', ');
+          if (!r.moved.length && !r.failed.length) return { ok: true, note: 'The updates added no desktop shortcuts.' };
+          const moved = r.moved.length ? `Moved ${r.moved.length} new desktop shortcut${r.moved.length === 1 ? '' : 's'} (${names(r.moved.map((m) => m.from))}) to ${keep}. Drag one back to the desktop to keep it.` : '';
+          const left = r.failed.length ? ` Left on the desktop: ${names(r.failed.map((f) => f.file))} (${r.failed[0].reason}${r.failed[0].reason === 'needs administrator rights' ? ': run MendKit as administrator, or delete them by hand' : ''}).` : '';
+          return { ok: !r.failed.length, note: `${moved}${left}`.trim() };
+        },
+      });
+    }
     // Windows: a restore point first whenever MendKit can save one (it needs administrator rights). If it cannot
     // be saved, no app is updated, unless the technician ticked "Go ahead even if a restore point cannot be saved".
     if (catalog.platform === 'win32' && isElevated() && catalog.commands.has(SAFETY_NET.win32))
-      return engine.runStepsGuarded(SAFETY_NET.win32, 'app-updates-selected', title, appUpdateCommands(catalog.platform, chosen), { elevated: true, overrideGates: settings.mode === 'technician' && overrideGates === true }, 'A restore point could not be saved, so no app was updated. This often happens while a Windows update is waiting for a restart: restart the computer and try again.');
-    return engine.runSteps('app-updates-selected', title, 'command', appUpdateCommands(catalog.platform, chosen), { elevated: isElevated() });
+      return engine.runStepsGuarded(SAFETY_NET.win32, 'app-updates-selected', title, steps, { elevated: true, overrideGates: settings.mode === 'technician' && overrideGates === true }, 'A restore point could not be saved, so no app was updated. This often happens while a Windows update is waiting for a restart: restart the computer and try again.');
+    return engine.runSteps('app-updates-selected', title, 'command', steps, { elevated: isElevated() });
   });
   ipcMain.handle('run-update', (_e, catId: string, action: string, confirmed?: boolean) => {
     const cat = updateCategories.find((c) => c.id === String(catId));

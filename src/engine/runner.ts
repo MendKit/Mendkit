@@ -135,9 +135,9 @@ export class Engine extends EventEmitter {
    * Like runSteps, with the restore point or snapshot first: if it cannot be saved, none of the steps run
    * (unless the technician chose to carry on without one). `netProblem` says what that means here.
    */
-  runStepsGuarded(netId: string, id: string, title: string, steps: CommandDef[], opts: RunOptions, netProblem?: string): Promise<RunSummary> {
+  runStepsGuarded(netId: string, id: string, title: string, steps: (CommandDef | ActionStep)[], opts: RunOptions, netProblem?: string): Promise<RunSummary> {
     const net = this.catalog.commands.get(netId);
-    const items: Item[] = steps.map((def) => ({ def, step: { command: def.id, onFail: 'continue' as const } }));
+    const items: Item[] = steps.map((s) => this.item(s));
     if (net) items.unshift({ def: netProblem ? { ...net, friendly: { title: net.name, ok: 'Completed.', ...net.friendly, problem: netProblem } } : net, step: { command: net.id, gate: true, overridable: true } });
     return this.run(id, title, 'command', items, opts);
   }
@@ -171,12 +171,14 @@ export class Engine extends EventEmitter {
 
   /** Runs a mixed list of command definitions and built-in steps as one job, carrying on past any that fail. */
   runSteps(id: string, title: string, kind: RunKind, steps: (CommandDef | ActionStep)[], opts: RunOptions): Promise<RunSummary> {
-    const items: Item[] = steps.map((s) =>
-      'action' in s
-        ? { def: { id: s.id, name: s.name, description: '', exec: '', args: [], admin: s.admin, friendly: { title: s.name, ok: s.ok, problem: s.problem, notes: s.notes } }, step: { command: s.id, onFail: 'continue' as const }, action: s.action }
-        : { def: s, step: { command: s.id, onFail: 'continue' as const } },
-    );
-    return this.run(id, title, kind, items, opts);
+    return this.run(id, title, kind, steps.map((s) => this.item(s)), opts);
+  }
+
+  /** A command or a built-in step as one item of a run, carrying on past it if it fails. */
+  private item(s: CommandDef | ActionStep): Item {
+    return 'action' in s
+      ? { def: { id: s.id, name: s.name, description: '', exec: '', args: [], admin: s.admin, friendly: { title: s.name, ok: s.ok, problem: s.problem, notes: s.notes } }, step: { command: s.id, onFail: 'continue' as const }, action: s.action }
+      : { def: s, step: { command: s.id, onFail: 'continue' as const } };
   }
 
   /** Installs several catalog tools in one run, carrying on past any that fail. */

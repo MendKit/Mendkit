@@ -1548,6 +1548,10 @@
       "t": "To update every app without choosing, click Update everything instead.",
       "see": "A question listing every app that will be updated, with Yes, update them and Cancel.",
       "tip": "MendKit never uninstalls an app. On Windows, run as administrator so a restore point is saved first; an app that its own update removed is installed again straight away."
+     },
+     {
+      "t": "Windows: fewer questions and no new icons.",
+      "tip": "Run MendKit as administrator (Restart as administrator on the Updates screen): one question for the whole batch instead of one per app. Or turn on Tweaks, Security, \"Turn off the permission prompts (UAC) while you work\" during the repair; the hand-back checks remind you to turn it back on. \"Remove the desktop shortcuts the updates add\" (ticked) moves the icons installers put back on the desktop into a MendKit Removed Shortcuts folder: drag one back to keep it."
      }
     ],
     "kind": "steps"

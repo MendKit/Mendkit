@@ -55,7 +55,7 @@ type Add = (c: Check) => void;
 
 /** Security settings as they are now, judged against check-in where that is known. */
 function securityChecks(platform: string, before: MachineSnapshot | null, after: MachineSnapshot, add: Add): void {
-  const keys: SecurityKey[] = platform === 'win32' ? ['antivirus', 'firewall', 'activated', 'encryption', 'autoLogin'] : platform === 'darwin' ? ['firewall', 'gatekeeper', 'sip', 'encryption', 'autoLogin'] : ['firewall', 'encryption', 'autoLogin'];
+  const keys: SecurityKey[] = platform === 'win32' ? ['antivirus', 'firewall', 'activated', 'encryption', 'autoLogin', 'uac'] : platform === 'darwin' ? ['firewall', 'gatekeeper', 'sip', 'encryption', 'autoLogin'] : ['firewall', 'encryption', 'autoLogin'];
   for (const key of keys) {
     const now = after.security[key];
     const was = before?.security[key];
@@ -75,6 +75,9 @@ function securityChecks(platform: string, before: MachineSnapshot | null, after:
       add(changed
         ? { id: key, level: 'problem', title: s.title, message: 'The drive was encrypted at check-in and is not now. Turn encryption back on, and give the customer the new recovery key.', report: 'The drive was encrypted when the computer came in and is not encrypted now.' }
         : { id: key, level: 'info', title: s.title, message: `The drive is not encrypted${was === false ? ', as at check-in' : ''}. Mention it to the customer if the computer is a laptop.`, report: 'The drive is not encrypted. Encryption protects your files if the computer is lost or stolen.' });
+    } else if (key === 'uac') {
+      // Often turned off on purpose during the repair (Tweaks, "Turn off the permission prompts"): always flagged.
+      add({ id: key, level: 'problem', title: s.title, message: `The permission prompt (UAC) is off${changed ? ' since check-in' : ''}, so programs change Windows without asking. Turn it back on: Tweaks, Security, untick "Turn off the permission prompts (UAC) while you work".`, report: 'Windows does not ask before programs make changes (UAC is set to never notify, or off).' });
     } else if (key === 'activated') {
       add({ id: key, level: changed ? 'problem' : 'attention', title: s.title, message: changed ? 'Windows was activated at check-in and is not now. Activate it again (Settings, System, Activation) before handing it back; a hardware change can cause this.' : 'Windows is not activated. Check Settings, System, Activation, and tell the customer.', report: 'Windows is not activated. Settings, System, Activation shows why.' });
     } else {

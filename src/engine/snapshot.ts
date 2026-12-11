@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
 
-export type SecurityKey = 'firewall' | 'antivirus' | 'encryption' | 'autoLogin' | 'activated' | 'gatekeeper' | 'sip';
+export type SecurityKey = 'firewall' | 'antivirus' | 'encryption' | 'autoLogin' | 'activated' | 'gatekeeper' | 'sip' | 'uac';
 
 /** How each security setting is named, and which value is the safe one. */
 /** The name without its explanation in brackets, for a sentence under a title that already has it. */
@@ -24,6 +24,7 @@ export const SECURITY: Record<SecurityKey, { name: string; good: boolean }> = {
   activated: { name: 'Windows activation', good: true },
   gatekeeper: { name: 'Gatekeeper (the check on downloaded apps)', good: true },
   sip: { name: 'System Integrity Protection', good: true },
+  uac: { name: 'The permission prompt (UAC)', good: true },
 };
 
 export interface FolderSpec {

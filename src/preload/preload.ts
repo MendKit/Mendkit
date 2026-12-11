@@ -172,7 +172,7 @@ contextBridge.exposeInMainWorld('mendkit', {
   runUpdate: (id: string, action: string, confirmed?: boolean) => ipcRenderer.invoke('run-update', id, action, confirmed),
   openWindowsUpdate: () => ipcRenderer.invoke('open-windows-update'),
   appUpdatesChoose: () => ipcRenderer.invoke('app-updates-choose'),
-  appUpdatesSelected: (ids: string[], overrideGates?: boolean) => ipcRenderer.invoke('app-updates-selected', ids, overrideGates),
+  appUpdatesSelected: (ids: string[], overrideGates?: boolean, o?: { removeShortcuts?: boolean }) => ipcRenderer.invoke('app-updates-selected', ids, overrideGates, o),
   relaunchElevated: () => ipcRenderer.invoke('relaunch-elevated'),
   tweaks: () => ipcRenderer.invoke('tweaks'),
   tweaksApply: (desired: Record<string, boolean>) => ipcRenderer.invoke('tweaks-apply', desired),

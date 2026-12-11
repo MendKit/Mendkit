@@ -75,7 +75,11 @@ $act=$null
 if ($lic) { $act=([int]$lic.LicenseStatus -eq 1) }
 # Only whether automatic sign-in is on. The password Windows keeps for it (DefaultPassword) is never read.
 $auto=([string](Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' -Name AutoAdminLogon).AutoAdminLogon -eq '1')
-[pscustomobject]@{ apps=$apps; accounts=$accounts; admins=$admins; printers=$printers; devices=$devices; antivirus=$avOn; firewall=$fwOn; encryption=$enc; activated=$act; autoLogin=$auto } | ConvertTo-Json -Depth 3 -Compress
+# The permission prompt (UAC): off when it is switched off, or set to never notify.
+$sys=Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -ErrorAction SilentlyContinue
+$uac=$null
+if ($sys) { $uac=-not (($null -ne $sys.EnableLUA -and [int]$sys.EnableLUA -eq 0) -or ($null -ne $sys.ConsentPromptBehaviorAdmin -and [int]$sys.ConsentPromptBehaviorAdmin -eq 0)) }
+[pscustomobject]@{ apps=$apps; accounts=$accounts; admins=$admins; printers=$printers; devices=$devices; antivirus=$avOn; firewall=$fwOn; encryption=$enc; activated=$act; autoLogin=$auto; uac=$uac } | ConvertTo-Json -Depth 3 -Compress
 `;
 
 /** The things a technician forgets: a restart waiting, paused updates, Safe Mode left on, BitLocker suspended. */
@@ -131,7 +135,7 @@ async function probeWindows(scripts: string): Promise<Probe> {
     admins: arr(d.admins).sort(),
     printers: arr(d.printers).sort(),
     devices: arr(d.devices).sort(),
-    security: { antivirus: bool(d.antivirus), firewall: bool(d.firewall), encryption: bool(d.encryption), activated: bool(d.activated), autoLogin: bool(d.autoLogin) },
+    security: { antivirus: bool(d.antivirus), firewall: bool(d.firewall), encryption: bool(d.encryption), activated: bool(d.activated), autoLogin: bool(d.autoLogin), uac: bool(d.uac) },
   };
 }
 

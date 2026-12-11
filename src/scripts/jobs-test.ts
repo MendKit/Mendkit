@@ -225,6 +225,10 @@ function handback(root: string): void {
   must(H.handbackChecks(facts({ bitlockerSuspended: null }), before, snapBase(), files, now).find((c) => c.id === 'bitlocker')?.level === 'skipped', 'an unread BitLocker state is not marked as not checked');
   must(!H.handbackChecks(facts({ platform: 'darwin', safeMode: true, bitlockerSuspended: true }), before, snapBase({ security: { firewall: true, gatekeeper: false, sip: true } }), files, now).some((c) => ['safe-mode', 'bitlocker', 'antivirus'].includes(c.id)), 'Windows-only checks ran for a Mac');
   must(H.handbackChecks(facts({ platform: 'darwin' }), snapBase({ security: { gatekeeper: true } }), snapBase({ security: { gatekeeper: false } }), files, now).find((c) => c.id === 'gatekeeper')?.level === 'problem', 'Gatekeeper turned off during the repair is not a problem');
+  // The permission prompt (UAC), often turned off on purpose during the repair: always flagged at hand-back.
+  const uacOff = H.handbackChecks(facts(), snapBase({ security: { ...before.security, uac: true } }), snapBase({ security: { ...before.security, uac: false } }), files, now).find((c) => c.id === 'uac');
+  must(uacOff?.level === 'problem' && /Tweaks/.test(uacOff.message) && !/Tweaks|untick/.test(uacOff.report ?? ''), `the permission prompt left off is not flagged at hand-back: ${JSON.stringify(uacOff)}`);
+  must(H.handbackChecks(facts(), before, snapBase({ security: { ...before.security, uac: true } }), files, now).find((c) => c.id === 'uac')?.level === 'good', 'the permission prompt switched on is not confirmed');
 
   // The tick list: every item valid, platform-specific ones only on their system, accessories filled in.
   const items = JSON.parse(fs.readFileSync(path.join(root, 'definitions', 'handback.json'), 'utf8')) as H.ManualItem[];

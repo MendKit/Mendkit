@@ -2567,7 +2567,7 @@ async function paintAppUpdates(chk, list, net) {
   }
   go.onclick = () => {
     const ids = rows.filter((r) => r.box.checked).map((r) => r.u.id);
-    if (ids.length) run(async () => showResults(await api.appUpdatesSelected(ids, net.override())));
+    if (ids.length) run(async () => showResults(await api.appUpdatesSelected(ids, net.override(), net.opts())));
   };
   paint();
   list.replaceChildren(el('div', { className: 'toolbar' }, count, selAll, selNone), t, el('div', { className: 'toolbar' }, go));
@@ -2584,11 +2584,27 @@ function appUpdateNet() {
     ? 'Each app is updated on its own, so one that fails does not stop the rest. MendKit never uninstalls an app.'
     : canSave
       ? 'MendKit saves a restore point first, then checks each app after its update: one that its own update removed is installed again. MendKit never uninstalls an app.'
-      : 'MendKit is not running as administrator, so it cannot save a restore point first. Each app is still checked after its update: one that its own update removed is installed again.';
+      : 'MendKit is not running as administrator, so it cannot save a restore point first, and Windows asks for permission for each app that needs it. Restart as administrator (above) to update them all after one question, or turn off the permission prompts in Tweaks, Security while you work. Each app is still checked after its update: one that its own update removed is installed again.';
   const box = el('input', { type: 'checkbox' });
   const els = [el('p', { className: 'lead note', textContent: text })];
   if (canSave && state.mode === 'technician') els.push(el('label', { className: 'switch' }, box, 'Go ahead even if a restore point cannot be saved'));
-  return { text, els, undo: win ? 'Use the restore point (Undo Center, Open System Restore), or install the older version from the maker\'s website.' : 'Install the older version from the maker\'s website.', override: () => box.checked };
+  // Windows: many installers put their desktop icon back on every update. Ticked unless the technician unticked it.
+  let keepIcons = false;
+  try {
+    keepIcons = localStorage.getItem('mendkit.updates.keepShortcuts') === '1';
+  } catch {
+    keepIcons = false;
+  }
+  const icons = el('input', { type: 'checkbox', checked: !keepIcons });
+  icons.onchange = () => {
+    try {
+      localStorage.setItem('mendkit.updates.keepShortcuts', icons.checked ? '0' : '1');
+    } catch {
+      /* remembered for this screen only */
+    }
+  };
+  if (win) els.push(el('label', { className: 'switch' }, icons, 'Remove the desktop shortcuts the updates add (moved into a folder, not deleted)'));
+  return { text, els, undo: win ? 'Use the restore point (Undo Center, Open System Restore), or install the older version from the maker\'s website.' : 'Install the older version from the maker\'s website.', override: () => box.checked, opts: () => ({ removeShortcuts: win && icons.checked }) };
 }
 
 async function renderUpdates(view) {
@@ -2632,7 +2648,7 @@ async function renderUpdates(view) {
           undo: net.undo,
           yes: 'Yes, update them',
           danger: false,
-        }, () => run(async () => showResults(await api.appUpdatesSelected(ups.map((u) => u.id), net.override()))));
+        }, () => run(async () => showResults(await api.appUpdatesSelected(ups.map((u) => u.id), net.override(), net.opts()))));
       };
       const list = el('div', { className: 'pick-list' });
       chk.onclick = () => paintAppUpdates(chk, list, net);

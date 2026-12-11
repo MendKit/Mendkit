@@ -1078,5 +1078,28 @@
     "off": "1"
    }
   ]
+ },
+ {
+  "id": "uac-never-notify",
+  "group": "Security",
+  "admin": true,
+  "name": "Turn off the permission prompts (UAC) while you work",
+  "description": "Programs that ask for administrator rights (installers, app updates) start without the \"Do you want to allow this app\" question. For the technician during a repair: turn it back on before the computer goes back, as the hand-back checks remind you. Store apps keep working: this is the \"Never notify\" setting, not UAC switched off completely.",
+  "entries": [
+   {
+    "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "name": "ConsentPromptBehaviorAdmin",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "5"
+   },
+   {
+    "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+    "name": "PromptOnSecureDesktop",
+    "type": "REG_DWORD",
+    "on": "0",
+    "off": "1"
+   }
+  ]
  }
 ]
