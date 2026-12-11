@@ -193,8 +193,10 @@ export const stdinRunner: StdinRunner = (exec, args, input) =>
   new Promise((resolve) => {
     let out = '';
     let child;
+    // Windows PowerShell gets its own module path: one inherited from PowerShell 7 makes its built-in modules fail to load.
+    const env = /(^|[\\/])powershell(\.exe)?$/i.test(exec) ? Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH')) : process.env;
     try {
-      child = spawn(exec, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn(exec, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env });
     } catch (e) {
       return resolve({ code: null, out: (e as Error).message });
     }
@@ -209,9 +211,15 @@ export const stdinRunner: StdinRunner = (exec, args, input) =>
 const ps = (script: string) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$ProgressPreference='SilentlyContinue'; ${script}`];
 const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
+/**
+ * The password as a SecureString built in the script itself, not with ConvertTo-SecureString: a Windows PowerShell
+ * started from PowerShell 7 inherits its module path and cannot load that command's module.
+ */
+const MK_SECURE = 'function MkSecure($t) { $s = New-Object Security.SecureString; foreach ($ch in $t.ToCharArray()) { $s.AppendChar($ch) }; $s.MakeReadOnly(); $s }; ';
+
 /** Windows: reads the new password from the first line of standard input, finds the account by SID, sets it. */
 export const WIN_RESET_SCRIPT = (sid: string) =>
-  `$pw = [Console]::In.ReadLine(); $sid = ${psq(sid)}; $u = Get-LocalUser -SID $sid -ErrorAction SilentlyContinue; if (-not $u -and (Get-Command Get-LocalUser -ErrorAction SilentlyContinue)) { 'NO_SUCH_ACCOUNT'; exit 4 }; if ($u -and [string]$u.PrincipalSource -notin @('Local', '')) { 'NOT_LOCAL'; exit 5 }; try { if (Get-Command Set-LocalUser -ErrorAction SilentlyContinue) { Set-LocalUser -SID $sid -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -ErrorAction Stop } else { $n = (New-Object Security.Principal.SecurityIdentifier($sid)).Translate([Security.Principal.NTAccount]).Value.Split('\\')[-1]; ([ADSI]('WinNT://./' + $n + ',user')).SetPassword($pw) }; 'PASSWORD_RESET' } catch { $m = $_.Exception.Message; if ($m -match 'policy|complexity|requirements|length') { 'POLICY' } else { 'FAILED: ' + $m }; exit 1 } finally { $pw = $null }`;
+  `${MK_SECURE}$pw = [Console]::In.ReadLine(); $sid = ${psq(sid)}; $u = Get-LocalUser -SID $sid -ErrorAction SilentlyContinue; if (-not $u -and (Get-Command Get-LocalUser -ErrorAction SilentlyContinue)) { 'NO_SUCH_ACCOUNT'; exit 4 }; if ($u -and [string]$u.PrincipalSource -notin @('Local', '')) { 'NOT_LOCAL'; exit 5 }; try { if (Get-Command Set-LocalUser -ErrorAction SilentlyContinue) { Set-LocalUser -SID $sid -Password (MkSecure $pw) -ErrorAction Stop } else { $n = (New-Object Security.Principal.SecurityIdentifier($sid)).Translate([Security.Principal.NTAccount]).Value.Split('\\')[-1]; ([ADSI]('WinNT://./' + $n + ',user')).SetPassword($pw) }; 'PASSWORD_RESET' } catch { $m = $_.Exception.Message; if ($m -match 'policy|complexity|requirements|length') { 'POLICY' } else { 'FAILED: ' + $m }; exit 1 } finally { $pw = $null }`;
 
 /** Linux: chpasswd reads "name:password" from standard input, as root (pkexec asks for the password, or MendKit is root). */
 export function linuxResetCommand(name: string, elevated: boolean, asRoot: string[] = ['pkexec']): string[] {
@@ -251,7 +259,7 @@ export function resetStep(platform: Platform, acc: LocalAccount, password: strin
 
 /** Windows: a new local account in the Administrators group (by SID, whatever the group is called in this language). */
 export const WIN_ADD_ADMIN_SCRIPT = (name: string, full: string) =>
-  `$pw = [Console]::In.ReadLine(); $n = ${psq(name)}; if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) { 'ACCOUNT_EXISTS'; exit 4 }; try { $u = New-LocalUser -Name $n -FullName ${psq(full)} -Description 'Safety-net administrator added by MendKit' -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -PasswordNeverExpires -ErrorAction Stop; Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $u.SID -ErrorAction Stop; 'ADMIN_ADDED ' + $u.SID.Value } catch { $m = $_.Exception.Message; if ($m -match 'policy|complexity|requirements|length') { 'POLICY' } else { 'FAILED: ' + $m }; if ($u) { Remove-LocalUser -SID $u.SID -ErrorAction SilentlyContinue }; exit 1 } finally { $pw = $null }`;
+  `${MK_SECURE}$pw = [Console]::In.ReadLine(); $n = ${psq(name)}; if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) { 'ACCOUNT_EXISTS'; exit 4 }; try { $u = New-LocalUser -Name $n -FullName ${psq(full)} -Description 'Safety-net administrator added by MendKit' -Password (MkSecure $pw) -PasswordNeverExpires -ErrorAction Stop; Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $u.SID -ErrorAction Stop; 'ADMIN_ADDED ' + $u.SID.Value } catch { $m = $_.Exception.Message; if ($m -match 'policy|complexity|requirements|length') { 'POLICY' } else { 'FAILED: ' + $m }; if ($u) { Remove-LocalUser -SID $u.SID -ErrorAction SilentlyContinue }; exit 1 } finally { $pw = $null }`;
 
 /** Linux: a new account in sudo (or wheel), its password through standard input to chpasswd. Home folder made. */
 export function linuxAddAdminScript(name: string, full: string, group: 'sudo' | 'wheel'): string {

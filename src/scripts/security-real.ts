@@ -212,7 +212,27 @@ async function defenderEicar(): Promise<void> {
       return fail(`Defender's history has no EICAR detection after the scan (exit ${r.status}; ${st}): ${(r.stdout || '').slice(-200)}`);
     }
     say(`Defender found ${found.name} at ${found.where}: ${found.outcome}`);
-    if (!['quarantined', 'removed', 'cleaned', 'blocked'].includes(found.outcome)) fail(`EICAR was ${found.outcome}, not quarantined`);
+    const gone = ['quarantined', 'removed', 'cleaned', 'blocked'];
+    // Defender records the detection first and its action a moment later.
+    const settled = async (tries: number) => {
+      for (let i = 0; i < tries; i++) {
+        const f = (await defenderHistory(since)).findings.filter((x) => /EICAR/i.test(x.name));
+        const done = f.find((x) => gone.includes(x.outcome));
+        if (done) return done;
+        await sleep(2000);
+      }
+      return undefined;
+    };
+    let acted = gone.includes(found.outcome) ? found : await settled(30);
+    if (!acted) {
+      // Left as "detected" (this machine's Defender has no default action): what Windows Security's "Start actions" does.
+      const mode = ps(`(Get-MpComputerStatus).AMRunningMode`).stdout.trim();
+      say(`Defender left it as detected (running mode ${mode || 'unknown'}); asking it to act on it (Remove-MpThreat)`);
+      ps('Remove-MpThreat');
+      acted = await settled(30);
+    }
+    if (!acted) fail('Defender did not quarantine or remove the EICAR test file, as MendKit reads its history');
+    else say(`MendKit read it back as ${acted.outcome}`);
     if (fs.existsSync(file)) fail('the EICAR test file is still there after Defender dealt with it');
   } finally {
     for (const x of lifted) ps(`Add-MpPreference -ExclusionPath '${x.replace(/'/g, "''")}'`);
@@ -265,7 +285,7 @@ async function signin(o: SecurityRealOptions): Promise<void> {
     const second = pw();
     const check = (password: string) => S.stdinRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = [Console]::In.ReadLine(); Add-Type -AssemblyName System.DirectoryServices.AccountManagement; $c = New-Object System.DirectoryServices.AccountManagement.PrincipalContext('Machine'); $c.ValidateCredentials('${name}', $p)`], `${password}\n`);
     try {
-      const made = await S.stdinRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; $p = [Console]::In.ReadLine(); if (-not $p) { 'NO_STDIN'; exit 2 }; try { New-LocalUser -Name '${name}' -Password (ConvertTo-SecureString $p -AsPlainText -Force) | Out-Null; 'CREATED' } catch { 'FAILED: ' + $_.Exception.Message; exit 1 }`], `${first}\n`);
+      const made = await S.stdinRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; $p = [Console]::In.ReadLine(); if (-not $p) { 'NO_STDIN'; exit 2 }; try { $s = New-Object Security.SecureString; foreach ($ch in $p.ToCharArray()) { $s.AppendChar($ch) }; New-LocalUser -Name '${name}' -Password $s | Out-Null; 'CREATED' } catch { 'FAILED: ' + $_.Exception.Message; exit 1 }`], `${first}\n`);
       if (!/CREATED/.test(made.out)) return fail(`the throwaway account could not be made (exit ${made.code}): ${made.out.split(first).join('***')}`);
       const listed = await readAccounts();
       const acc = listed.accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());

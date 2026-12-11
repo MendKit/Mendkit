@@ -610,7 +610,7 @@ export function runPsJob(script: string, job: object, write: (t: string) => void
   const file = path.join(tmpDir, `mendkit-uninstall-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
   fs.writeFileSync(file, JSON.stringify(job), 'utf8');
   return new Promise((resolve) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64')], { windowsHide: true, env: { ...process.env, MENDKIT_JOB: file } });
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, 'utf16le').toString('base64')], { windowsHide: true, env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH')), MENDKIT_JOB: file } }); // Windows PowerShell's own module path, never PowerShell 7's
     let out = '';
     const on = (b: Buffer) => {
       out += b.toString('utf8');
