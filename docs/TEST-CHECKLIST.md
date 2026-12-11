@@ -50,6 +50,15 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Names: on a Mac, back up a file named "Invoice 1:2.pdf" to an exFAT USB stick and restore it on Windows.
       It arrives as "Invoice 1：2.pdf" and the summary lists it under "Saved under another name".
 - [ ] Self-update: install the previous version, open it, and confirm it offers and installs the new one.
+- [ ] Programs: on an old computer with Office, VLC, Notepad++, FileZilla (with a saved site password) and an
+      antivirus, Check programs: each program has a verdict and a reason; the antivirus is "By hand" with before
+      and after steps; runtimes are "Left behind". Send to a new computer, install, then Restore ticked settings:
+      VLC and Notepad++ open with their settings, FileZilla has its sites without the password. Undo Center, Put
+      back: the new computer's own settings return. Run it with the program open: it asks to close it first.
+- [ ] Programs between systems: send from Windows to a Mac and to Linux: replacements are offered (LibreOffice for
+      Office), installed when ticked, and GIMP or KeePassXC settings arrive in the right folder.
+- [ ] Licences: Show Office product keys shows a key (or the last five characters) only after the click, Hide the
+      keys clears it, and nothing of the key is in the log, the report or the job history.
 
 ## Windows
 - [ ] Installer on Windows 11 x64 and on a Windows on ARM laptop (Surface or Snapdragon) if one is available.
@@ -62,6 +71,14 @@ things need a real computer and a person. Tick these on a bench machine before e
       file check ends with "All Windows system files are intact" rather than "result could not be read".
 - [ ] Remote access audit: remove a test copy of a program whose uninstaller opens a window, leave the window
       unanswered: after 15 minutes the step says the uninstaller is waiting, and the window is still open.
+- [ ] Copy a program across (Technician, as administrator): a small portable program with a Start menu shortcut
+      and a startup entry. It arrives, its startup entry is off, the test start passes, and the shortcut opens it.
+      Undo Center, Remove: its folder, keys, shortcut and entry are gone; a file saved in its folder afterwards is
+      kept and listed. A program with a service (Chrome, an antivirus) is refused with the reason.
+- [ ] Learn mode (Technician, as administrator): record Notepad++ changing a setting: %APPDATA%\Notepad++ is
+      listed as written and named. Save as my rule, Export, Import on another computer. Cancel during a recording,
+      and close MendKit from Task Manager during another: `logman query -ets` no longer lists MendKit-Learn within
+      a minute, and the learn-traces folder in MendKit's data folder is empty.
 
 ## Mac
 - [ ] Both disk images: Apple silicon and Intel. Each opens without "damaged" (ad-hoc signed) and, once signing
@@ -70,6 +87,8 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Phone photos: Open Image Capture works; iPhone backups list after Full Disk Access.
 - [ ] Standard service: afterwards `tmutil listlocalsnapshotdates /` still lists the snapshot MendKit saved at
       the start (Thin local snapshots keeps the newest).
+- [ ] Learn mode on a Mac: record a program changing a preference; its plist in ~/Library/Preferences is listed
+      and named. Programs lists apps from /Applications with Homebrew casks where one exists.
 
 ## Linux (Ubuntu or Mint at least)
 - [ ] .deb installs and updates; AppImage runs.
@@ -79,3 +98,5 @@ things need a real computer and a person. Tick these on a bench machine before e
 - [ ] Recover deleted files asks for the password and hands the results back to the user's account.
 - [ ] Free up space on a machine with three or more kernels: Old kernels names the ones it will remove and keep;
       afterwards the running kernel and the spare are still in the start-up menu, and no other package went.
+- [ ] Learn mode with strace installed: record a program changing a setting; its ~/.config folder is listed. Without
+      strace, or for a Flatpak, the changed files are listed instead.
