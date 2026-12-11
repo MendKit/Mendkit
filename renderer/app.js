@@ -4132,7 +4132,8 @@ async function renderSend(view) {
     };
     const disconnect = el('button', { className: 'ghost', textContent: 'Disconnect' });
     disconnect.onclick = async () => {
-      await api.migStop();
+      // Forgets the pairing only: nothing running (a backup, say) is stopped.
+      await api.migDisconnect();
       mig.paired = null;
       mig.paintPaired();
     };

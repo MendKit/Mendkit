@@ -288,13 +288,13 @@ async function arrive(
   suffix: string,
   sha256: string | (() => Promise<string | null>),
   copy: (target: string) => Promise<{ sha256: string; to: string }>,
-): Promise<{ exists: true } | { exists: false; sha256: string; to: string; renamed: boolean }> {
+): Promise<{ exists: true; shortcut?: boolean } | { exists: false; sha256: string; to: string; renamed: boolean }> {
   const go = async (name: string, renamed: boolean) => {
     const at = safeTarget(root, name);
     // A shortcut whose name is taken here is the same program's: it is not added beside it.
     if (SHORTCUT_NAME.test(at)) {
       const st = await fs.promises.lstat(at).catch(() => null);
-      if (st && st.isFile()) return { exists: true as const };
+      if (st && st.isFile()) return { exists: true as const, shortcut: true };
     }
     const place = await freeTarget(at, size, suffix, sha256);
     if (place.exists) return { exists: true as const };
@@ -343,6 +343,7 @@ export function runRestore(opts: { dir: string; roots: Record<string, string>; i
         const r = await arrive(root, e.rel, e.size, 'restored', e.sha256, (target) => copyHashed(src, target, () => cancelled, onBytes, 'restored'));
         if (r.exists) {
           summary.skipped++;
+          if (r.shortcut) (summary.shortcutsHere ??= []).push(`${e.item}/${e.rel}`);
           state.bytesDone += e.size;
         } else {
           if (r.sha256 !== e.sha256) {
@@ -406,6 +407,7 @@ export function runImport(opts: { peer: string; items: ItemSpec[]; roots: Record
           const r = await arrive(root, f.rel, st.size, 'restored', () => hashFile(f.abs), (target) => copyHashed(f.abs, target, () => cancelled, onBytes, 'restored'));
           if (r.exists) {
             summary.skipped++;
+            if (r.shortcut) (summary.shortcutsHere ??= []).push(label);
             state.bytesDone += st.size;
           } else {
             if ((await hashFile(r.to)) !== r.sha256) {

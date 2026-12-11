@@ -41,6 +41,8 @@ const PAIRING_MS = 30000;
 /** How long a code shown on the Receive screen stays valid when nobody uses it. */
 export const CODE_LIFETIME_MS = 10 * 60 * 1000;
 /** The items MendKit 0.20 could move. With an older MendKit on the other side, nothing else travels. */
+/** Browser items that carry only their Bookmarks file over the older pairing, as in 0.20. */
+const LEGACY_BOOKMARKS_ONLY: ReadonlySet<string> = new Set(['chrome-bookmarks', 'edge-bookmarks']);
 export const LEGACY_ITEMS: ReadonlySet<string> = new Set(['desktop', 'documents', 'pictures', 'music', 'videos', 'downloads', 'firefox', 'thunderbird', 'libreoffice', 'vscode', 'chrome-bookmarks', 'edge-bookmarks']);
 const CHUNK = 256 * 1024;
 const MAX_FRAME = 8 * 1024 * 1024;
@@ -59,6 +61,8 @@ export interface ItemSpec {
   ext?: string[];
   /** Names (files or folders, anywhere under the root) that never travel, checked as the files are sent: saved passwords and sign-in stores. */
   skip?: RegExp;
+  /** Folders (full paths) under the root that are never read: MendKit's own data folder when MendKit runs from Downloads or the Desktop. */
+  skipPaths?: string[];
 }
 
 export interface ScannedItem {
@@ -402,11 +406,14 @@ export class KeptPairings {
   constructor(private readonly ttlMs = KEEP_PAIRING_MS) {}
   remember(p: KeptPairing, peer: string): void {
     const now = Date.now();
-    this.list = this.list.filter((x) => x.id !== p.id && x.until > now).slice(-3);
-    this.list.push({ id: p.id, key: p.key, peer, until: now + this.ttlMs });
+    const keep = this.list.filter((x) => x.id !== p.id && x.until > now).slice(-3);
+    // Keys no longer kept are wiped (never the one being kept: a resumed move keeps the same key).
+    for (const x of this.list) if (!keep.includes(x) && x.key !== p.key) x.key.fill(0);
+    this.list = [...keep, { id: p.id, key: p.key, peer, until: now + this.ttlMs }];
   }
   find(id: unknown): KeptPairing | null {
     const now = Date.now();
+    for (const x of this.list) if (x.until <= now) x.key.fill(0);
     this.list = this.list.filter((x) => x.until > now);
     const want = Buffer.from(typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? id : '', 'hex');
     for (const x of this.list) if (sameTag(Buffer.from(x.id, 'hex'), want)) return { id: x.id, key: x.key };
@@ -699,6 +706,9 @@ export async function* walk(spec: ItemSpec): AsyncGenerator<{ abs: string; rel: 
     }
     return;
   }
+  const win = process.platform === 'win32';
+  const norm = (p: string) => (win ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const skipPaths = new Set((spec.skipPaths ?? []).map(norm));
   const stack: string[] = [''];
   while (stack.length) {
     const relDir = stack.pop()!;
@@ -711,6 +721,7 @@ export async function* walk(spec: ItemSpec): AsyncGenerator<{ abs: string; rel: 
     for (const e of entries) {
       if (exclude.has(e.name.toLowerCase()) || spec.skip?.test(e.name)) continue;
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
+      if (e.isDirectory() && skipPaths.size && skipPaths.has(norm(path.join(spec.root, rel)))) continue;
       if (e.isDirectory()) stack.push(rel);
       else if (e.isFile() && (!ext || ext.some((x) => e.name.toLowerCase().endsWith(x)))) yield { abs: path.join(spec.root, rel), rel }; // links and special files are skipped
     }
@@ -1181,8 +1192,11 @@ interface Session {
 /** Failures of connections that never paired, and need no word on the screen. */
 const QUIET = new Set(['not-this-session', 'busy', 'older-refused', 'forgotten', 'Not a MendKit connection', 'Bad handshake']);
 
-/** Shortcuts: one whose name is taken here is the same program's, so it is not added beside it. */
-export const SHORTCUT_NAME = /\.(lnk|url|appref-ms|desktop|webloc)$/i;
+/**
+ * Program shortcuts: one whose name is taken here is the same program's (installed here too), so it is not added
+ * beside it. Web links (.url, .webloc) are the customer's own and arrive as usual.
+ */
+export const SHORTCUT_NAME = /\.(lnk|appref-ms|desktop)$/i;
 const SHORTCUT = SHORTCUT_NAME;
 
 /** "name (migrated).ext" or "name (migrated 2).ext": a copy MendKit 0.21.0 saved beside its own earlier one. */
@@ -1438,7 +1452,7 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     const s: Session = { keys, legacy, peer, peerHashes, roots, topUp, prior, summary, bytesDone: 0, filesDone: 0, totalBytes: 0, totalFiles: 0, lastEmit: 0, reserved: new Set(), workers: new Set(), control: ch };
     session = s;
     // Kept in memory so the next move from this computer needs no new code (only on the 0.21 pairing).
-    if (keys && opts.pairings) opts.pairings.remember({ id: keys.pairId, key: keys.pairKey }, peer.name);
+    if (keys && opts.pairings && features.includes('resume')) opts.pairings.remember({ id: keys.pairId, key: keys.pairKey }, peer.name);
     await ch.sendJson(
       legacy
         ? { t: 'welcome', name: opts.name, roots: Object.keys(roots), features: ['hash'] }
@@ -1521,6 +1535,8 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
       await ch.sendJson({ t: 'file-reply', action: 'skip' });
     };
     if (!root) return skip('This computer has no matching folder');
+    // Over the older, weaker pairing a browser item brings its bookmarks only, never its history.
+    if (s.legacy && LEGACY_BOOKMARKS_ONLY.has(item) && rel !== 'Bookmarks') return skip('Only bookmarks move over the older pairing');
     let target: string;
     try {
       target = safeTarget(root, rel);
@@ -1582,9 +1598,10 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     // copy here is still as MendKit left it (same size and date). Skipped without reading either copy again.
     if (!replace && s.prior) {
       const p = s.prior.get(item, rel);
-      if (p && p.size === size && p.mtime === Math.floor(mtime) && sameFolder(p.target, target)) {
+      if (p && p.size === size && Math.abs(p.mtime - mtime) < 2 && sameFolder(p.target, target)) {
         const st = await fs.promises.lstat(p.target).catch(() => null);
-        if (st && st.isFile() && st.size === size && Math.floor(st.mtimeMs) === p.mtime) {
+        // The date set here is read back to the microsecond on some systems: within 2 ms is the same date.
+        if (st && st.isFile() && st.size === size && Math.abs(st.mtimeMs - p.mtime) < 2) {
           summary.skipped++;
           done('skip', size);
           return void (await ch.sendJson({ t: 'file-reply', action: 'skip' }));
@@ -1593,7 +1610,9 @@ export async function startDestination(opts: DestinationOptions): Promise<Destin
     }
 
     // MendKit's own copies (the programs and settings that come with a move) are replaced when they changed.
-    const own = !replace && !!opts.ownFolder && inside(opts.ownFolder, target);
+    // Decided by where the item lands, never by the file's own path: a user folder that happens to hold MendKit's
+    // data folder (MendKit run from Downloads) is still the customer's.
+    const own = !replace && !!opts.ownFolder && inside(opts.ownFolder, root);
     let overwrite = false;
     if (!replace && !own && SHORTCUT.test(target)) {
       const st = await fs.promises.lstat(target).catch(() => null);
@@ -1989,7 +2008,8 @@ export function runSource(opts: SourceOptions): SourceHandle {
       // On the older pairing only the 0.20 items go, whatever places the other side lists.
       const accepts = Array.isArray(welcome.roots) ? new Set(welcome.roots.map(String)) : null;
       const allowed = (i: ItemSpec) => (!legacy || LEGACY_ITEMS.has(i.id)) && (!accepts || accepts.has(i.id));
-      const items = opts.items.filter(allowed);
+      // Over the older pairing a browser item sends its bookmarks only, as 0.20 did, never its history.
+      const items = opts.items.filter(allowed).map((i) => (legacy && LEGACY_BOOKMARKS_ONLY.has(i.id) ? { ...i, only: ['Bookmarks'] } : i));
       const skippedItems = opts.items
         .filter((i) => !allowed(i))
         .map((i) => ({ id: i.id, label: i.label, reason: legacy ? 'Not sent: the new computer\'s MendKit is older and its pairing is weaker. Update it and run Migrate again.' : theirs.includes('parallel') ? 'The new computer has no place for this.' : 'The new computer\'s MendKit is older and cannot take this. Update it and run Migrate again.' }));

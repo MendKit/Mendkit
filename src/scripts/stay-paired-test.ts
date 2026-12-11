@@ -20,7 +20,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { arrivedBeside, chromiumWaiting, firefoxWaiting, mergeBookmarks, placeChromium, placeFirefox, undoPlaced } from '../engine/browserdata';
-import { Channel, KeptPairing, KeptPairings, MigrateEvent, MigrateSummary, resumeSecrets, runSource, stagedFiles, startDestination } from '../engine/migrate';
+import { Channel, KeptPairing, KeptPairings, MigrateEvent, MigrateSummary, resumeSecrets, runSource, stagedFiles, startDestination, walk } from '../engine/migrate';
 import { MoveRecord } from '../engine/topup';
 
 const must = (cond: unknown, msg: string) => {
@@ -35,6 +35,7 @@ export async function stayPairedTests(): Promise<void> {
     await pairingKept(tmp);
     await impostors(tmp);
     await movedAgain(tmp);
+    await reviewFixes(tmp);
     stagedCopies(tmp);
     browsers(tmp);
   } finally {
@@ -70,6 +71,9 @@ async function pairingKept(tmp: string): Promise<void> {
   must(!lost, 'a working pairing was dropped');
   must(dest.code === codeBefore && events.filter((e) => e.phase === 'code').length === codeEvents, 'a move without a code used up (or changed) the code');
   must(fs.existsSync(appsFile), 'a second move from the same computer (without an app list) took the first one\'s app list away');
+  fs.writeFileSync(path.join(tmp, 'p-prog', 'more.json'), '{"v":2}');
+  const third = await runSource({ host: LOCAL, port: dest.port, code: '', resume: kept!, name: 'old', items: [{ id: 'programs', label: 'Programs', root: path.join(tmp, 'p-prog') }], apps: null, probeBytes: 0, info: { machine: 'old-1' }, onEvent: () => undefined }).done;
+  must(third.copied === 1 && !kept!.key.equals(Buffer.alloc(32)), 'a third move from the same pairing failed (the kept key was wiped by the second)');
 
   // A move from another computer with no app list: the first computer's list goes (it is not this one's).
   const other = await runSource({ host: LOCAL, port: dest.port, code: dest.code, name: 'other', items: [{ id: 'documents', label: 'Documents', root: src }], apps: null, probeBytes: 0, info: { machine: 'other-2' }, onEvent: () => undefined }).done;
@@ -295,4 +299,119 @@ function browsers(tmp: string): void {
   fs.writeFileSync(path.join(ff, 'profiles (migrated).ini'), '[Profile0]\nIsRelative=1\nPath=../../Windows\nDefault=1\n');
   must(firefoxWaiting(ff) === null, 'a profile path outside the Firefox folder was offered');
   console.log('stay paired: bookmarks merged without doubles, history put in place with journals kept apart, Firefox opens the old profile, all put back by undo, password stores untouched OK');
+}
+
+/** The review's findings, each shown fixed. */
+async function reviewFixes(tmp: string): Promise<void> {
+  // MendKit's own folder is decided by the item's landing place: a portable data folder inside Downloads is the
+  // customer's folder there, so a changed file in it goes beside, never over.
+  const src = path.join(tmp, 'r-old');
+  const dl = path.join(tmp, 'r-new-downloads');
+  fs.mkdirSync(path.join(src, 'MendKitData'), { recursive: true });
+  fs.mkdirSync(path.join(dl, 'MendKitData'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'MendKitData', 'move-undo.json'), '[{"old":"computer"}]');
+  fs.writeFileSync(path.join(dl, 'MendKitData', 'move-undo.json'), '[{"new":"computer, keep me"}]');
+  const dest = await startDestination({ name: 'new', roots: { downloads: dl }, ownFolder: path.join(dl, 'MendKitData'), onEvent: () => undefined, port: 0, beacon: false });
+  await runSource({ host: LOCAL, port: dest.port, code: dest.code, name: 'old', items: [{ id: 'downloads', label: 'Downloads', root: src }], apps: null, probeBytes: 0, onEvent: () => undefined }).done;
+  dest.stop();
+  must(fs.readFileSync(path.join(dl, 'MendKitData', 'move-undo.json'), 'utf8') === '[{"new":"computer, keep me"}]', 'a file in a customer folder was replaced because MendKit\'s data folder is inside it');
+  // ...and the sender never reads its own data folder.
+  const seen: string[] = [];
+  for await (const f of walk({ id: 'downloads', label: 'Downloads', root: src, skipPaths: [path.join(src, 'MendKitData')] })) seen.push(f.rel);
+  must(!seen.some((r) => r.startsWith('MendKitData')), `MendKit's own data folder was sent: ${seen.join(', ')}`);
+
+  // Dates with a fraction of a millisecond (real files): a move run again still skips them.
+  const src2 = path.join(tmp, 'r2-old');
+  const dst2 = path.join(tmp, 'r2-new');
+  fs.mkdirSync(src2, { recursive: true });
+  const base = Date.now() - 86400000;
+  for (let i = 0; i < 40; i++) {
+    fs.writeFileSync(path.join(src2, `f${i}.txt`), `file ${String(i).padStart(2, '0')}`);
+    // A fraction of a millisecond, as real files have.
+    fs.utimesSync(path.join(src2, `f${i}.txt`), (base + i * 1000 + 123.4567 + i / 97) / 1000, (base + i * 1000 + 123.4567 + i / 97) / 1000);
+  }
+  const record = new MoveRecord(path.join(tmp, 'r2-moves'), 'old-9', 'old');
+  const d2 = await startDestination({ name: 'new', roots: { documents: dst2 }, movedBeforeFor: () => record, onArrived: (_p, f) => record.add(f), onEvent: () => undefined, port: 0, beacon: false });
+  await runSource({ host: LOCAL, port: d2.port, code: d2.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src2 }], apps: null, probeBytes: 0, info: { machine: 'old-9' }, onEvent: () => undefined }).done;
+  record.flush();
+  // Same size and date, different content: skipped from the record (a comparison by reading both would see the
+  // difference and save a copy beside). This shows the files were not read again.
+  for (let i = 0; i < 40; i++) {
+    const f = path.join(src2, `f${i}.txt`);
+    const st = fs.statSync(f);
+    fs.writeFileSync(f, `FILE ${String(i).padStart(2, '0')}`);
+    fs.utimesSync(f, st.atime, st.mtime);
+  }
+  const again = await runSource({ host: LOCAL, port: d2.port, code: d2.code, name: 'old', items: [{ id: 'documents', label: 'Documents', root: src2 }], apps: null, probeBytes: 0, info: { machine: 'old-9' }, onEvent: () => undefined }).done;
+  d2.stop();
+  const extra = fs.readdirSync(dst2).filter((n) => /migrated/.test(n));
+  must(again.skipped === 40 && !extra.length, `run again with dates that have fractions: ${extra.length} files were read and compared again (${JSON.stringify(again)})`);
+
+  // Only bookmarks over the older pairing, never history.
+  const src3 = path.join(tmp, 'r3-old');
+  const dst3 = path.join(tmp, 'r3-new');
+  fs.mkdirSync(src3, { recursive: true });
+  fs.writeFileSync(path.join(src3, 'Bookmarks'), '{}');
+  fs.writeFileSync(path.join(src3, 'History'), 'https://bank.example/?token=secret');
+  const d3 = await startDestination({ name: 'new', roots: { 'chrome-bookmarks': dst3 }, allowLegacy: true, onEvent: () => undefined, port: 0, beacon: false });
+  await runSource({ host: LOCAL, port: d3.port, code: d3.code, name: 'old', items: [{ id: 'chrome-bookmarks', label: 'Chrome', root: src3, only: ['Bookmarks', 'History'] }], apps: null, probeBytes: 0, legacyPeer: true, onEvent: () => undefined }).done;
+  d3.stop();
+  must(fs.existsSync(path.join(dst3, 'Bookmarks')) && !fs.existsSync(path.join(dst3, 'History')), `over the older pairing: ${fs.existsSync(dst3) ? fs.readdirSync(dst3).join(', ') : 'nothing'}`);
+
+  // Putting history in place fails part-way (a locked file): the record kept so far puts everything back.
+  const prof = path.join(tmp, 'r-chrome');
+  fs.mkdirSync(prof, { recursive: true });
+  fs.writeFileSync(path.join(prof, 'Bookmarks'), JSON.stringify({ roots: { bookmark_bar: { children: [{ id: '3', type: 'url', name: 'A', url: 'https://a.example' }], id: '1', type: 'folder' } } }));
+  fs.writeFileSync(path.join(prof, 'Bookmarks (migrated)'), JSON.stringify({ roots: { bookmark_bar: { children: [{ id: '3', type: 'url', name: 'B', url: 'https://b.example' }] } } }));
+  fs.writeFileSync(path.join(prof, 'History'), 'mine');
+  fs.writeFileSync(path.join(prof, 'History-journal'), 'my journal');
+  fs.writeFileSync(path.join(prof, 'History (migrated)'), 'theirs');
+  const realFs = require('fs');
+  const realRename = realFs.renameSync;
+  realFs.renameSync = (a: fs.PathLike, b: fs.PathLike) => {
+    if (String(a).endsWith('History (migrated)')) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    return realRename(a, b);
+  };
+  const placed: any[] = [];
+  let threw = false;
+  try {
+    placeChromium(prof, path.join(tmp, 'r-chrome-backup'), placed);
+  } catch {
+    threw = true;
+  } finally {
+    realFs.renameSync = realRename;
+  }
+  must(threw && placed.length >= 3, `a failure part-way left no record: ${JSON.stringify(placed)}`);
+  undoPlaced(placed, path.join(tmp, 'r-chrome-backup'));
+  must(fs.readFileSync(path.join(prof, 'History'), 'utf8') === 'mine' && fs.readFileSync(path.join(prof, 'History-journal'), 'utf8') === 'my journal', 'the history was not put back after a failure part-way');
+  must(JSON.parse(fs.readFileSync(path.join(prof, 'Bookmarks'), 'utf8')).roots.bookmark_bar.children.length === 1, 'the bookmarks were not put back after a failure part-way');
+
+  // An unreadable bookmarks file from the old computer never replaces the good one here; the three top levels are always there.
+  const prof2 = path.join(tmp, 'r-chrome2');
+  fs.mkdirSync(prof2, { recursive: true });
+  const good = JSON.stringify({ roots: { bookmark_bar: { children: [], id: '1', type: 'folder' }, other: { children: [], id: '2', type: 'folder' }, synced: { children: [], id: '3', type: 'folder' } }, version: 1 });
+  fs.writeFileSync(path.join(prof2, 'Bookmarks'), good);
+  fs.writeFileSync(path.join(prof2, 'Bookmarks (migrated)'), '{not json');
+  placeChromium(prof2, path.join(tmp, 'r-chrome2-backup'));
+  must(fs.readFileSync(path.join(prof2, 'Bookmarks'), 'utf8') === good, 'an unreadable old bookmarks file replaced the good one here');
+  const m = mergeBookmarks({ roots: {} }, { roots: { other: { children: [{ type: 'url', url: 'https://x.example', name: 'X' }] } } });
+  must(['bookmark_bar', 'other', 'synced'].every((k) => Array.isArray(m.json.roots[k]?.children)), `a merged file lacks a top level: ${Object.keys(m.json.roots)}`);
+
+  // Firefox: if profiles.ini cannot be kept first, nothing is changed.
+  const ff = path.join(tmp, 'r-ff');
+  fs.mkdirSync(path.join(ff, 'Profiles', 'old.default-release'), { recursive: true });
+  const mine = '[Profile0]\nName=work\nIsRelative=1\nPath=Profiles/work\nDefault=1\n';
+  fs.writeFileSync(path.join(ff, 'profiles.ini'), mine);
+  fs.writeFileSync(path.join(ff, 'profiles (migrated).ini'), '[Profile0]\nIsRelative=1\nPath=Profiles/old.default-release\nDefault=1\n');
+  const bk = path.join(tmp, 'r-ff-backup');
+  fs.mkdirSync(bk, { recursive: true });
+  fs.writeFileSync(path.join(bk, 'profiles.ini'), 'already here: the copy cannot be made');
+  let ffThrew = false;
+  try {
+    placeFirefox(ff, bk);
+  } catch {
+    ffThrew = true;
+  }
+  must(ffThrew && fs.readFileSync(path.join(ff, 'profiles.ini'), 'utf8') === mine, 'Firefox\'s profiles.ini was changed although it could not be kept first');
+  console.log('stay paired: review fixes (own folder by landing place, own data never sent, fractional dates skipped unread, bookmarks only over the older pairing, rollback record, unreadable bookmarks, Firefox not changed without a copy) OK');
 }

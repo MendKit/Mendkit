@@ -381,9 +381,14 @@ function registerIpc(): void {
     sendPairing = null;
   };
   const keptSend = () => {
-    if (sendPairing && sendPairing.until <= Date.now()) forgetSendPairing();
+    if (sendPairing && sendPairing.until <= Date.now()) {
+      forgetSendPairing();
+      mig({ phase: 'pairing-kept', peer: null });
+    }
     return sendPairing;
   };
+  /** MendKit's own data folder is never sent or backed up, even when it sits in Downloads or on the Desktop (portable). */
+  const notOurData = (items: ItemSpec[]): ItemSpec[] => items.map((i) => ({ ...i, skipPaths: [...(i.skipPaths ?? []), app.getPath('userData')] }));
 
   /**
    * Chrome, Edge and Brave: bookmarks, history, the sites' icons, the most visited sites and the address bar's
@@ -582,17 +587,6 @@ function registerIpc(): void {
   let backupDir: string | null = null;
   let restoreDir: string | null = null;
   const exportApps = (): Promise<unknown> => detectApps(appTable, catalog.manager, app.getPath('temp'));
-  const stopMigration = () => {
-    dest?.stop();
-    source?.cancel();
-    job?.cancel();
-    job = null;
-    stopFind?.();
-    dest = null;
-    source = null;
-    stopFind = null;
-    core.flushRecords();
-  };
   closeGuard = () => {
     if (source || sendBusy || dest?.busy) return { message: 'A move between computers is still running.', detail: 'Closing MendKit stops it. Files already copied stay where they are: start the move again later and it carries on, skipping what already arrived.' };
     if (job) return { message: 'A backup, restore or copy is still running.', detail: 'Closing MendKit stops it. Files already copied stay where they are, and running it again skips them.' };
@@ -604,11 +598,21 @@ function registerIpc(): void {
     forgetSendPairing();
   };
 
+  /** Stops listening (and a move arriving now). Nothing else: a send, a backup or a restore carries on. */
+  const stopReceiving = () => {
+    dest?.stop();
+    dest = null;
+    core.flushRecords();
+  };
+
   // Receiving: listening for the old computer. A move that already arrived keeps its app list until a move from
   // another computer arrives (the engine handles that), so starting to receive again loses nothing.
   ipcMain.handle('mig-receive', async (_e, opts?: { topUp?: string; account?: string; allowOlder?: boolean }) => {
     if (dest?.busy) throw new Error('A move is arriving right now. Wait for it to finish, or stop it first.');
-    stopMigration();
+    // Never cancels other work: a send from this computer, or a backup, restore or copy, finishes first.
+    if (source || sendBusy) throw new Error('This computer is sending a move right now. Wait for it to finish (or cancel it) before receiving here.');
+    if (job) throw new Error('A backup, restore or copy is running. Wait for it to finish (or cancel it) before receiving here.');
+    stopReceiving();
     const roots = Object.fromEntries(migrateItems().map((i) => [i.id, i.root]));
     let started = new Date();
     const topUp = typeof opts?.topUp === 'string' ? opts.topUp : null;
@@ -632,13 +636,16 @@ function registerIpc(): void {
     });
     return { code: dest.code, port: dest.port, name: os.hostname(), addresses: localAddresses(), direct: addressesForDisplay(), topUp, allowOlder: allowLegacy };
   });
-  // Stop receiving (or Disconnect on the old computer): also forgets the pairings, so the old computer needs a new code after this.
+  // Stop receiving: also forgets the pairings, so the old computer needs a new code after this. With keepPairing
+  // (a new code, another account, a top-up), only the listening starts again. Nothing else is stopped.
   ipcMain.handle('mig-stop', (_e, o?: { keepPairing?: boolean }) => {
-    stopMigration();
-    if (o?.keepPairing !== true) {
-      receivePairings.forget();
-      forgetSendPairing();
-    }
+    stopReceiving();
+    if (o?.keepPairing !== true) receivePairings.forget();
+  });
+  // Disconnect (old computer): forgets the pairing kept for the next move. A move in progress is not touched.
+  ipcMain.handle('mig-disconnect', () => {
+    forgetSendPairing();
+    mig({ phase: 'pairing-kept', peer: null });
   });
   /** What the Migrate screens show after a screen change: a computer paired for the next move, and whether one is running. */
   ipcMain.handle('mig-live', () => {
@@ -664,6 +671,7 @@ function registerIpc(): void {
   const sendNow = async (host: string, port: number, code: string, ids: string[], includeApps: boolean, opts?: { macAskWifi?: boolean; pfxPassword?: string; accounts?: string[]; olderPeer?: boolean }) => {
     // No code: the computer this one paired with before, with the pairing kept from then.
     const kept = String(code) === '' && opts?.olderPeer !== true ? keptSend() : null;
+    if (String(code) === '' && !kept) throw new Error('The pairing with the new computer has ended (MendKit was closed on one of them, or it was more than 12 hours ago). Type the code the new computer shows now.');
     if (kept) [host, port] = [kept.host, kept.port];
     if (!goodHost(String(host))) throw new Error('That does not look like a computer address');
     if (!kept && !/^\d{6}$/.test(String(code))) throw new Error('The code is six digits');
@@ -679,7 +687,7 @@ function registerIpc(): void {
     // The ticked settings are read now, with the Wi-Fi passwords: they travel only over this encrypted link.
     const cap = parts.length ? await core.capture(parts, { keys: true, macAskWifi: opts?.macAskWifi === true, pfxPassword: pfx }) : null;
     try {
-      const items = (await core.sendItems('send', cap?.dir)).filter((i) => want.has(i.id) || (i.id === SETTINGS_ITEM && !!cap));
+      const items = notOurData((await core.sendItems('send', cap?.dir)).filter((i) => want.has(i.id) || (i.id === SETTINGS_ITEM && !!cap)));
       // Other people's accounts on this computer, in the same move (Windows as administrator only: elsewhere the
       // system does not let MendKit read another person's folders). Their items carry "u<n>:" before the id.
       const others = core.localAccounts().filter((a, i) => i > 0 && Array.isArray(opts?.accounts) && opts!.accounts.includes(a.home));
@@ -782,7 +790,7 @@ function registerIpc(): void {
     const pfx = typeof opts?.pfxPassword === 'string' && opts.pfxPassword.length >= 8 ? opts.pfxPassword : null;
     const cap = parts.length ? await core.capture(parts, { keys: keysOnDrive, pfxPassword: pfx }) : null;
     try {
-      const items = (await core.sendItems('backup', cap?.dir)).filter((i) => want.has(i.id) || (i.id === SETTINGS_ITEM && !!cap));
+      const items = notOurData((await core.sendItems('backup', cap?.dir)).filter((i) => want.has(i.id) || (i.id === SETTINGS_ITEM && !!cap)));
       if (!items.length) throw new Error('Choose at least one thing to back up');
       const apps = includeApps === true ? await exportApps() : null;
       const started = new Date();
@@ -888,7 +896,7 @@ function registerIpc(): void {
       return { id: 'weekly-backup', title: 'Weekly backup', kind: 'migrate', startedAt: now, finishedAt: now, outcome: 'stopped', overall: 'attention', needsRestart: false, logFile: '', steps: [{ command: 'drive', name: 'Backup drive', status: 'failed', exitCode: null, seconds: 0, friendly: { level: 'attention', title: 'The backup drive is not connected', message: p ? `This week's backup was skipped because ${p.dir} could not be reached. Connect the drive, then use "Back up now" in Migrate.` : 'No backup drive has been chosen. Open Migrate to set one.' } }] };
     }
     // The same items a backup made by hand offers (Outlook files, fonts, game saves too); settings need the person there.
-    const handle = runBackup({ dir: p.dir, computer: os.hostname(), items: (await core.sendItems('backup')).filter((i) => i.id !== SETTINGS_ITEM), apps: await exportApps().catch(() => null), onEvent: mig });
+    const handle = runBackup({ dir: p.dir, computer: os.hostname(), items: notOurData((await core.sendItems('backup')).filter((i) => i.id !== SETTINGS_ITEM)), apps: await exportApps().catch(() => null), onEvent: mig });
     job = handle;
     try {
       const s = saveMigration(await handle.done, started);

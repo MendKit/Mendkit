@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { AccountRef, planAccounts, rewriteArrived, rootsForPlan, USER_FOLDERS } from '../engine/accounts';
-import { BrowserSpot, browserSpots, chromiumWaiting, firefoxWaiting, placeChromium, placeFirefox, undoPlaced } from '../engine/browserdata';
+import { BrowserSpot, browserSpots, chromiumWaiting, firefoxWaiting, Placed, PLACED_NAMES, placeChromium, placeFirefox, undoPlaced } from '../engine/browserdata';
 import { execFileSync } from 'child_process';
 import { GameDef, gameNotes, loadGames } from '../engine/gamesaves';
 import { ArrivedFile, ItemSpec, MigrateSummary, PeerInfo, scanItems } from '../engine/migrate';
@@ -154,7 +154,7 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   // ----- receiving (network) -----
   let topUpPeer: string | null = null;
   let records = new Map<string, MoveRecord>();
-  let rewriteQueue: { prefix?: string; files: string[]; from: { home: string; platform: string }; to: { home: string; platform: Platform } }[] = [];
+  let rewriteQueue: { peer?: string; prefix?: string; files: string[]; from: { home: string; platform: string }; to: { home: string; platform: Platform } }[] = [];
   let receiveNotes: string[] = [];
   const recordFor = (peer: PeerInfo): MoveRecord => {
     const id = peer.machine ?? `name-${peer.name}`;
@@ -184,12 +184,13 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
         const extras = (peer.accounts ?? []).map((a) => ({ n: a.n, from: { name: a.name, home: a.home, platform: fromPlatform }, to: accounts.find((x) => x.name.toLowerCase() === a.name.toLowerCase()) ?? target }));
         const plans = planAccounts([{ from: fromAcc, to: target }, ...extras.map(({ from, to }) => ({ from, to }))]);
         const roots: Record<string, string> = { ...extraRoots('receive', settingsDir, peer), ...rootsForPlan(accountItems(target), plans[0]) };
-        if (peer.home && peer.platform) rewriteQueue.push({ files: [], from: { home: peer.home, platform: peer.platform }, to: { home: target.home, platform } });
+        const pid = peer.machine ?? `name-${peer.name}`;
+        if (peer.home && peer.platform) rewriteQueue.push({ peer: pid, files: [], from: { home: peer.home, platform: peer.platform }, to: { home: target.home, platform } });
         for (const x of extras) {
           const plan = plans.find((p) => p.from.home === x.from.home);
           if (!plan) continue;
           for (const [id, r] of Object.entries(rootsForPlan(accountItems(plan.to), plan))) roots[`u${x.n}:${id}`] = r;
-          if (peer.platform) rewriteQueue.push({ prefix: `u${x.n}:`, files: [], from: { home: x.from.home, platform: peer.platform }, to: { home: plan.to.home, platform } });
+          if (peer.platform) rewriteQueue.push({ peer: pid, prefix: `u${x.n}:`, files: [], from: { home: x.from.home, platform: peer.platform }, to: { home: plan.to.home, platform } });
           if (plan.note) receiveNotes.push(plan.note);
         }
         return roots;
@@ -207,7 +208,9 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       onArrived: (peer: PeerInfo, f: ArrivedFile) => {
         recordFor(peer).add(f);
         const m = /^(u\d+:)(.*)$/.exec(f.item);
-        const q = rewriteQueue.find((x) => (x.prefix ?? '') === (m ? m[1] : ''));
+        // This sender's latest move (receiving stays on, so a second computer can send in the same session).
+        const pid = peer.machine ?? `name-${peer.name}`;
+        const q = [...rewriteQueue].reverse().find((x) => x.peer === pid && (x.prefix ?? '') === (m ? m[1] : ''));
         if (f.how !== 'same' && !USER_FOLDERS.has(m ? m[2] : f.item) && q) q.files.push(f.target);
       },
       onSettings: (peer: PeerInfo, raw: unknown) => {
@@ -227,12 +230,15 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   const afterReceive = async (): Promise<string[]> => {
     const notes: string[] = [...receiveNotes];
     for (const r of records.values()) r.flush();
+    const arrived = rewriteQueue.flatMap((q) => q.files);
     for (const q of rewriteQueue) {
-      const done = await rewriteArrived(q.files, q.from, q.to);
+      const files = q.files;
+      q.files = []; // each file is rewritten once, even when the same session receives again
+      const done = await rewriteArrived(files, q.from, q.to);
       const n = done.reduce((a, d) => a + d.count, 0);
       if (n) notes.push(`${n} mention${n === 1 ? '' : 's'} of the old account's folder (${q.from.home}) in ${done.length} settings file${done.length === 1 ? '' : 's'} now point to ${q.to.home}.`);
     }
-    for (const s of ITEM_SUPPLIERS) if (s.afterArrival) notes.push(...(await s.afterArrival(supplierCtx('receive'), rewriteQueue.flatMap((q) => q.files)).catch(() => [])));
+    for (const s of ITEM_SUPPLIERS) if (s.afterArrival) notes.push(...(await s.afterArrival(supplierCtx('receive'), arrived).catch(() => [])));
     return notes;
   };
   ipcMain.handle('move-topups', () => listMoveRecords(movesDir).map((r) => ({ peer: r.peer, name: r.peerName, first: r.firstMove, last: r.lastMove, files: r.files })));
@@ -348,8 +354,9 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   const madeReports = new Map<MoveRole, { report: PreMoveReport; at: number }>();
   ipcMain.handle('move-report', async (_e, role: string, o?: { reuse?: boolean }) => {
     if (role !== 'send' && role !== 'backup') throw new Error('Bad role');
+    // Reused only while it is still the last report made (a Back up report in between re-reads the programs).
     const had = o?.reuse === true ? madeReports.get(role) : undefined;
-    const report = had && Date.now() - had.at < 30 * 60 * 1000 ? had.report : await makeReport(role);
+    const report = had && Date.now() - had.at < 30 * 60 * 1000 && lastReport?.report === had.report ? had.report : await makeReport(role);
     if (report !== had?.report) madeReports.set(role, { report, at: Date.now() });
     if (lastReport?.report !== report) {
       lastReport = { report, role };
@@ -552,14 +559,19 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
     else if (r.kind === 'browser') {
       const spot = spotsHere().find((s) => s.name === r.name);
       summary = await ctx.engine.runSteps('move-undo', `Put back: ${undoLabel(r)}`, 'command', [{ id: 'move-undo-browser', name: `Put ${r.name}'s own bookmarks and history back`, admin: false, ok: 'Put back.', problem: 'It could not be put back.', action: async () => {
-        if (spot && browserOpen(spot)) return { ok: false, note: closeFirstNote(spot) };
+        if (spot && browserOpen(spot)) return { ok: false, note: closeFirstNote(spot, runningNow() === null) };
         // Only files MendKit itself put in place, inside the browser's own folder, are touched.
         const within = (dir: string, p: string) => {
           const rel = path.relative(path.resolve(dir), path.resolve(p));
           return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
         };
-        const placed = (Array.isArray(r.placed) ? r.placed : []).filter((p) => !!spot && typeof p?.path === 'string' && within(spot.dir, p.path) && (p.backup === null || (typeof p.backup === 'string' && within(browserBackups, p.backup))));
-        if (typeof r.backupDir !== 'string' || !within(browserBackups, r.backupDir)) return { ok: false, note: 'The record of this change is not valid, so nothing was changed.' };
+        // Every entry must be a browser file MendKit changes, directly in that browser's folder, with its kept copy in
+        // MendKit's own backup folder: otherwise nothing is touched.
+        const list: unknown[] = Array.isArray(r.placed) ? r.placed : [];
+        const good = (p: any): p is Placed =>
+          !!spot && typeof p?.path === 'string' && PLACED_NAMES.has(path.basename(p.path)) && path.resolve(path.dirname(p.path)) === path.resolve(spot.dir) && (p.backup === null || (typeof p.backup === 'string' && within(browserBackups, p.backup)));
+        if (!spot || !list.length || !list.every(good) || typeof r.backupDir !== 'string' || !within(browserBackups, r.backupDir)) return { ok: false, note: 'The record of this change is not valid, so nothing was changed.' };
+        const placed = list as Placed[];
         undoPlaced(placed, r.backupDir);
         return { ok: true, note: `${r.name} opens with the bookmarks and history it had before the move. The old computer's are kept in ${r.backupDir}.` };
       } }], { elevated: isElevated() });
@@ -576,23 +588,24 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
   // ----- browser data: the old computer's bookmarks and history, shown by the browser here -----
   const browserBackups = path.join(data, 'browser-backups');
   const spotsHere = () => browserSpots(platform, home, process.env.LOCALAPPDATA, app.getPath('appData'));
-  /** The process names running now (lower case, without .exe). */
-  const runningNow = (): Set<string> => {
+  /** The process names running now (lower case, without .exe), or null when they cannot be read. */
+  const runningNow = (): Set<string> | null => {
     try {
       const out = platform === 'win32' ? execFileSync('tasklist.exe', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).split(/\r?\n/).map((l) => /^"([^"]+)"/.exec(l)?.[1].replace(/\.exe$/i, '') ?? '') : execFileSync('ps', platform === 'darwin' ? ['-axco', 'comm='] : ['-eo', 'comm='], { timeout: 15000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).split('\n');
       return new Set(out.map((s) => s.trim().toLowerCase()).filter(Boolean));
     } catch {
-      return new Set();
+      return null;
     }
   };
-  const browserOpen = (s: BrowserSpot, run = runningNow()) => s.processes.some((p) => run.has(p.toLowerCase()));
-  const closeFirstNote = (s: BrowserSpot) => `${s.name} is still open. Close it and try again.${s.id === 'edge' && platform === 'win32' ? ' Edge can keep running after its window is closed: right-click its icon by the clock and choose Close, or turn off Startup boost in Edge\'s settings, System and performance (or restart the computer, then do this before opening Edge).' : ''}`;
+  /** Open, or not known (the process list could not be read): either way nothing is changed. */
+  const browserOpen = (s: BrowserSpot, run = runningNow()) => run === null || s.processes.some((p) => run.has(p.toLowerCase()));
+  const closeFirstNote = (s: BrowserSpot, unknown = false) => unknown ? `MendKit could not check whether ${s.name} is open, so nothing was changed. Close ${s.name} and try again.` : `${s.name} is still open. Close it and try again.${s.id === 'edge' && platform === 'win32' ? ' Edge can keep running after its window is closed: right-click its icon by the clock and choose Close, or turn off Startup boost in Edge\'s settings, System and performance (or restart the computer, then do this before opening Edge).' : ''}`;
   /** Browsers here with bookmarks and history from the old computer that they do not show yet. */
   const browsersWaiting = (): BrowserSpot[] => spotsHere().filter((s) => (s.kind === 'chromium' ? chromiumWaiting(s.dir).length > 0 : firefoxWaiting(s.dir) !== null));
   ipcMain.handle('browser-waiting', () => {
     const list = browsersWaiting();
     const run = list.length ? runningNow() : new Set<string>();
-    return list.map((s) => ({ id: s.id, name: s.name, open: browserOpen(s, run), note: browserOpen(s, run) ? closeFirstNote(s) : '' }));
+    return list.map((s) => ({ id: s.id, name: s.name, open: browserOpen(s, run), note: browserOpen(s, run) ? closeFirstNote(s, run === null) : '' }));
   });
   ipcMain.handle('browser-place', async (_e, ids: string[], confirmed?: boolean) => {
     requireConfirmed(confirmed, 'Putting the browser data from the old computer in place');
@@ -607,25 +620,35 @@ export function registerMoveCore(ctx: MoveCoreCtx) {
       ok: 'In place.',
       problem: 'Not put in place.',
       action: async (write) => {
-        if (browserOpen(s)) return { ok: false, note: closeFirstNote(s) };
+        const run = runningNow();
+        if (browserOpen(s, run)) return { ok: false, note: closeFirstNote(s, run === null) };
         const dir = path.join(browserBackups, `${s.id}-${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}`);
-        let placed: { path: string; backup: string | null }[] = [];
+        // Filled by the engine before each change, so a failure part-way leaves a full record.
+        let placed: Placed[] = [];
         let note = '';
         try {
           if (s.kind === 'chromium') {
-            const r = placeChromium(s.dir, dir);
-            placed = r.placed;
+            const r = placeChromium(s.dir, dir, placed);
             write(`${s.dir}: ${r.files.join(', ')}\n`);
             note = `${s.name} now shows the old computer's ${r.files.filter((f) => f !== 'Bookmarks').length ? 'history' : ''}${r.files.includes('Bookmarks') && r.files.length > 1 ? ' and ' : ''}${r.files.includes('Bookmarks') ? 'bookmarks' : ''}.${r.bookmarksAdded !== null ? ` ${r.bookmarksAdded} bookmarks were added to the ones already here (in "From the old computer" where there were some).` : ''}`;
           } else {
-            const r = placeFirefox(s.dir, dir);
+            const r = placeFirefox(s.dir, dir, placed);
             if (!r) return { ok: false, note: 'The profile from the old computer was not found.' };
-            placed = r.placed;
             write(`${s.dir}: opens ${r.profile}\n`);
             note = `Firefox now opens the old computer's profile (${r.profile}). Its own profile from this computer is kept: about:profiles switches back.`;
           }
+        } catch (err) {
+          // Part-way: what was changed is put back now. Only if that fails too is it left for the Undo Center.
+          const why = (err as NodeJS.ErrnoException).code ?? (err as Error).message;
+          try {
+            undoPlaced(placed, dir);
+            placed = [];
+            return { ok: false, note: `${s.name}'s data could not be put in place (${why}), so it was left as it was. Close ${s.name} (and anything else using its files) and try again.` };
+          } catch {
+            return { ok: false, note: `${s.name}'s data could not be put in place (${why}). Migrate, Undo Center puts back what was changed.` };
+          }
         } finally {
-          // Recorded even when something failed part-way, so whatever was changed can be put back.
+          // Recorded whenever something stayed changed, so it can be put back.
           if (placed.length) {
             const journal = readUndoAll();
             journal.push({ kind: 'browser', name: s.name, placed, backupDir: dir, id: crypto.randomBytes(6).toString('hex'), when: new Date().toISOString(), from, computer: thisComputer() });

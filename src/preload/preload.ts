@@ -183,6 +183,7 @@ contextBridge.exposeInMainWorld('mendkit', {
   migReceive: (opts?: { topUp?: string; account?: string; allowOlder?: boolean }) => ipcRenderer.invoke('mig-receive', opts),
   migStop: (o?: { keepPairing?: boolean }) => ipcRenderer.invoke('mig-stop', o),
   migLive: () => ipcRenderer.invoke('mig-live'),
+  migDisconnect: () => ipcRenderer.invoke('mig-disconnect'),
   browserWaiting: () => ipcRenderer.invoke('browser-waiting'),
   browserPlace: (ids: string[], confirmed?: boolean) => ipcRenderer.invoke('browser-place', ids, confirmed),
   migFind: () => ipcRenderer.invoke('mig-find'),

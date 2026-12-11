@@ -176,6 +176,12 @@ export function mergeBookmarks(here: any, old: any): { json: any; added: number 
     else to.children.push({ children: kids, date_added: now, date_last_used: '0', date_modified: now, guid: guid(undefined), id: String(++maxId), name: 'From the old computer', type: 'folder' });
     to.date_modified = now;
   }
+  // The browser needs all three top levels, even empty ones.
+  for (const root of ['bookmark_bar', 'other', 'synced']) {
+    const r = out.roots[root];
+    if (!r || typeof r !== 'object') out.roots[root] = { children: [], date_added: now, date_last_used: '0', date_modified: '0', guid: guid(undefined), id: String(++maxId), name: names[root], type: 'folder' };
+    else if (!Array.isArray(r.children)) r.children = [];
+  }
   delete out.checksum;
   if (out.version === undefined) out.version = 1;
   return { json: out, added };
@@ -291,8 +297,9 @@ export function iniSet(text: string, section: (name: string) => boolean, key: st
  * Bookmarks are added to the ones here; history and the rest replace the new computer's, which are kept in
  * `backupDir` (with their journal files, so the browser never mixes the two).
  */
-export function placeChromium(dir: string, backupDir: string): { placed: Placed[]; bookmarksAdded: number | null; files: string[] } {
-  const placed: Placed[] = [];
+export function placeChromium(dir: string, backupDir: string, placed: Placed[] = []): { placed: Placed[]; bookmarksAdded: number | null; files: string[] } {
+  // `placed` is filled as each change is made (before it, where it can be), so a failure part-way still leaves a
+  // record of everything that was changed, for the rollback or the Undo Center.
   const files: string[] = [];
   let bookmarksAdded: number | null = null;
   for (const name of CHROMIUM_FILES) {
@@ -301,14 +308,23 @@ export function placeChromium(dir: string, backupDir: string): { placed: Placed[
     const [newest, ...older] = copies;
     const here = path.join(dir, name);
     const has = fs.existsSync(here);
-    if (name === 'Bookmarks' && has) {
-      let merged: { json: any; added: number } | null = null;
+    if (name === 'Bookmarks') {
+      let oldJson: any;
       try {
-        merged = mergeBookmarks(JSON.parse(fs.readFileSync(here, 'utf8')), JSON.parse(fs.readFileSync(newest, 'utf8')));
+        oldJson = JSON.parse(fs.readFileSync(newest, 'utf8'));
       } catch {
-        merged = null; // one of them is not readable: the old computer's replaces it (kept first, as below)
+        continue; // the old computer's bookmarks cannot be read: the ones here stay as they are
       }
-      if (merged) {
+      let hereJson: any = null;
+      if (has) {
+        try {
+          hereJson = JSON.parse(fs.readFileSync(here, 'utf8'));
+        } catch {
+          hereJson = null; // not readable here: the old computer's take its place (the file here is kept first)
+        }
+      }
+      if (hereJson) {
+        const merged = mergeBookmarks(hereJson, oldJson);
         const backup = path.join(backupDir, name);
         fs.mkdirSync(backupDir, { recursive: true });
         fs.copyFileSync(here, backup, fs.constants.COPYFILE_EXCL);
@@ -323,7 +339,7 @@ export function placeChromium(dir: string, backupDir: string): { placed: Placed[
     }
     // Replaced: the browser's own file and its journals are kept, then the old computer's takes its name.
     let backup: string | null = null;
-    for (const extra of ['', '-journal', '-wal', '-shm']) {
+    for (const extra of ['-journal', '-wal', '-shm', '']) {
       const f = `${here}${extra}`;
       if (!fs.existsSync(f)) continue;
       const to = path.join(backupDir, `${name}${extra}`);
@@ -331,8 +347,8 @@ export function placeChromium(dir: string, backupDir: string): { placed: Placed[
       if (!extra) backup = to;
       else placed.push({ path: f, backup: to });
     }
-    fs.renameSync(newest, here);
     placed.push({ path: here, backup });
+    fs.renameSync(newest, here);
     for (const o of older) moveFile(o, path.join(backupDir, 'from old computer', path.basename(o)));
     files.push(name);
   }
@@ -344,19 +360,19 @@ export function placeChromium(dir: string, backupDir: string): { placed: Placed[
  * (profiles.ini and installs.ini). Both files are kept in `backupDir` first; the new computer's own profile
  * stays as it is.
  */
-export function placeFirefox(root: string, backupDir: string): { profile: string; placed: Placed[] } | null {
+export function placeFirefox(root: string, backupDir: string, placed: Placed[] = []): { profile: string; placed: Placed[] } | null {
   const w = firefoxWaiting(root);
   if (!w) return null;
-  const placed: Placed[] = [];
   fs.mkdirSync(backupDir, { recursive: true });
   const iniFile = path.join(root, 'profiles.ini');
   let ini = '';
-  try {
+  if (fs.existsSync(iniFile)) {
+    // Kept first; if it cannot be kept, nothing is changed (the error stops here).
     ini = fs.readFileSync(iniFile, 'utf8');
     const b = path.join(backupDir, 'profiles.ini');
     fs.copyFileSync(iniFile, b, fs.constants.COPYFILE_EXCL);
     placed.push({ path: iniFile, backup: b });
-  } catch {
+  } else {
     ini = '[General]\nStartWithLastProfile=1\nVersion=2\n';
     placed.push({ path: iniFile, backup: null });
   }
@@ -379,10 +395,11 @@ export function placeFirefox(root: string, backupDir: string): { profile: string
   writeWhole(iniFile, ini);
   const installs = path.join(root, 'installs.ini');
   if (fs.existsSync(installs)) {
+    const text = fs.readFileSync(installs, 'utf8');
     const b = path.join(backupDir, 'installs.ini');
     fs.copyFileSync(installs, b, fs.constants.COPYFILE_EXCL);
     placed.push({ path: installs, backup: b });
-    writeWhole(installs, iniSet(fs.readFileSync(installs, 'utf8'), () => true, 'Default', want));
+    writeWhole(installs, iniSet(text, () => true, 'Default', want));
   }
   // The old computer's own profiles.ini and installs.ini that arrived beside these: kept, so this is not offered again.
   for (const f of [...arrivedBeside(root, 'profiles.ini'), ...arrivedBeside(root, 'installs.ini')]) moveFile(f, path.join(backupDir, 'from old computer', path.basename(f)));
@@ -393,6 +410,9 @@ export function placeFirefox(root: string, backupDir: string): { profile: string
  * Undo: every file put in place goes back to what was there before (the browser closed). A file that was not
  * there before is moved into the backup folder rather than deleted, so the old computer's copy is never lost.
  */
+/** The only file names putting browser data in place ever changes. */
+export const PLACED_NAMES = new Set([...CHROMIUM_FILES.flatMap((n) => [n, `${n}-journal`, `${n}-wal`, `${n}-shm`]), 'profiles.ini', 'installs.ini']);
+
 export function undoPlaced(list: Placed[], backupDir: string): void {
   for (const p of [...list].reverse()) {
     if (p.backup) {
