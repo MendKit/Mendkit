@@ -330,7 +330,7 @@ async function installUsbOnStandIn(root: string, tmp: string, plat: string, engi
   if (!ok) return fail('DISM could not make the stand-in install.wim');
   const mk = `$ErrorActionPreference='Stop'
 if (-not ('MkIso' -as [type])) { Add-Type -TypeDefinition @'
-using System; using System.IO; using System.Runtime.InteropServices.ComTypes;
+using System; using System.IO; using System.Runtime.InteropServices; using System.Runtime.InteropServices.ComTypes;
 public static class MkIso { public static void Save(object s, string path) { IStream i = (IStream)s; using (var f = File.Create(path)) { byte[] b = new byte[65536]; IntPtr p = Marshal.AllocHGlobal(4); try { while (true) { i.Read(b, b.Length, p); int n = Marshal.ReadInt32(p); if (n <= 0) break; f.Write(b, 0, n); } } finally { Marshal.FreeHGlobal(p); } } } }
 '@ -Language CSharp }
 $fsi = New-Object -ComObject IMAPI2FS.MsftFileSystemImage

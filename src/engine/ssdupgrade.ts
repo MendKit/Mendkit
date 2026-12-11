@@ -207,7 +207,7 @@ export function afterFactsFromWindows(r: any, planned: AfterFacts['planned'], bi
   const offs = Array.isArray(r?.offsets) ? r.offsets : r?.offsets !== undefined ? [r.offsets] : [];
   return {
     platform: 'win32',
-    systemDisk: r && r.id !== undefined ? { id: String(r.id), name: String(r.name ?? ''), serial: String(r.serial ?? ''), size: Number(r.size) || 0, media: String(r.media ?? '') } : null,
+    systemDisk: r && r.id !== undefined ? { id: String(r.id), name: String(r.name ?? ''), serial: String(r.serial ?? ''), size: Number(r.size) || 0, media: /^(SSD|HDD)$/i.test(String(r.media ?? '')) ? String(r.media).toUpperCase() : '' } : null,
     planned,
     trimText: String(r?.trim ?? ''),
     offsets: offs.map(Number).filter((x: number) => Number.isFinite(x)),
