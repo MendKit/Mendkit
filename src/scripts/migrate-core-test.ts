@@ -34,8 +34,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const TEST_CERT = Buffer.from(TEST_CERT_B64, 'base64');
 
 // ---------- a tiny registry hive writer, only for these tests (the reader is src/engine/regf.ts) ----------
-interface HNode { name: string; utf16?: boolean; values?: { name: string; type: number; data: Buffer }[]; children?: HNode[]; listKind?: 'lh' | 'ri' }
-function buildHive(root: HNode): Buffer {
+export interface HNode { name: string; utf16?: boolean; values?: { name: string; type: number; data: Buffer }[]; children?: HNode[]; listKind?: 'lh' | 'ri' }
+export function buildHive(root: HNode): Buffer {
   const buf = Buffer.alloc(4 * 1024 * 1024);
   let at = 4096 + 32; // after the base block and the hbin header
   const cell = (size: number): number => {
@@ -133,8 +133,8 @@ function buildHive(root: HNode): Buffer {
   buf.writeUInt32LE(binSize, 4096 + 8);
   return buf.subarray(0, 4096 + binSize);
 }
-const sz = (s: string) => Buffer.from(`${s}\0`, 'utf16le');
-const dw = (n: number) => {
+export const sz = (s: string) => Buffer.from(`${s}\0`, 'utf16le');
+export const dw = (n: number) => {
   const b = Buffer.alloc(4);
   b.writeUInt32LE(n);
   return b;

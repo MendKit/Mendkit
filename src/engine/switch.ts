@@ -5,12 +5,15 @@ export interface Equivalent {
   name: string;
   linux: string;
   app?: string;
+  /** The systems whose program names `match` is about (Programs uses the list both ways). Default: Windows. */
+  on?: string[];
 }
 
 /** Finds the Linux replacement for a Windows program name, matching whole words only ("Word", not "1Password"). */
 export function linuxEquivalent(program: string, list: Equivalent[]): Equivalent | null {
   const p = program.toLowerCase();
   for (const e of list) {
+    if (e.on && !e.on.includes('win32')) continue;
     for (const m of e.match) {
       const re = new RegExp(`(^|[^a-z0-9])${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`);
       if (re.test(p)) return e;

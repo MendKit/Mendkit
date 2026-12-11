@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { loadApps } from '../engine/apps';
+import { programsReal } from './programs-real';
 import { loadCatalog, withToolPaths } from '../engine/catalog';
 import { AppUpdate, appUpdateCommands, MAC_ASKPASS_SCRIPT, parseBrewOutdated, updateCategoriesFor, updateSteps } from '../engine/appupdates';
 import { Engine, installedListCommands, installedTools, toolCheckCommand } from '../engine/runner';
@@ -267,6 +268,8 @@ async function main() {
   console.log(`  apps: ${apps.length - noApp.length} of ${apps.length} can be installed`);
   if (noApp.length) fail(`Homebrew cannot install these apps: ${noApp.join(', ')}`);
 
+  // Programs (Migrate): the installed apps sorted, and learn mode's changed-files watch.
+  await programsReal(path.join(__dirname, '..', '..'), { change: mayInstall });
   if (!mayInstall) return console.log('\nRead-only parts done. Run with --install on a test Mac for the install and update checks.');
 
   // 4. Install and remove a formula and an app through Homebrew, as the Tools screen does.

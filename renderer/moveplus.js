@@ -66,6 +66,9 @@ movePlus.reportBox = async function reportBox(view, role, old) {
       t.append(el('tr', {}, el('td', { className: 'chk' }, mvTickable(i) ? box : el('span')), body, el('td', { className: 'act', textContent: size })));
     }
     if (t.childNodes.length) holder.append(el('h3', { textContent: s.title }), t);
+    // [migrate-apps] A plugged-in part may add its own buttons under its section (renderer/programs.js).
+    const plug = window.MOVE_SECTION_EXTRAS && window.MOVE_SECTION_EXTRAS[s.id];
+    if (t.childNodes.length && typeof plug === 'function') holder.append(plug(s, role));
   }
   const ba = { before: [], after: [] };
   for (const s of r.sections) for (const i of s.items) {

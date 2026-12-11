@@ -44,6 +44,8 @@ import { SETTINGS_ITEM } from '../engine/moveitems';
 import { bundleForDrive, readBundle } from '../engine/sysmove';
 import { planAccounts, rewriteArrived, rootsForPlan, USER_FOLDERS } from '../engine/accounts';
 import { selfTempFolder } from '../engine/wintools';
+// [migrate-apps] Programs: verdicts, settings, copy across and learn mode (src/main/programs.ts; plugged into the move in movehooks.ts).
+import { registerPrograms } from './programs';
 
 type Mode = 'simple' | 'technician';
 interface Settings {
@@ -418,6 +420,7 @@ function registerIpc(): void {
   registerOffline({ engine, catalog, getWin: () => win });
   registerBatch5({ engine, getWin: () => win, portable });
   registerFeatures2({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' });
+  registerPrograms({ engine, catalog, getWin: () => win, technician: () => settings.mode === 'technician' }); // [migrate-apps]
   // The job behind a check-in (snapshots, hand-back checks, job report), Before and after, and Check a copy.
   registerJob({ catalog, logDir, tweakMgr, getWin: () => win, settings });
   registerCopyCheck({ getWin: () => win });
