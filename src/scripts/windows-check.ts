@@ -24,6 +24,7 @@ import { runSafetyChecks } from './safety-check';
 import { backdate } from './bug-hunt-tests';
 import { features2Real } from './features2-real';
 import { jobsReal } from './jobs-real';
+import { benchShopReal } from './benchshop-real'; // [bench-shop]
 import { winsuiteReal } from './winsuite-real';
 import { migrateReal } from './migrate-real';
 import { programsReal } from './programs-real';
@@ -559,5 +560,7 @@ async function main() {
   await programsReal(root, { change: !!process.env.CI });
   // Drives and USB kits: answer files read by .NET, the disks and SSD checks, and the install USB on a VHD (drives-usb).
   await drivesReal(root, { change: !!process.env.CI });
+  // [bench-shop] Burn-in, memory test, job queue and health check-in, as far as a CI machine allows.
+  await benchShopReal({ root, elevated: windowsElevated() });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

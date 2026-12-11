@@ -47,6 +47,7 @@ import { selfTempFolder } from '../engine/wintools';
 // Drives and USB kits (agent/drives-usb): failing-drive guard, imaging, SSD upgrade, Rescue USB, Windows install USB.
 import { registerDrivesUsb } from './drivesusb';
 import { guardCommands, guardPath } from './drivesguard';
+import { healthAfterMaintenance, registerBenchShop } from './benchshop'; // [bench-shop]
 // [migrate-apps] Programs: verdicts, settings, copy across and learn mode (src/main/programs.ts; plugged into the move in movehooks.ts).
 import { registerPrograms } from './programs';
 
@@ -431,6 +432,7 @@ function registerIpc(): void {
   // The job behind a check-in (snapshots, hand-back checks, job report), Before and after, and Check a copy.
   registerJob({ catalog, logDir, tweakMgr, getWin: () => win, settings });
   registerCopyCheck({ getWin: () => win });
+  registerBenchShop({ engine, catalog, logDir, getWin: () => win, settings, technician: () => settings.mode === 'technician', portable }); // [bench-shop]
   // Migrate's pre-move report, settings, Outlook, game saves, accounts, the old drive's registry and the top-up.
   const core: MoveCore = registerMoveCore({ engine, getWin: () => win, settings, technician: () => settings.mode === 'technician', baseItems: () => migrateItems(), oldProfile: (i) => oldProfiles[i] });
   const receivedApps = (): AppList | null => {
@@ -1142,6 +1144,8 @@ app.whenReady().then(() => {
     win?.webContents.once('did-finish-load', async () => {
       try {
         const s = await engine.runRecipe(auto, { elevated: isElevated(), noPrompt: true });
+        // [bench-shop] With the health check-in on, the customer is told what needs attention and who to contact.
+        if (await healthAfterMaintenance(s)) return;
         if (s.overall === 'good') return app.quit();
         win?.webContents.send('mendkit:show-summary', s);
         notify('MendKit monthly check', s.overall === 'problem' ? 'A problem was found. Click to see the details.' : 'A few things need attention. Click to see the details.', () => {

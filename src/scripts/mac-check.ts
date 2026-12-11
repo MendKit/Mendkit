@@ -27,6 +27,7 @@ import { CommandDef, ToolDef } from '../engine/types';
 import { Allowed, checkSteps, fail, recordOutput, runDefs, runIds, section, sh, SPEED_SERVER_ALLOWED, tail } from './real-lib';
 import { features2Real, sudoShell } from './features2-real';
 import { jobsReal } from './jobs-real';
+import { benchShopReal } from './benchshop-real'; // [bench-shop]
 import { migrateReal } from './migrate-real';
 import { infoReal } from './winsuite-real';
 
@@ -453,5 +454,7 @@ async function main() {
   await jobsReal({ root: path.join(__dirname, '..', '..') });
   await migrateReal({ root: path.join(__dirname, '..', '..'), elevated: false, privileged: sudoShell('/usr/bin/sudo'), change: !!process.env.CI });
   await infoReal(path.join(__dirname, '..', '..'), 'darwin');
+  // [bench-shop] Burn-in, memory test, job queue and health check-in, as far as a CI machine allows.
+  await benchShopReal({ root: path.join(__dirname, '..', '..'), elevated: false });
 }
 main().catch((e) => fail(String(e?.stack ?? e)));

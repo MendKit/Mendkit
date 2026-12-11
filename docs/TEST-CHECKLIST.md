@@ -135,6 +135,39 @@ things need a real computer and a person. Tick these on a bench machine before e
       there, as on small eMMC laptops): files arrive, and a file of the same name already there is kept with the
       arriving one saved beside it.
 
+- [ ] Burn-in (Hardware Tests): on a desktop with a graphics card, run "All together" for 15 minutes with the
+      write test on a second drive. The live view shows temperatures, processor speed, graphics frame time,
+      memory and drive progress; the graphics window shows the moving picture. The result passes; the
+      certificate (PDF and print) has the shop heading, model, serial, parts and results. The test file is gone.
+- [ ] Burn-in auto-stop: set the processor limit to 60 °C and run the processor only: it stops by itself within a
+      few seconds of passing 60 °C and the certificate says FAILED with the reading. Pull a laptop's charger
+      during a run below the battery limit: it stops and says why.
+- [ ] Burn-in cut short: start a 1-hour burn-in and switch the computer off at the wall. After it starts again,
+      Reports lists the burn-in as failed ("restarted"), and no "MendKit burn-in test" folder is left.
+- [ ] Memory test: Windows, Schedule Windows Memory Diagnostic, Restart now: after the restart the Dashboard shows
+      the result once, and Hardware Tests, Memory test keeps it. Linux: Install memtester, run it, type the
+      password: the result is plain. Mac: the steps match the Mac (Apple silicon or Intel).
+- [ ] Job queue (Technician): two computers set to the same shared folder (a Windows share or NAS, and once a
+      OneDrive or Dropbox folder). New job on one, it appears on the other after Reload. Print the intake form
+      (shop heading, consents, a password line to write on, no field to type one) and the label on a label
+      printer. Scan the label with the laptop camera: the job opens. Type the number: the job opens.
+- [ ] Job queue at the same moment: both computers open the same job; one changes the phone number, the other
+      adds a note and also changes the phone number. The second save shows both phone numbers to choose from and
+      keeps the note. Start the timer on one and stop it on the other. Export (CSV) opens in a spreadsheet.
+- [ ] Job queue on a customer's computer: Start work on this computer, take the snapshot, run the hand-back checks,
+      Send the results to this job, Save the job report. The job on the bench computer shows the computer's
+      model and serial, the snapshot and hand-back lines. Disconnect from the job queue on the check-in screen.
+- [ ] Health check-in: on a customer's computer with MendKit installed, Technician contact filled in, turn it on
+      at hand-back (the tick box and the question). The Dashboard shows it. Unplug the backup drive for over two
+      weeks (or fill the drive past 90%) and run Light maintenance from the command line with --run=light-maintenance
+      --unattended: the notification names the problem and the shop; Email opens a draft to the shop in the mail
+      program and sends nothing. Turn off on the Dashboard needs no Technician mode.
+
+- [ ] Technician USB with two customers' computers: run MendKit from the stick on computer A, Start work on a job,
+      run a short burn-in. Move the stick to computer B: the Job queue shows A's job as linked to another computer
+      (not "this computer"), Hardware Tests shows no "Last burn-in" until one runs on B, and B's check-in job
+      screens do not show A's shop job. Back on A, everything shows as before.
+
 ## Windows
 - [ ] Installer on Windows 11 x64 and on a Windows on ARM laptop (Surface or Snapdragon) if one is available.
 - [ ] Windows 11 upgrade on a Windows 10 computer: readiness lines are right; on an unsupported one the choices

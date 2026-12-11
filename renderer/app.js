@@ -37,6 +37,11 @@ const SCREENS = [
   { id: 'search', name: 'Search', simple: true, hidden: true },
 ];
 
+// [bench-shop] Screens, Hardware Tests and Dashboard parts added by other files (benchtests.js, shopqueue.js, healthcheckin.js).
+const EXTRA_SCREENS = {};
+const HW_EXTRAS = [];
+const DASH_EXTRAS = [];
+
 const state = { mode: 'simple', screen: 'dashboard', info: null, catalog: null, running: false, toolStatus: null, symptoms: [], guide: null };
 
 // The menu in sections, so a technician finds a screen by the job in hand. Technician mode names the
@@ -111,6 +116,7 @@ function show(id) {
   else if (cur.id === 'switch') renderSwitch(view);
   else if (cur.id === 'checkin') renderCheckIn(view);
   else if (cur.id === 'reports') renderReports(view);
+  else if (EXTRA_SCREENS[cur.id]) EXTRA_SCREENS[cur.id](view); // [bench-shop]
   if (state.online === false && ['tools', 'updates', 'isos', 'setup'].includes(state.screen)) view.prepend(el('div', { className: 'notice offline' }, el('span', { textContent: 'This computer has no internet connection. Installs, updates and downloads will fail until it is back. Repairs, hardware tests, migration, tweaks and erasing still work.' })));
 }
 
@@ -436,6 +442,7 @@ function renderDashboard(view) {
     quick.append(el('div', { className: 'card' }, el('div', { className: 'v', textContent: r.name }), el('p', { className: 'lead', textContent: r.description }), b));
   }
   later.append(el('h2', { textContent: 'Other fixes' }), quick);
+  for (const f of DASH_EXTRAS) f({ view, facts, fixes, later }); // [bench-shop]
   syncButtons();
 }
 
@@ -2832,6 +2839,7 @@ function renderHardware(view) {
     ['Camera', 'Shows the live camera picture.', hwCamera],
     ['USB ports', 'Lists connected devices so you can test each port.', hwUsb],
     ['Processor stress test', 'Runs every core at full load and records the highest temperatures.', hwStress],
+    ...HW_EXTRAS, // [bench-shop]
   ];
   const grid = el('div', { className: 'symptoms' });
   for (const [name, text, fn] of tests) {
